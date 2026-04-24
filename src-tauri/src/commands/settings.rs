@@ -1,0 +1,69 @@
+use crate::AppState;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Settings {
+    pub theme: String,
+    pub hotkey: String,
+    pub autostart: bool,
+    pub retention_days: i32,
+    pub max_history: i32,
+    pub deduplicate: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: "system".to_string(),
+            hotkey: "Alt+C".to_string(),
+            autostart: true,
+            retention_days: 3,
+            max_history: 1000,
+            deduplicate: true,
+        }
+    }
+}
+
+#[tauri::command]
+pub fn get_settings(state: tauri::State<AppState>) -> Result<Settings, String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+
+    let mut settings = Settings::default();
+
+    let mut stmt = conn
+        .prepare("SELECT key, value FROM settings")
+        .map_err(|e| e.to_string())?;
+
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(|e| e.to_string())?;
+
+    for row in rows.flatten() {
+        let (key, value) = row;
+        match key.as_str() {
+            "theme" => settings.theme = value,
+            "hotkey" => settings.hotkey = value,
+            "autostart" => settings.autostart = value == "true",
+            "retention_days" => settings.retention_days = value.parse().unwrap_or(3),
+            "max_history" => settings.max_history = value.parse().unwrap_or(1000),
+            "deduplicate" => settings.deduplicate = value == "true",
+            _ => {}
+        }
+    }
+
+    Ok(settings)
+}
+
+#[tauri::command]
+pub fn set_setting(state: tauri::State<AppState>, key: String, value: String) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+        [&key, &value],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}

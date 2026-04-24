@@ -1,0 +1,56 @@
+export interface ClipboardEntry {
+  id: number;
+  content: string;
+  content_type: string;
+  source_app: string;
+  timestamp: number;
+  preview: string;
+  content_hash: number;
+  tags: string[];
+  is_pinned: boolean;
+  use_count: number;
+}
+
+export interface SnippetGroup {
+  id: number;
+  name: string;
+  sort_order: number;
+  created_at: number;
+}
+
+export interface Snippet {
+  id: number;
+  group_id: number;
+  content: string;
+  title: string;
+  sort_order: number;
+  created_at: number;
+}
+
+export interface FileGroup {
+  id: number;
+  name: string;
+  sort_order: number;
+  created_at: number;
+}
+
+export interface FileFavorite {
+  id: number;
+  group_id: number;
+  path: string;
+  name: string;
+  is_folder: boolean;
+  sort_order: number;
+  created_at: number;
+}
+
+export interface Settings {
+  theme: string;
+  hotkey: string;
+  autostart: boolean;
+  retention_days: number;
+  max_history: number;
+  deduplicate: boolean;
+}
+
+export type TabType = 'history' | 'snippets' | 'files' | 'tags';

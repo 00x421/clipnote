@@ -1,0 +1,152 @@
+import { useState } from 'react';
+import { Plus, Copy, Trash2 } from 'lucide-react';
+import { setClipboardContent } from '../hooks/useApi';
+import type { SnippetGroup, Snippet } from '../types';
+
+interface SnippetListProps {
+  groups: SnippetGroup[];
+  snippets: Snippet[];
+  onCreateGroup: (name: string) => void;
+  onDeleteGroup?: (id: number) => void;
+  onCreateSnippet: (groupId: number, content: string, title: string) => void;
+  onDeleteSnippet: (id: number) => void;
+  onCopy?: () => void;
+}
+
+export default function SnippetList({ groups, snippets, onCreateGroup, onCreateSnippet, onDeleteSnippet, onCopy }: SnippetListProps) {
+  const [selectedGroupId, setSelectedGroupId] = useState<number | null>(groups[0]?.id ?? null);
+  const [showAddGroup, setShowAddGroup] = useState(false);
+  const [showAddSnippet, setShowAddSnippet] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [newSnippetTitle, setNewSnippetTitle] = useState('');
+  const [newSnippetContent, setNewSnippetContent] = useState('');
+
+  const filteredSnippets = selectedGroupId ? snippets.filter(s => s.group_id === selectedGroupId) : snippets;
+
+  const handleCopy = async (content: string) => {
+    await setClipboardContent(content);
+    onCopy?.();
+  };
+
+  const handleAddGroup = () => {
+    if (newGroupName.trim()) {
+      onCreateGroup(newGroupName.trim());
+      setNewGroupName('');
+      setShowAddGroup(false);
+    }
+  };
+
+  const handleAddSnippet = () => {
+    if (selectedGroupId && newSnippetContent.trim()) {
+      onCreateSnippet(selectedGroupId, newSnippetContent.trim(), newSnippetTitle.trim());
+      setNewSnippetContent('');
+      setNewSnippetTitle('');
+      setShowAddSnippet(false);
+    }
+  };
+
+  return (
+    <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
+      {/* Group list */}
+      <div style={{ width: 160, borderRight: '1px solid var(--mica-border)', background: 'var(--mica-layer)', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ padding: 8 }}>
+          <button className="win-btn" style={{ width: '100%', justifyContent: 'center' }} onClick={() => setShowAddGroup(true)}>
+            <Plus size={14} /> 新建分组
+          </button>
+        </div>
+        <div style={{ flex: 1, overflowY: 'auto' }}>
+          {groups.map(group => (
+            <div
+              key={group.id}
+              className={`nav-item ${selectedGroupId === group.id ? 'active' : ''}`}
+              style={{ fontSize: 13 }}
+              onClick={() => setSelectedGroupId(group.id)}
+            >
+              📝 {group.name}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Snippet list */}
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        <div style={{ padding: '8px 16px', borderBottom: '1px solid var(--mica-border)' }}>
+          <button className="win-btn accent" style={{ width: '100%', justifyContent: 'center' }} onClick={() => setShowAddSnippet(true)} disabled={!selectedGroupId}>
+            <Plus size={14} /> 新建短语
+          </button>
+        </div>
+        <div style={{ flex: 1, overflowY: 'auto', padding: '8px 16px' }}>
+          {filteredSnippets.length === 0 ? (
+            <div className="empty-state">
+              <p>暂无短语</p>
+            </div>
+          ) : (
+            filteredSnippets.map(snippet => (
+              <div key={snippet.id} className="clip-card" style={{ marginBottom: 6 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span style={{ fontWeight: 500, fontSize: 13 }}>{snippet.title || '无标题'}</span>
+                  <div style={{ display: 'flex', gap: 4, opacity: 0, transition: 'opacity 0.12s' }}
+                    className="snippet-actions-target">
+                    <button className="clip-act-btn" title="复制" onClick={() => handleCopy(snippet.content)}>
+                      <Copy size={14} />
+                    </button>
+                    <button className="clip-act-btn danger" title="删除" onClick={() => onDeleteSnippet(snippet.id)}>
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </div>
+                <div className="clip-card-preview" style={{ marginTop: 4 }}>{snippet.content}</div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+
+      {/* Add Group Modal */}
+      {showAddGroup && (
+        <div className="overlay" onClick={() => setShowAddGroup(false)}>
+          <div className="modal" style={{ minWidth: 320 }} onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>新建分组</h2>
+              <button className="win-btn icon-only" style={{ width: 28, height: 28 }} onClick={() => setShowAddGroup(false)}>
+                <svg viewBox="0 0 16 16" width={12} height={12} fill="none" stroke="currentColor" strokeWidth="1.5"><line x1="3" y1="3" x2="13" y2="13" /><line x1="13" y1="3" x2="3" y2="13" /></svg>
+              </button>
+            </div>
+            <div className="modal-body">
+              <input className="win-input" style={{ width: '100%' }} placeholder="分组名称" value={newGroupName}
+                onChange={e => setNewGroupName(e.target.value)} autoFocus onKeyDown={e => e.key === 'Enter' && handleAddGroup()} />
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+                <button className="win-btn" onClick={() => setShowAddGroup(false)}>取消</button>
+                <button className="win-btn accent" onClick={handleAddGroup}>确定</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add Snippet Modal */}
+      {showAddSnippet && (
+        <div className="overlay" onClick={() => setShowAddSnippet(false)}>
+          <div className="modal" style={{ minWidth: 400 }} onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>新建短语</h2>
+              <button className="win-btn icon-only" style={{ width: 28, height: 28 }} onClick={() => setShowAddSnippet(false)}>
+                <svg viewBox="0 0 16 16" width={12} height={12} fill="none" stroke="currentColor" strokeWidth="1.5"><line x1="3" y1="3" x2="13" y2="13" /><line x1="13" y1="3" x2="3" y2="13" /></svg>
+              </button>
+            </div>
+            <div className="modal-body">
+              <input className="win-input" style={{ width: '100%', marginBottom: 8 }} placeholder="标题（可选）" value={newSnippetTitle}
+                onChange={e => setNewSnippetTitle(e.target.value)} />
+              <textarea className="win-input" style={{ width: '100%', minHeight: 100, resize: 'vertical' }} placeholder="内容" value={newSnippetContent}
+                onChange={e => setNewSnippetContent(e.target.value)} autoFocus />
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+                <button className="win-btn" onClick={() => setShowAddSnippet(false)}>取消</button>
+                <button className="win-btn accent" onClick={handleAddSnippet}>确定</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

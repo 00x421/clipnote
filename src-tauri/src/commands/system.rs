@@ -1,0 +1,159 @@
+use arboard::Clipboard;
+use base64::Engine;
+use std::process::Command;
+
+use crate::services::clipboard_listener::get_icons_dir;
+
+#[tauri::command]
+pub fn get_clipboard_content() -> Result<String, String> {
+    let mut clipboard = Clipboard::new().map_err(|e| e.to_string())?;
+    clipboard.get_text().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_clipboard_content(content: String) -> Result<(), String> {
+    let mut clipboard = Clipboard::new().map_err(|e| e.to_string())?;
+    clipboard.set_text(&content).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_app_icon_path(app_name: String) -> Option<String> {
+    let path = get_icons_dir().join(format!("{}.png", app_name));
+    if path.exists() {
+        Some(path.to_string_lossy().to_string())
+    } else {
+        None
+    }
+}
+
+#[tauri::command]
+pub fn open_content(content: String, content_type: String) -> Result<(), String> {
+    let temp_dir = std::env::temp_dir();
+    let filename = format!("ClipNote_{}", chrono::Local::now().format("%Y%m%d_%H%M%S"));
+
+    match content_type.as_str() {
+        "url" => open_url(&content),
+        "image" => {
+            if content.starts_with("data:") {
+                let path = save_data_url_to_temp(&content, &temp_dir, &filename)?;
+                open_with_default_app(&path)
+            } else if std::path::Path::new(&content).exists() {
+                open_with_default_app(&content)
+            } else {
+                Err("Image file not found".to_string())
+            }
+        }
+        "video" | "audio" | "file" => {
+            let path = content.lines().next().unwrap_or(&content).trim();
+            if std::path::Path::new(path).exists() {
+                open_with_default_app(path)
+            } else {
+                Err("File not found".to_string())
+            }
+        }
+        _ => {
+            // text, code, color, other
+            let path = save_text_to_temp(&content, &temp_dir, &filename)?;
+            open_with_default_app(&path)
+        }
+    }
+}
+
+fn open_url(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Command::new("open").arg(url).spawn().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn open_with_default_app(path: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("cmd")
+            .args(["/C", "start", "", path])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Command::new("open").arg(path).spawn().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn save_data_url_to_temp(
+    data_url: &str,
+    temp_dir: &std::path::Path,
+    filename: &str,
+) -> Result<String, String> {
+    let b64 = data_url.split(',').nth(1).ok_or("Invalid data URL")?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .map_err(|e| e.to_string())?;
+
+    let ext = if data_url.contains("image/gif") { "gif" } else { "png" };
+    let path = temp_dir.join(format!("{}.{}", filename, ext));
+
+    if ext == "gif" {
+        std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    } else {
+        let img = image::load_from_memory(&bytes).map_err(|e| e.to_string())?;
+        img.save(&path).map_err(|e| e.to_string())?;
+    }
+
+    Ok(path.to_string_lossy().to_string())
+}
+
+fn save_text_to_temp(
+    content: &str,
+    temp_dir: &std::path::Path,
+    filename: &str,
+) -> Result<String, String> {
+    use std::io::Write;
+    let path = temp_dir.join(format!("{}.txt", filename));
+    let mut file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+    file.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn open_file(path: String) -> Result<(), String> {
+    open_with_default_app(&path)
+}
+
+#[tauri::command]
+pub fn open_folder(path: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("explorer")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        Command::new("xdg-open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+
+    Ok(())
+}
