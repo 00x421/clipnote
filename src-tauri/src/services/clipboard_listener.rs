@@ -91,8 +91,9 @@ pub fn start_listener(app: AppHandle) {
                             last_image_hash = None;
 
                             let content_type = detect_content_type(&content);
-                            let preview = if content.len() > 100 {
-                                format!("{}...", &content[..100])
+                            let preview = if content.chars().count() > 100 {
+                                let truncated: String = content.chars().take(100).collect();
+                                format!("{}...", truncated)
                             } else {
                                 content.clone()
                             };
@@ -181,23 +182,27 @@ fn detect_content_type(content: &str) -> String {
         }
     }
 
-    // 代码：多行或含典型关键字
-    let code_indicators = [
-        "fn ", "function ", "def ", "class ", "const ", "let ", "var ",
-        "import ", "export ", "pub fn", "async ", "return ",
-        "-> ", "=> ", "impl ", "struct ", "enum ", "trait ",
-        "#include", "#include <", "#define", "using namespace",
-        "package main", "func ", "module ",
+    // 代码评分系统（参考 tiez-clipboard）
+    let mut score = 0;
+    let keywords = [
+        "import ", "const ", "let ", "var ", "function ", "class ",
+        "pub fn ", "impl ", "#include", "package ", "interface ",
+        "namespace ", "void ", "return ", "if (", "for (", "while ",
+        "=>",
     ];
-    let has_code_keyword = code_indicators.iter().any(|k| content.contains(k));
-    let line_count = content.lines().count();
-    if has_code_keyword && line_count >= 2 {
+    for k in &keywords {
+        if content.contains(k) { score += 1; }
+    }
+    if content.contains(";") { score += 1; }
+    if content.contains("{") && content.contains("}") { score += 1; }
+    if content.contains("</") && content.contains(">") { score += 2; }
+    if score >= 2 {
         return "code".to_string();
     }
-    // 单行但有多个代码特征
-    let code_chars = ['{', '}', ';', '=', '<', '>'];
-    let code_char_count = code_chars.iter().filter(|&&c| content.contains(c)).count();
-    if code_char_count >= 3 {
+    // JSON / 对象字面量
+    if trimmed.starts_with("{") && trimmed.ends_with("}")
+        && content.contains(":") && content.contains("\"")
+    {
         return "code".to_string();
     }
 
