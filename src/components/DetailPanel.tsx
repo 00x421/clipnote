@@ -1,0 +1,284 @@
+import { useState, useEffect, useRef } from 'react';
+import { convertFileSrc } from '@tauri-apps/api/core';
+import type { ClipboardEntry } from '../types';
+import AppIcon from './AppIcon';
+import UrlPreview from './UrlPreview';
+import * as api from '../hooks/useApi';
+
+// highlight.js
+import hljs from 'highlight.js/lib/core';
+import javascript from 'highlight.js/lib/languages/javascript';
+import typescript from 'highlight.js/lib/languages/typescript';
+import python from 'highlight.js/lib/languages/python';
+import rust from 'highlight.js/lib/languages/rust';
+import json from 'highlight.js/lib/languages/json';
+import xml from 'highlight.js/lib/languages/xml';
+import css from 'highlight.js/lib/languages/css';
+import bash from 'highlight.js/lib/languages/bash';
+import sql from 'highlight.js/lib/languages/sql';
+import java from 'highlight.js/lib/languages/java';
+import cpp from 'highlight.js/lib/languages/cpp';
+import csharp from 'highlight.js/lib/languages/csharp';
+import go from 'highlight.js/lib/languages/go';
+import yaml from 'highlight.js/lib/languages/yaml';
+import markdown from 'highlight.js/lib/languages/markdown';
+
+hljs.registerLanguage('javascript', javascript);
+hljs.registerLanguage('js', javascript);
+hljs.registerLanguage('typescript', typescript);
+hljs.registerLanguage('ts', typescript);
+hljs.registerLanguage('python', python);
+hljs.registerLanguage('py', python);
+hljs.registerLanguage('rust', rust);
+hljs.registerLanguage('rs', rust);
+hljs.registerLanguage('json', json);
+hljs.registerLanguage('xml', xml);
+hljs.registerLanguage('html', xml);
+hljs.registerLanguage('css', css);
+hljs.registerLanguage('bash', bash);
+hljs.registerLanguage('shell', bash);
+hljs.registerLanguage('sql', sql);
+hljs.registerLanguage('java', java);
+hljs.registerLanguage('cpp', cpp);
+hljs.registerLanguage('c', cpp);
+hljs.registerLanguage('csharp', csharp);
+hljs.registerLanguage('cs', csharp);
+hljs.registerLanguage('go', go);
+hljs.registerLanguage('yaml', yaml);
+hljs.registerLanguage('yml', yaml);
+hljs.registerLanguage('markdown', markdown);
+hljs.registerLanguage('md', markdown);
+
+// ========== 工具函数 ==========
+
+interface DetailPanelProps {
+  item: ClipboardEntry | null;
+  onDelete: (id: number) => void;
+  onTogglePin: (id: number, pinned: boolean) => void;
+}
+
+function formatFullTime(ts: number): string {
+  const d = new Date(ts);
+  return d.toLocaleString('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function getTypeLabel(type: string): string {
+  switch (type) {
+    case 'url': return '链接';
+    case 'image': return '图片';
+    case 'video': return '视频';
+    case 'audio': return '音频';
+    case 'color': return '颜色';
+    case 'code': return '代码';
+    case 'file': return '文件';
+    case 'other': return '其他';
+    default: return '文本';
+  }
+}
+
+function getTypeIcon(type: string) {
+  switch (type) {
+    case 'url':
+      return <svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></svg>;
+    case 'image':
+      return <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></svg>;
+    case 'video':
+      return <svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3" /></svg>;
+    case 'audio':
+      return <svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></svg>;
+    case 'color':
+      return <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><circle cx="12" cy="12" r="4" /></svg>;
+    case 'code':
+      return <svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6" /><polyline points="8 6 2 12 8 18" /></svg>;
+    case 'file':
+      return <svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" /></svg>;
+    case 'other':
+      return <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /><circle cx="5" cy="12" r="1" /></svg>;
+    default:
+      return <svg viewBox="0 0 24 24"><polyline points="4 7 4 4 20 4 20 7" /><line x1="9" y1="20" x2="15" y2="20" /><line x1="12" y1="4" x2="12" y2="20" /></svg>;
+  }
+}
+
+function isImagePath(content: string): boolean {
+  return /\.(png|jpg|jpeg|bmp|webp|gif|svg|tiff?)$/i.test(content);
+}
+
+// ========== 代码高亮组件（内部组件）==========
+
+function CodeBlock({ content }: { content: string }) {
+  const codeRef = useRef<HTMLElement>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (codeRef.current) {
+      codeRef.current.textContent = content;
+      hljs.highlightElement(codeRef.current);
+    }
+  }, [content]);
+
+  const handleCopy = async () => {
+    await navigator.clipboard.writeText(content);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
+  const detected = hljs.highlightAuto(content, [
+    'javascript', 'typescript', 'python', 'rust',
+    'json', 'html', 'css', 'bash', 'sql', 'java',
+    'cpp', 'csharp', 'go', 'yaml', 'markdown'
+  ]);
+
+  return (
+    <div className="code-block">
+      <div className="code-header">
+        <span className="code-lang">{detected.language || 'code'}</span>
+        <button className="code-copy-btn" onClick={handleCopy}>
+          {copied ? '已复制' : '复制'}
+        </button>
+      </div>
+      <pre className="code-pre">
+        <code ref={codeRef} className={`hljs language-${detected.language || 'plaintext'}`}>
+          {content}
+        </code>
+      </pre>
+    </div>
+  );
+}
+
+// ========== 主组件 ==========
+
+export default function DetailPanel({ item, onDelete, onTogglePin }: DetailPanelProps) {
+  if (!item) {
+    return (
+      <div className="detail-pane">
+        <div className="detail-body" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <div className="empty-state">
+            <svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+            <p>选择一条记录查看详情</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const isImage = item.content_type === 'image' || isImagePath(item.content);
+
+  return (
+    <div className="detail-pane">
+      <div className="detail-header">
+        <div className="detail-type">
+          {getTypeIcon(item.content_type)}
+          <span>{getTypeLabel(item.content_type)}</span>
+        </div>
+        <div className="detail-actions">
+          <button title="打开" onClick={() => api.openContent(item.content, item.content_type)}>
+            <svg viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" /></svg>
+          </button>
+          <button title={item.is_pinned ? '取消置顶' : '置顶'} onClick={() => onTogglePin(item.id, !item.is_pinned)}>
+            <svg viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" /></svg>
+          </button>
+          <button title="删除" className="danger" onClick={() => onDelete(item.id)}>
+            <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
+          </button>
+        </div>
+      </div>
+
+      <div className="detail-body">
+        {item.content_type === 'url' ? (
+          <UrlPreview url={item.content} />
+        ) : isImage ? (
+          <div className="prev-box" style={{ padding: 0, overflow: 'hidden', textAlign: 'center' }}>
+            <img
+              src={
+                item.content.startsWith('data:')
+                  ? item.content
+                  : convertFileSrc(item.content)
+              }
+              alt="clipboard image"
+              style={{ maxWidth: '100%', maxHeight: 300, borderRadius: 'var(--radius-sm)', display: 'block', margin: '0 auto' }}
+            />
+          </div>
+        ) : item.content_type === 'color' ? (
+          <div style={{ textAlign: 'center' }}>
+            <div style={{
+              width: '100%', height: 80, borderRadius: 'var(--radius)',
+              background: item.content, border: '1px solid var(--border)', marginBottom: 10,
+            }} />
+            <div className="prev-box" style={{ textAlign: 'center', fontFamily: 'var(--font-mono)', fontSize: 14 }}>
+              {item.content}
+            </div>
+          </div>
+        ) : item.content_type === 'code' ? (
+          <CodeBlock content={item.content} />
+        ) : (
+          <div className="prev-box">
+            {item.content}
+          </div>
+        )}
+
+        <div className="meta-tbl">
+          <div className="meta-row">
+            <div className="meta-key">类型</div>
+            <div className="meta-val">{getTypeLabel(item.content_type)}</div>
+          </div>
+          <div className="meta-row">
+            <div className="meta-key">来源应用</div>
+            <div className="meta-val">
+              <AppIcon app={item.source_app} size={14} />
+              {item.source_app || '未知'}
+            </div>
+          </div>
+          <div className="meta-row">
+            <div className="meta-key">创建时间</div>
+            <div className="meta-val">{formatFullTime(item.timestamp)}</div>
+          </div>
+          {!isImage && item.content_type !== 'url' && (
+            <>
+              <div className="meta-row">
+                <div className="meta-key">字符数</div>
+                <div className="meta-val">{item.content.length}</div>
+              </div>
+              <div className="meta-row">
+                <div className="meta-key">行数</div>
+                <div className="meta-val">{item.content.split('\n').length}</div>
+              </div>
+            </>
+          )}
+          {item.content_type === 'url' && (
+            <div className="meta-row">
+              <div className="meta-key">域名</div>
+              <div className="meta-val">{(() => {
+                try { return new URL(item.content).hostname; }
+                catch { return item.content; }
+              })()}</div>
+            </div>
+          )}
+          {isImage && !item.content.startsWith('data:') && (
+            <div className="meta-row">
+              <div className="meta-key">文件路径</div>
+              <div className="meta-val" style={{ fontSize: 10, wordBreak: 'break-all' }}>{item.content}</div>
+            </div>
+          )}
+          <div className="meta-row">
+            <div className="meta-key">使用次数</div>
+            <div className="meta-val">{item.use_count}</div>
+          </div>
+        </div>
+
+        {item.tags.length > 0 && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {item.tags.map(tag => (
+              <span key={tag} className="detail-tag">{tag}</span>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

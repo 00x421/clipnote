@@ -1,0 +1,104 @@
+import React, { createContext, useContext, useReducer, ReactNode } from 'react';
+import type { ClipboardEntry, SnippetGroup, Snippet, FileGroup, FileFavorite, Settings, TabType } from '../types';
+
+interface AppState {
+  activeTab: TabType;
+  clipboardHistory: ClipboardEntry[];
+  snippetGroups: SnippetGroup[];
+  snippets: Snippet[];
+  fileGroups: FileGroup[];
+  fileFavorites: FileFavorite[];
+  settings: Settings;
+  searchQuery: string;
+  isLoading: boolean;
+}
+
+type AppAction =
+  | { type: 'SET_TAB'; payload: TabType }
+  | { type: 'SET_CLIPBOARD_HISTORY'; payload: ClipboardEntry[] }
+  | { type: 'ADD_CLIPBOARD_ENTRY'; payload: ClipboardEntry }
+  | { type: 'DELETE_CLIPBOARD_ENTRY'; payload: number }
+  | { type: 'SET_SNIPPET_GROUPS'; payload: SnippetGroup[] }
+  | { type: 'SET_SNIPPETS'; payload: Snippet[] }
+  | { type: 'SET_FILE_GROUPS'; payload: FileGroup[] }
+  | { type: 'SET_FILE_FAVORITES'; payload: FileFavorite[] }
+  | { type: 'SET_SETTINGS'; payload: Settings }
+  | { type: 'SET_SEARCH_QUERY'; payload: string }
+  | { type: 'SET_LOADING'; payload: boolean };
+
+const initialState: AppState = {
+  activeTab: 'history',
+  clipboardHistory: [],
+  snippetGroups: [],
+  snippets: [],
+  fileGroups: [],
+  fileFavorites: [],
+  settings: {
+    theme: 'system',
+    hotkey: 'Alt+C',
+    autostart: true,
+    retention_days: 3,
+    max_history: 1000,
+    deduplicate: true,
+  },
+  searchQuery: '',
+  isLoading: false,
+};
+
+function appReducer(state: AppState, action: AppAction): AppState {
+  switch (action.type) {
+    case 'SET_TAB':
+      return { ...state, activeTab: action.payload };
+    case 'SET_CLIPBOARD_HISTORY':
+      return { ...state, clipboardHistory: action.payload };
+    case 'ADD_CLIPBOARD_ENTRY':
+      return {
+        ...state,
+        clipboardHistory: [action.payload, ...state.clipboardHistory.filter(e => e.id !== action.payload.id)]
+      };
+    case 'DELETE_CLIPBOARD_ENTRY':
+      return {
+        ...state,
+        clipboardHistory: state.clipboardHistory.filter(e => e.id !== action.payload),
+      };
+    case 'SET_SNIPPET_GROUPS':
+      return { ...state, snippetGroups: action.payload };
+    case 'SET_SNIPPETS':
+      return { ...state, snippets: action.payload };
+    case 'SET_FILE_GROUPS':
+      return { ...state, fileGroups: action.payload };
+    case 'SET_FILE_FAVORITES':
+      return { ...state, fileFavorites: action.payload };
+    case 'SET_SETTINGS':
+      return { ...state, settings: action.payload };
+    case 'SET_SEARCH_QUERY':
+      return { ...state, searchQuery: action.payload };
+    case 'SET_LOADING':
+      return { ...state, isLoading: action.payload };
+    default:
+      return state;
+  }
+}
+
+const AppContext = createContext<{
+  state: AppState;
+  dispatch: React.Dispatch<AppAction>;
+} | null>(null);
+
+export function AppProvider({ children }: { children: ReactNode }) {
+  const [state, dispatch] = useReducer(appReducer, initialState);
+
+  return (
+    <AppContext.Provider value={{ state, dispatch }}>
+      {children}
+    </AppContext.Provider>
+  );
+}
+
+export function useAppState() {
+  const context = useContext(AppContext);
+  if (!context) {
+    throw new Error('useAppState must be used within AppProvider');
+  }
+  return context;
+}

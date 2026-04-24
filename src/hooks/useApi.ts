@@ -1,0 +1,121 @@
+import { invoke } from '@tauri-apps/api/core';
+import type { ClipboardEntry, SnippetGroup, Snippet, FileGroup, FileFavorite, Settings } from '../types';
+
+// 剪贴板历史
+export async function getHistory(limit = 100, offset = 0, contentType?: string): Promise<ClipboardEntry[]> {
+  return invoke('get_history', { limit, offset, contentType });
+}
+
+export async function addClipboard(content: string, contentType: string, sourceApp: string, preview: string): Promise<number> {
+  return invoke('add_clipboard', {
+    request: { content, content_type: contentType, source_app: sourceApp, preview }
+  });
+}
+
+export async function deleteClipboard(id: number): Promise<void> {
+  return invoke('delete_clipboard', { id });
+}
+
+export async function clearHistory(): Promise<void> {
+  return invoke('clear_history');
+}
+
+export async function togglePin(id: number, pinned: boolean): Promise<void> {
+  return invoke('toggle_pin', { id, pinned });
+}
+
+export async function searchHistory(query: string, limit = 50): Promise<ClipboardEntry[]> {
+  return invoke('search_history', { query, limit });
+}
+
+export async function updateTags(id: number, tags: string[]): Promise<void> {
+  return invoke('update_tags', { id, tags });
+}
+
+// 快捷短语
+export async function getSnippetGroups(): Promise<SnippetGroup[]> {
+  return invoke('get_snippet_groups');
+}
+
+export async function createSnippetGroup(name: string): Promise<number> {
+  return invoke('create_snippet_group', { name });
+}
+
+export async function deleteSnippetGroup(id: number): Promise<void> {
+  return invoke('delete_snippet_group', { id });
+}
+
+export async function getSnippets(groupId?: number): Promise<Snippet[]> {
+  return invoke('get_snippets', { groupId });
+}
+
+export async function createSnippet(groupId: number, content: string, title: string): Promise<number> {
+  return invoke('create_snippet', { groupId, content, title });
+}
+
+export async function updateSnippet(id: number, content: string, title: string): Promise<void> {
+  return invoke('update_snippet', { id, content, title });
+}
+
+export async function deleteSnippet(id: number): Promise<void> {
+  return invoke('delete_snippet', { id });
+}
+
+// 文件收藏
+export async function getFileGroups(): Promise<FileGroup[]> {
+  return invoke('get_file_groups');
+}
+
+export async function createFileGroup(name: string): Promise<number> {
+  return invoke('create_file_group', { name });
+}
+
+export async function deleteFileGroup(id: number): Promise<void> {
+  return invoke('delete_file_group', { id });
+}
+
+export async function getFileFavorites(groupId?: number): Promise<FileFavorite[]> {
+  return invoke('get_file_favorites', { groupId });
+}
+
+export async function addFileFavorite(groupId: number, path: string, name: string, isFolder: boolean): Promise<number> {
+  return invoke('add_file_favorite', { groupId, path, name, isFolder });
+}
+
+export async function removeFileFavorite(id: number): Promise<void> {
+  return invoke('remove_file_favorite', { id });
+}
+
+// 设置
+export async function getSettings(): Promise<Settings> {
+  return invoke('get_settings');
+}
+
+export async function setSetting(key: string, value: string): Promise<void> {
+  return invoke('set_setting', { key, value });
+}
+
+// 系统
+export async function getClipboardContent(): Promise<string> {
+  return invoke('get_clipboard_content');
+}
+
+export async function setClipboardContent(content: string): Promise<void> {
+  return invoke('set_clipboard_content', { content });
+}
+
+export async function openFile(path: string): Promise<void> {
+  return invoke('open_file', { path });
+}
+
+export async function openContent(content: string, contentType: string): Promise<void> {
+  return invoke('open_content', { content, contentType });
+}
+
+export async function openFolder(path: string): Promise<void> {
+  return invoke('open_folder', { path });
+}
+
+export async function getAppIconPath(appName: string): Promise<string | null> {
+  return invoke('get_app_icon_path', { appName });
+}
