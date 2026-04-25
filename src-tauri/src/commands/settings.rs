@@ -10,6 +10,8 @@ pub struct Settings {
     pub retention_days: i32,
     pub max_history: i32,
     pub deduplicate: bool,
+    pub style: String,
+    pub surface_opacity: i32,
 }
 
 impl Default for Settings {
@@ -21,6 +23,8 @@ impl Default for Settings {
             retention_days: 3,
             max_history: 1000,
             deduplicate: true,
+            style: "mica".to_string(),
+            surface_opacity: 50,
         }
     }
 }
@@ -50,6 +54,8 @@ pub fn get_settings(state: tauri::State<AppState>) -> Result<Settings, String> {
             "retention_days" => settings.retention_days = value.parse().unwrap_or(3),
             "max_history" => settings.max_history = value.parse().unwrap_or(1000),
             "deduplicate" => settings.deduplicate = value == "true",
+            "style" => settings.style = value,
+            "surface_opacity" => settings.surface_opacity = value.parse().unwrap_or(50),
             _ => {}
         }
     }

@@ -1,4 +1,4 @@
-import { X, Sun, Moon, Monitor } from 'lucide-react';
+import { X, Sun, Moon, Monitor, Sparkles, Gem } from 'lucide-react';
 import type { Settings as SettingsType } from '../types';
 
 interface SettingsPanelProps {
@@ -39,6 +39,41 @@ export default function SettingsPanel({ settings, isOpen, onClose, onUpdateSetti
                   {opt.icon} {opt.label}
                 </button>
               ))}
+            </div>
+          </div>
+
+          {/* Visual Style */}
+          <div className="setting-row">
+            <div>
+              <div className="setting-label">视觉风格</div>
+            </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              {[
+                { key: 'mica', icon: <Gem size={14} />, label: '云母' },
+                { key: 'acrylic', icon: <Sparkles size={14} />, label: '毛玻璃' },
+              ].map(opt => (
+                <button key={opt.key}
+                  className={`win-btn ${settings.style === opt.key ? 'accent' : ''}`}
+                  onClick={() => onUpdateSetting('style', opt.key)}>
+                  {opt.icon} {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Surface Opacity */}
+          <div className="setting-row">
+            <div>
+              <div className="setting-label">面板透明度</div>
+              <div className="setting-sublabel">调节面板底板的透明程度</div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <input type="range" min="0" max="100" value={settings.surface_opacity}
+                style={{ width: 100, accentColor: 'var(--accent)' }}
+                onChange={e => onUpdateSetting('surface_opacity', e.target.value)} />
+              <span style={{ fontSize: 11, color: 'var(--text-2)', minWidth: 28, textAlign: 'right' }}>
+                {settings.surface_opacity}%
+              </span>
             </div>
           </div>
 

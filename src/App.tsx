@@ -45,7 +45,7 @@ function AppContent() {
         dispatch({ type: 'SET_FILE_GROUPS', payload: fileGroups });
         dispatch({ type: 'SET_FILE_FAVORITES', payload: fileFavorites });
         dispatch({ type: 'SET_SETTINGS', payload: settings });
-        applyTheme(settings.theme);
+        applyTheme(settings.theme, settings.style, settings.surface_opacity);
       } catch (error) {
         console.error('Failed to load data:', error);
       }
@@ -68,8 +68,12 @@ function AppContent() {
     return () => { unlisten.then(fn => fn()); };
   }, [dispatch]);
 
-  const applyTheme = (theme: string) => {
+  const applyTheme = (theme: string, style: string, surfaceOpacity: number = 50) => {
     const root = document.documentElement;
+    const normalizedStyle = style === 'acrylic' ? 'acrylic' : 'mica';
+    root.setAttribute('data-style', normalizedStyle);
+    const scale = Math.min(2, Math.max(0, surfaceOpacity / 50));
+    root.style.setProperty('--surface-opacity-scale', scale.toString());
     if (theme === 'dark') root.classList.add('dark');
     else if (theme === 'light') root.classList.remove('dark');
     else {
@@ -77,6 +81,20 @@ function AppContent() {
       else root.classList.remove('dark');
     }
   };
+
+  // Re-apply dark class when OS theme changes (only when theme=system)
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const handler = () => {
+      if (state.settings.theme === 'system') {
+        const root = document.documentElement;
+        if (media.matches) root.classList.add('dark');
+        else root.classList.remove('dark');
+      }
+    };
+    media.addEventListener('change', handler);
+    return () => media.removeEventListener('change', handler);
+  }, [state.settings.theme]);
 
   const handleDeleteClipboard = async (id: number) => {
     await api.deleteClipboard(id);
@@ -94,7 +112,7 @@ function AppContent() {
     await api.setSetting(key, value);
     const settings = await api.getSettings();
     dispatch({ type: 'SET_SETTINGS', payload: settings });
-    applyTheme(settings.theme);
+    applyTheme(settings.theme, settings.style, settings.surface_opacity);
   };
 
   const filteredHistory = state.clipboardHistory.filter(item => {

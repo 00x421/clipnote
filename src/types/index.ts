@@ -51,6 +51,8 @@ export interface Settings {
   retention_days: number;
   max_history: number;
   deduplicate: boolean;
+  style: string;
+  surface_opacity: number;
 }
 
 export type TabType = 'history' | 'snippets' | 'files' | 'tags';

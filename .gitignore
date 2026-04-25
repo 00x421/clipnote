@@ -26,6 +26,9 @@ dist-ssr
 # Claude / Superpowers
 .claude
 .superpowers
+docs/superpowers/
+.playwright-mcp
+*.png
 
 # Rust
 src-tauri/target/
