@@ -40,6 +40,8 @@ const initialState: AppState = {
     retention_days: 3,
     max_history: 1000,
     deduplicate: true,
+    style: 'mica',
+    surface_opacity: 50,
   },
   searchQuery: '',
   isLoading: false,
