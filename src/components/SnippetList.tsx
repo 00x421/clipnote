@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Plus, Copy, Trash2 } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { Plus, Copy, Trash2, Pencil } from 'lucide-react';
 import { setClipboardContent } from '../hooks/useApi';
 import type { SnippetGroup, Snippet } from '../types';
 
@@ -8,20 +8,41 @@ interface SnippetListProps {
   snippets: Snippet[];
   onCreateGroup: (name: string) => void;
   onDeleteGroup?: (id: number) => void;
+  onRenameGroup?: (id: number, name: string) => void;
   onCreateSnippet: (groupId: number, content: string, title: string) => void;
   onDeleteSnippet: (id: number) => void;
   onCopy?: () => void;
 }
 
-export default function SnippetList({ groups, snippets, onCreateGroup, onCreateSnippet, onDeleteSnippet, onCopy }: SnippetListProps) {
-  const [selectedGroupId, setSelectedGroupId] = useState<number | null>(groups[0]?.id ?? null);
+export default function SnippetList({ groups, snippets, onCreateGroup, onDeleteGroup, onRenameGroup, onCreateSnippet, onDeleteSnippet, onCopy }: SnippetListProps) {
+  const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
   const [showAddGroup, setShowAddGroup] = useState(false);
   const [showAddSnippet, setShowAddSnippet] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
   const [newSnippetTitle, setNewSnippetTitle] = useState('');
   const [newSnippetContent, setNewSnippetContent] = useState('');
+  const [renamingGroupId, setRenamingGroupId] = useState<number | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const renameRef = useRef<HTMLInputElement>(null);
 
-  const filteredSnippets = selectedGroupId ? snippets.filter(s => s.group_id === selectedGroupId) : snippets;
+  // Auto-select first group & auto-create default group
+  useEffect(() => {
+    if (groups.length > 0 && !selectedGroupId) {
+      setSelectedGroupId(groups[0].id);
+    }
+    if (groups.length === 0) {
+      onCreateGroup('默认分组');
+    }
+  }, [groups]);
+
+  useEffect(() => {
+    if (renamingGroupId && renameRef.current) {
+      renameRef.current.focus();
+      renameRef.current.select();
+    }
+  }, [renamingGroupId]);
+
+  const filteredSnippets = selectedGroupId ? snippets.filter(s => s.group_id === selectedGroupId) : [];
 
   const handleCopy = async (content: string) => {
     await setClipboardContent(content);
@@ -45,6 +66,18 @@ export default function SnippetList({ groups, snippets, onCreateGroup, onCreateS
     }
   };
 
+  const handleRenameConfirm = () => {
+    if (renamingGroupId && renameValue.trim() && onRenameGroup) {
+      onRenameGroup(renamingGroupId, renameValue.trim());
+    }
+    setRenamingGroupId(null);
+  };
+
+  const handleRenameStart = (group: SnippetGroup) => {
+    setRenamingGroupId(group.id);
+    setRenameValue(group.name);
+  };
+
   return (
     <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
       {/* Group list */}
@@ -58,11 +91,41 @@ export default function SnippetList({ groups, snippets, onCreateGroup, onCreateS
           {groups.map(group => (
             <div
               key={group.id}
-              className={`nav-item ${selectedGroupId === group.id ? 'active' : ''}`}
-              style={{ fontSize: 13 }}
-              onClick={() => setSelectedGroupId(group.id)}
+              className={`nav-item group-item ${selectedGroupId === group.id ? 'active' : ''}`}
+              style={{ fontSize: 13, position: 'relative' }}
+              onClick={() => { setSelectedGroupId(group.id); setRenamingGroupId(null); }}
+              onDoubleClick={() => handleRenameStart(group)}
+              onContextMenu={e => {
+                e.preventDefault();
+                handleRenameStart(group);
+              }}
             >
-              📝 {group.name}
+              {renamingGroupId === group.id ? (
+                <input
+                  ref={renameRef}
+                  className="win-input"
+                  style={{ width: '100%', height: 22, fontSize: 12, padding: '0 6px' }}
+                  value={renameValue}
+                  onChange={e => setRenameValue(e.target.value)}
+                  onBlur={handleRenameConfirm}
+                  onKeyDown={e => { if (e.key === 'Enter') handleRenameConfirm(); if (e.key === 'Escape') setRenamingGroupId(null); }}
+                  onClick={e => e.stopPropagation()}
+                />
+              ) : (
+                <>
+                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>📝 {group.name}</span>
+                  <div className="group-actions">
+                    <button className="clip-act-btn" title="重命名" onClick={e => { e.stopPropagation(); handleRenameStart(group); }}>
+                      <Pencil size={12} />
+                    </button>
+                    {onDeleteGroup && (
+                      <button className="clip-act-btn danger" title="删除" onClick={e => { e.stopPropagation(); onDeleteGroup(group.id); }}>
+                        <Trash2 size={12} />
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           ))}
         </div>

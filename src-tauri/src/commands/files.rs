@@ -72,6 +72,14 @@ pub fn delete_file_group(state: tauri::State<AppState>, id: i64) -> Result<(), S
 }
 
 #[tauri::command]
+pub fn rename_file_group(state: tauri::State<AppState>, id: i64, name: String) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    conn.execute("UPDATE file_groups SET name = ?1 WHERE id = ?2", [&name, &id.to_string()])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
 pub fn get_file_favorites(
     state: tauri::State<AppState>,
     group_id: Option<i64>,

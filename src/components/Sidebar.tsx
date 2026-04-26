@@ -121,24 +121,31 @@ export default function Sidebar({ onSettingsClick, contentTypeFilter, onContentT
         <div className="sb-divider" />
 
         <div className="sb-label">页面</div>
-        {pageItems.map(item => {
-          const count = item.id === 'snippets'
-            ? state.snippets.length
-            : item.id === 'files'
-              ? state.fileFavorites.length
-              : 0;
-          return (
-            <div
-              key={item.id}
-              className={`sb-item ${state.activeTab === item.id ? 'active' : ''}`}
-              onClick={() => dispatch({ type: 'SET_TAB', payload: item.id })}
-            >
-              <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="2" /><line x1="8" y1="7" x2="16" y2="7" /><line x1="8" y1="11" x2="14" y2="11" /></svg>
-              <span className="lbl">{item.label}</span>
-              {count > 0 && <span className="cnt">{count}</span>}
-            </div>
-          );
-        })}
+        {(() => {
+          const pageIcons: Record<string, React.ReactNode> = {
+            snippets: <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="8" y1="13" x2="16" y2="13" /><line x1="8" y1="17" x2="13" y2="17" /></svg>,
+            files: <svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" /></svg>,
+            tags: <svg viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" /><line x1="7" y1="7" x2="7.01" y2="7" /></svg>,
+          };
+          return pageItems.map(item => {
+            const count = item.id === 'snippets'
+              ? state.snippets.length
+              : item.id === 'files'
+                ? state.fileFavorites.length
+                : 0;
+            return (
+              <div
+                key={item.id}
+                className={`sb-item ${state.activeTab === item.id ? 'active' : ''}`}
+                onClick={() => dispatch({ type: 'SET_TAB', payload: item.id })}
+              >
+                {pageIcons[item.id]}
+                <span className="lbl">{item.label}</span>
+                {count > 0 && <span className="cnt">{count}</span>}
+              </div>
+            );
+          });
+        })()}
       </div>
 
       <div style={{ padding: '4px 0', borderTop: '1px solid var(--border)' }}>

@@ -116,9 +116,11 @@ function AppContent() {
   };
 
   const filteredHistory = state.clipboardHistory.filter(item => {
-    const matchesSearch = !state.searchQuery ||
-      item.content.toLowerCase().includes(state.searchQuery.toLowerCase()) ||
-      item.preview.toLowerCase().includes(state.searchQuery.toLowerCase());
+    const q = state.searchQuery.trim().toLowerCase();
+    const matchesSearch = !q ||
+      item.content.toLowerCase().includes(q) ||
+      item.preview.toLowerCase().includes(q) ||
+      item.tags.some(t => t.toLowerCase().includes(q));
     const matchesType = contentTypeFilter === 'pinned'
       ? item.is_pinned
       : !contentTypeFilter || item.content_type === contentTypeFilter;
@@ -147,6 +149,16 @@ function AppContent() {
             selectedId={selectedId}
             onSelect={setSelectedId}
             onContextMenu={handleContextMenu}
+            onUpdateTags={async (id, tags) => {
+              await api.updateTags(id, tags);
+              dispatch({ type: 'SET_CLIPBOARD_HISTORY', payload: await api.getHistory(100, 0) });
+            }}
+            onCopy={async (content) => {
+              await api.setClipboardContent(content);
+              showToast('已复制');
+            }}
+            onTogglePin={handleTogglePin}
+            onDelete={handleDeleteClipboard}
           />
         );
       case 'snippets':
@@ -156,6 +168,15 @@ function AppContent() {
             snippets={state.snippets}
             onCreateGroup={async (name) => {
               await api.createSnippetGroup(name);
+              dispatch({ type: 'SET_SNIPPET_GROUPS', payload: await api.getSnippetGroups() });
+            }}
+            onDeleteGroup={async (id) => {
+              await api.deleteSnippetGroup(id);
+              dispatch({ type: 'SET_SNIPPET_GROUPS', payload: await api.getSnippetGroups() });
+              dispatch({ type: 'SET_SNIPPETS', payload: await api.getSnippets() });
+            }}
+            onRenameGroup={async (id, name) => {
+              await api.renameSnippetGroup(id, name);
               dispatch({ type: 'SET_SNIPPET_GROUPS', payload: await api.getSnippetGroups() });
             }}
             onCreateSnippet={async (groupId, content, title) => {
@@ -178,6 +199,15 @@ function AppContent() {
               await api.createFileGroup(name);
               dispatch({ type: 'SET_FILE_GROUPS', payload: await api.getFileGroups() });
             }}
+            onDeleteGroup={async (id) => {
+              await api.deleteFileGroup(id);
+              dispatch({ type: 'SET_FILE_GROUPS', payload: await api.getFileGroups() });
+              dispatch({ type: 'SET_FILE_FAVORITES', payload: await api.getFileFavorites() });
+            }}
+            onRenameGroup={async (id, name) => {
+              await api.renameFileGroup(id, name);
+              dispatch({ type: 'SET_FILE_GROUPS', payload: await api.getFileGroups() });
+            }}
             onAddFile={async (groupId, path, name, isFolder) => {
               await api.addFileFavorite(groupId, path, name, isFolder);
               dispatch({ type: 'SET_FILE_FAVORITES', payload: await api.getFileFavorites() });
@@ -189,7 +219,7 @@ function AppContent() {
           />
         );
       case 'tags':
-        return <TagManager entries={state.clipboardHistory} />;
+        return <TagManager entries={state.clipboardHistory} onCopy={() => showToast('已复制到剪贴板')} />;
       default:
         return null;
     }
@@ -279,6 +309,10 @@ function AppContent() {
             item={selectedItem ?? null}
             onDelete={handleDeleteClipboard}
             onTogglePin={handleTogglePin}
+            onUpdateTags={async (id, tags) => {
+              await api.updateTags(id, tags);
+              dispatch({ type: 'SET_CLIPBOARD_HISTORY', payload: await api.getHistory(100, 0) });
+            }}
           />
         )}
       </div>
