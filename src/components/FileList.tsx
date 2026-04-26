@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Plus, Trash2, Folder, File, ExternalLink, FolderOpen } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { Plus, Trash2, Folder, File, ExternalLink, FolderOpen, Pencil } from 'lucide-react';
 import { openFile } from '../hooks/useApi';
 import type { FileGroup, FileFavorite } from '../types';
 
@@ -8,18 +8,38 @@ interface FileListProps {
   files: FileFavorite[];
   onCreateGroup: (name: string) => void;
   onDeleteGroup?: (id: number) => void;
+  onRenameGroup?: (id: number, name: string) => void;
   onAddFile: (groupId: number, path: string, name: string, isFolder: boolean) => void;
   onRemoveFile: (id: number) => void;
 }
 
-export default function FileList({ groups, files, onCreateGroup, onAddFile, onRemoveFile }: FileListProps) {
-  const [selectedGroupId, setSelectedGroupId] = useState<number | null>(groups[0]?.id ?? null);
+export default function FileList({ groups, files, onCreateGroup, onDeleteGroup, onRenameGroup, onAddFile, onRemoveFile }: FileListProps) {
+  const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
   const [showAddGroup, setShowAddGroup] = useState(false);
   const [showAddFile, setShowAddFile] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
   const [newFilePath, setNewFilePath] = useState('');
+  const [renamingGroupId, setRenamingGroupId] = useState<number | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const renameRef = useRef<HTMLInputElement>(null);
 
-  const filteredFiles = selectedGroupId ? files.filter(f => f.group_id === selectedGroupId) : files;
+  useEffect(() => {
+    if (groups.length > 0 && !selectedGroupId) {
+      setSelectedGroupId(groups[0].id);
+    }
+    if (groups.length === 0) {
+      onCreateGroup('默认分组');
+    }
+  }, [groups]);
+
+  useEffect(() => {
+    if (renamingGroupId && renameRef.current) {
+      renameRef.current.focus();
+      renameRef.current.select();
+    }
+  }, [renamingGroupId]);
+
+  const filteredFiles = selectedGroupId ? files.filter(f => f.group_id === selectedGroupId) : [];
 
   const handleAddGroup = () => {
     if (newGroupName.trim()) {
@@ -40,6 +60,18 @@ export default function FileList({ groups, files, onCreateGroup, onAddFile, onRe
 
   const handleOpen = async (path: string) => { await openFile(path); };
 
+  const handleRenameConfirm = () => {
+    if (renamingGroupId && renameValue.trim() && onRenameGroup) {
+      onRenameGroup(renamingGroupId, renameValue.trim());
+    }
+    setRenamingGroupId(null);
+  };
+
+  const handleRenameStart = (group: FileGroup) => {
+    setRenamingGroupId(group.id);
+    setRenameValue(group.name);
+  };
+
   return (
     <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
       {/* Group list */}
@@ -53,11 +85,38 @@ export default function FileList({ groups, files, onCreateGroup, onAddFile, onRe
           {groups.map(group => (
             <div
               key={group.id}
-              className={`nav-item ${selectedGroupId === group.id ? 'active' : ''}`}
-              style={{ fontSize: 13 }}
-              onClick={() => setSelectedGroupId(group.id)}
+              className={`nav-item group-item ${selectedGroupId === group.id ? 'active' : ''}`}
+              style={{ fontSize: 13, position: 'relative' }}
+              onClick={() => { setSelectedGroupId(group.id); setRenamingGroupId(null); }}
+              onDoubleClick={() => handleRenameStart(group)}
+              onContextMenu={e => { e.preventDefault(); handleRenameStart(group); }}
             >
-              📂 {group.name}
+              {renamingGroupId === group.id ? (
+                <input
+                  ref={renameRef}
+                  className="win-input"
+                  style={{ width: '100%', height: 22, fontSize: 12, padding: '0 6px' }}
+                  value={renameValue}
+                  onChange={e => setRenameValue(e.target.value)}
+                  onBlur={handleRenameConfirm}
+                  onKeyDown={e => { if (e.key === 'Enter') handleRenameConfirm(); if (e.key === 'Escape') setRenamingGroupId(null); }}
+                  onClick={e => e.stopPropagation()}
+                />
+              ) : (
+                <>
+                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>📂 {group.name}</span>
+                  <div className="group-actions">
+                    <button className="clip-act-btn" title="重命名" onClick={e => { e.stopPropagation(); handleRenameStart(group); }}>
+                      <Pencil size={12} />
+                    </button>
+                    {onDeleteGroup && (
+                      <button className="clip-act-btn danger" title="删除" onClick={e => { e.stopPropagation(); onDeleteGroup(group.id); }}>
+                        <Trash2 size={12} />
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           ))}
         </div>

@@ -70,6 +70,14 @@ pub fn delete_snippet_group(state: tauri::State<AppState>, id: i64) -> Result<()
 }
 
 #[tauri::command]
+pub fn rename_snippet_group(state: tauri::State<AppState>, id: i64, name: String) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    conn.execute("UPDATE snippet_groups SET name = ?1 WHERE id = ?2", [&name, &id.to_string()])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
 pub fn get_snippets(
     state: tauri::State<AppState>,
     group_id: Option<i64>,

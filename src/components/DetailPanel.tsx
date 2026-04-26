@@ -55,6 +55,7 @@ interface DetailPanelProps {
   item: ClipboardEntry | null;
   onDelete: (id: number) => void;
   onTogglePin: (id: number, pinned: boolean) => void;
+  onUpdateTags?: (id: number, tags: string[]) => void;
 }
 
 function formatFullTime(ts: number): string {
@@ -153,7 +154,23 @@ function CodeBlock({ content }: { content: string }) {
 
 // ========== 主组件 ==========
 
-export default function DetailPanel({ item, onDelete, onTogglePin }: DetailPanelProps) {
+export default function DetailPanel({ item, onDelete, onTogglePin, onUpdateTags }: DetailPanelProps) {
+  const [tagInput, setTagInput] = useState('');
+
+  const handleAddTag = () => {
+    if (!item || !tagInput.trim()) return;
+    const newTag = tagInput.trim();
+    if (item.tags.includes(newTag)) return;
+    const newTags = [...item.tags, newTag];
+    onUpdateTags?.(item.id, newTags);
+    setTagInput('');
+  };
+
+  const handleRemoveTag = (tag: string) => {
+    if (!item) return;
+    const newTags = item.tags.filter(t => t !== tag);
+    onUpdateTags?.(item.id, newTags);
+  };
   if (!item) {
     return (
       <div className="detail-pane">
@@ -271,13 +288,20 @@ export default function DetailPanel({ item, onDelete, onTogglePin }: DetailPanel
           </div>
         </div>
 
-        {item.tags.length > 0 && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {item.tags.map(tag => (
-              <span key={tag} className="detail-tag">{tag}</span>
-            ))}
-          </div>
-        )}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+          {item.tags.map(tag => (
+            <span key={tag} className="detail-tag" style={{ cursor: 'pointer' }} onClick={() => handleRemoveTag(tag)}>
+              {tag} ×
+            </span>
+          ))}
+          <input
+            className="tag-input"
+            placeholder="添加标签..."
+            value={tagInput}
+            onChange={e => setTagInput(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') handleAddTag(); }}
+          />
+        </div>
       </div>
     </div>
   );

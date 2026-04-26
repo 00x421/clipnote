@@ -45,6 +45,10 @@ export async function deleteSnippetGroup(id: number): Promise<void> {
   return invoke('delete_snippet_group', { id });
 }
 
+export async function renameSnippetGroup(id: number, name: string): Promise<void> {
+  return invoke('rename_snippet_group', { id, name });
+}
+
 export async function getSnippets(groupId?: number): Promise<Snippet[]> {
   return invoke('get_snippets', { groupId });
 }
@@ -72,6 +76,10 @@ export async function createFileGroup(name: string): Promise<number> {
 
 export async function deleteFileGroup(id: number): Promise<void> {
   return invoke('delete_file_group', { id });
+}
+
+export async function renameFileGroup(id: number, name: string): Promise<void> {
+  return invoke('rename_file_group', { id, name });
 }
 
 export async function getFileFavorites(groupId?: number): Promise<FileFavorite[]> {
