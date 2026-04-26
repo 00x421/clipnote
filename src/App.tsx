@@ -97,9 +97,19 @@ function AppContent() {
   }, [state.settings.theme]);
 
   const handleDeleteClipboard = async (id: number) => {
+    const list = filteredHistory;
+    const idx = list.findIndex(e => e.id === id);
     await api.deleteClipboard(id);
     dispatch({ type: 'DELETE_CLIPBOARD_ENTRY', payload: id });
-    if (selectedId === id) setSelectedId(undefined);
+    if (selectedId === id) {
+      const remaining = list.filter(e => e.id !== id);
+      if (remaining.length > 0 && idx >= 0) {
+        const nextIdx = Math.min(idx, remaining.length - 1);
+        setSelectedId(remaining[nextIdx].id);
+      } else {
+        setSelectedId(undefined);
+      }
+    }
   };
 
   const handleTogglePin = async (id: number, pinned: boolean) => {
