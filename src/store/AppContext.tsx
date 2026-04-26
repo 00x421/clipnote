@@ -10,6 +10,7 @@ interface AppState {
   fileFavorites: FileFavorite[];
   settings: Settings;
   searchQuery: string;
+  sourceAppFilter: string;
   isLoading: boolean;
 }
 
@@ -24,6 +25,7 @@ type AppAction =
   | { type: 'SET_FILE_FAVORITES'; payload: FileFavorite[] }
   | { type: 'SET_SETTINGS'; payload: Settings }
   | { type: 'SET_SEARCH_QUERY'; payload: string }
+  | { type: 'SET_SOURCE_APP_FILTER'; payload: string }
   | { type: 'SET_LOADING'; payload: boolean };
 
 const initialState: AppState = {
@@ -44,6 +46,7 @@ const initialState: AppState = {
     surface_opacity: 50,
   },
   searchQuery: '',
+  sourceAppFilter: '',
   isLoading: false,
 };
 
@@ -75,6 +78,8 @@ function appReducer(state: AppState, action: AppAction): AppState {
       return { ...state, settings: action.payload };
     case 'SET_SEARCH_QUERY':
       return { ...state, searchQuery: action.payload };
+    case 'SET_SOURCE_APP_FILTER':
+      return { ...state, sourceAppFilter: action.payload };
     case 'SET_LOADING':
       return { ...state, isLoading: action.payload };
     default:

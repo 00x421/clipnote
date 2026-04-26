@@ -52,12 +52,14 @@ export default function Sidebar({ onSettingsClick, contentTypeFilter, onContentT
   const { clipboardHistory } = state;
   const apps = collectApps(clipboardHistory);
 
+  const clearAppFilter = () => dispatch({ type: 'SET_SOURCE_APP_FILTER', payload: '' });
+
   return (
     <div className="sidebar">
       <div className="sidebar-scroll">
         <div
-          className={`sb-item ${state.activeTab === 'history' && contentTypeFilter === '' ? 'active' : ''}`}
-          onClick={() => { dispatch({ type: 'SET_TAB', payload: 'history' }); onContentTypeChange(''); }}
+          className={`sb-item ${state.activeTab === 'history' && contentTypeFilter === '' && state.sourceAppFilter === '' ? 'active' : ''}`}
+          onClick={() => { dispatch({ type: 'SET_TAB', payload: 'history' }); onContentTypeChange(''); clearAppFilter(); }}
         >
           <svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
           <span className="lbl">全部</span>
@@ -65,7 +67,7 @@ export default function Sidebar({ onSettingsClick, contentTypeFilter, onContentT
         </div>
         <div
           className={`sb-item ${state.activeTab === 'history' && contentTypeFilter === 'pinned' ? 'active' : ''}`}
-          onClick={() => { dispatch({ type: 'SET_TAB', payload: 'history' }); onContentTypeChange('pinned'); }}
+          onClick={() => { dispatch({ type: 'SET_TAB', payload: 'history' }); onContentTypeChange('pinned'); clearAppFilter(); }}
         >
           <svg viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" /></svg>
           <span className="lbl">置顶</span>
@@ -79,7 +81,7 @@ export default function Sidebar({ onSettingsClick, contentTypeFilter, onContentT
           <div
             key={item.key}
             className={`sb-item ${state.activeTab === 'history' && contentTypeFilter === item.key ? 'active' : ''}`}
-            onClick={() => { dispatch({ type: 'SET_TAB', payload: 'history' }); onContentTypeChange(item.key); }}
+            onClick={() => { dispatch({ type: 'SET_TAB', payload: 'history' }); onContentTypeChange(item.key); clearAppFilter(); }}
           >
             {item.key === 'text' && <svg viewBox="0 0 24 24"><polyline points="4 7 4 4 20 4 20 7" /><line x1="9" y1="20" x2="15" y2="20" /><line x1="12" y1="4" x2="12" y2="20" /></svg>}
             {item.key === 'url' && <svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></svg>}
@@ -100,7 +102,14 @@ export default function Sidebar({ onSettingsClick, contentTypeFilter, onContentT
             <div className="sb-divider" />
             <div className="sb-label">按应用</div>
             {apps.map(({ app, count }) => (
-              <div key={app} className="sb-item">
+              <div key={app}
+                className={`sb-item ${state.activeTab === 'history' && state.sourceAppFilter === app ? 'active' : ''}`}
+                onClick={() => {
+                  dispatch({ type: 'SET_TAB', payload: 'history' });
+                  onContentTypeChange('');
+                  dispatch({ type: 'SET_SOURCE_APP_FILTER', payload: state.sourceAppFilter === app ? '' : app });
+                }}
+              >
                 <AppIcon app={app} size={14} />
                 <span className="lbl">{app}</span>
                 <span className="cnt">{count}</span>

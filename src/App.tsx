@@ -122,7 +122,8 @@ function AppContent() {
     const matchesType = contentTypeFilter === 'pinned'
       ? item.is_pinned
       : !contentTypeFilter || item.content_type === contentTypeFilter;
-    return matchesSearch && matchesType;
+    const matchesApp = !state.sourceAppFilter || (item.source_app || '未知') === state.sourceAppFilter;
+    return matchesSearch && matchesType && matchesApp;
   });
 
   const selectedItem = selectedId ? state.clipboardHistory.find(e => e.id === selectedId) : null;
