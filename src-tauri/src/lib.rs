@@ -1,13 +1,11 @@
 use log::{info, error, LevelFilter};
 use std::sync::{Arc, Mutex};
-use tauri::Manager;
 
 mod commands;
-mod db;
 mod services;
+mod global_state;
 
 pub use commands::*;
-pub use db::*;
 pub use services::*;
 
 /// 全局数据库连接
@@ -181,15 +179,23 @@ pub fn run() {
             // 系统命令
             commands::system::get_clipboard_content,
             commands::system::set_clipboard_content,
+            commands::system::set_clipboard_image,
             commands::system::open_content,
             commands::system::open_file,
             commands::system::open_folder,
             commands::system::get_app_icon_path,
             // URL 预览命令
             commands::url_preview::fetch_url_metadata,
+            // 粘贴命令
+            commands::quick_panel::paste_content,
+            commands::quick_panel::set_window_pinned,
         ])
         .setup(|app| {
             info!("ClipNote setup...");
+
+            // 启动窗口追踪钩子
+            #[cfg(target_os = "windows")]
+            services::window_tracker::start_window_tracking();
 
             // 启动剪贴板监听
             let app_handle = app.handle().clone();

@@ -112,6 +112,10 @@ export async function setClipboardContent(content: string): Promise<void> {
   return invoke('set_clipboard_content', { content });
 }
 
+export async function setClipboardImage(dataUrl: string): Promise<void> {
+  return invoke('set_clipboard_image', { dataUrl });
+}
+
 export async function openFile(path: string): Promise<void> {
   return invoke('open_file', { path });
 }
@@ -126,4 +130,14 @@ export async function openFolder(path: string): Promise<void> {
 
 export async function getAppIconPath(appName: string): Promise<string | null> {
   return invoke('get_app_icon_path', { appName });
+}
+
+// 统一粘贴：写入剪贴板 + 恢复前台窗口 + 模拟 Ctrl+V
+export async function pasteContent(content: string, contentType: string, pinned: boolean): Promise<void> {
+  return invoke('paste_content', { content, contentType, pinned });
+}
+
+// 设置窗口置顶模式（always_on_top + WS_EX_NOACTIVATE）
+export async function setWindowPinned(pinned: boolean): Promise<void> {
+  return invoke('set_window_pinned', { pinned });
 }

@@ -153,6 +153,7 @@ body {
 }
 .tb-btn:hover { background: var(--surface-hover); }
 .tb-btn.close:hover { background: var(--red); color: #fff; }
+.tb-btn.active { color: var(--accent); background: rgba(var(--accent-rgb), 0.1); }
 .tb-btn svg { width: 10px; height: 10px; stroke: currentColor; stroke-width: 1.2; fill: none; }
 
 /* ====== Main Layout ====== */

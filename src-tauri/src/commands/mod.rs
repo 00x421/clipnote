@@ -4,3 +4,4 @@ pub mod files;
 pub mod settings;
 pub mod system;
 pub mod url_preview;
+pub mod quick_panel;
