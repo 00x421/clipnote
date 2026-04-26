@@ -1,6 +1,5 @@
 use crate::AppState;
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ClipboardEntry {

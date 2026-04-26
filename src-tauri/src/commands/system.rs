@@ -17,6 +17,24 @@ pub fn set_clipboard_content(content: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn set_clipboard_image(data_url: String) -> Result<(), String> {
+    let b64 = data_url.split(',').nth(1).ok_or("Invalid data URL")?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .map_err(|e| e.to_string())?;
+    let img = image::load_from_memory(&bytes).map_err(|e| e.to_string())?;
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    let mut clipboard = Clipboard::new().map_err(|e| e.to_string())?;
+    let img_data = arboard::ImageData {
+        width: w as usize,
+        height: h as usize,
+        bytes: rgba.as_raw().clone().into(),
+    };
+    clipboard.set_image(img_data).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn get_app_icon_path(app_name: String) -> Option<String> {
     let path = get_icons_dir().join(format!("{}.png", app_name));
     if path.exists() {

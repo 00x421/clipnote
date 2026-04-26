@@ -21,6 +21,13 @@ function AppContent() {
   const [toastText, setToastText] = useState('');
   const [toastVisible, setToastVisible] = useState(false);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; itemId: number } | null>(null);
+  const [windowPinned, setWindowPinned] = useState(false);
+
+  const togglePinWindow = useCallback(async () => {
+    const next = !windowPinned;
+    setWindowPinned(next);
+    await api.setWindowPinned(next);
+  }, [windowPinned]);
 
   const showToast = useCallback((text: string) => {
     setToastText(text);
@@ -163,12 +170,19 @@ function AppContent() {
               await api.updateTags(id, tags);
               dispatch({ type: 'SET_CLIPBOARD_HISTORY', payload: await api.getHistory(100, 0) });
             }}
-            onCopy={async (content) => {
-              await api.setClipboardContent(content);
+            onCopy={async (content, contentType) => {
+              if (contentType === 'image' && content.startsWith('data:')) {
+                await api.setClipboardImage(content);
+              } else {
+                await api.setClipboardContent(content);
+              }
               showToast('已复制');
             }}
             onTogglePin={handleTogglePin}
             onDelete={handleDeleteClipboard}
+            onDoubleClick={async (content, contentType) => {
+              await api.pasteContent(content, contentType, windowPinned);
+            }}
           />
         );
       case 'snippets':
@@ -270,6 +284,9 @@ function AppContent() {
         </div>
         <div className="tb-center" />
         <div className="tb-right">
+          <button className={`tb-btn ${windowPinned ? 'active' : ''}`} title={windowPinned ? '取消置顶' : '置顶窗口'} onClick={togglePinWindow}>
+            <svg viewBox="0 0 12 12"><path d="M3 1h6M6 1v9M4 10h4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" /></svg>
+          </button>
           <button className="tb-btn" title="设置" onClick={() => setShowSettings(true)}>
             <svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="2" stroke="currentColor" strokeWidth="1.2" fill="none" /><path d="M10.5 7.5a.83.83 0 0 0 .17.91l.03.03a1 1 0 0 1-1.41 1.41l-.03-.03a.83.83 0 0 0-.91-.17.83.83 0 0 0-.5.76V10.5a1 1 0 0 1-2 0v-.06a.83.83 0 0 0-.54-.76.83.83 0 0 0-.91.17l-.03.03a1 1 0 0 1-1.41-1.41l.03-.03A.83.83 0 0 0 2.34 7.5a.83.83 0 0 0-.76-.5H1.5a1 1 0 0 1 0-2h.06a.83.83 0 0 0 .76-.54.83.83 0 0 0-.17-.91l-.03-.03a1 1 0 0 1 1.41-1.41l.03.03a.83.83 0 0 0 .91.17H4.5a.83.83 0 0 0 .5-.76V1.5a1 1 0 0 1 2 0v.06a.83.83 0 0 0 .54.76.83.83 0 0 0 .91-.17l.03-.03a1 1 0 0 1 1.41 1.41l-.03.03a.83.83 0 0 0-.17.91v0a.83.83 0 0 0 .76.54h.06a1 1 0 0 1 0 2h-.06a.83.83 0 0 0-.76.54z" stroke="currentColor" strokeWidth="0.8" fill="none" /></svg>
           </button>
@@ -334,7 +351,14 @@ function AppContent() {
           <div className="ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }}>
             <div className="ctx-item" onClick={async () => {
               const item = state.clipboardHistory.find(e => e.id === ctxMenu.itemId);
-              if (item) { await api.setClipboardContent(item.content); showToast('已复制'); }
+              if (item) {
+                if (item.content_type === 'image' && item.content.startsWith('data:')) {
+                  await api.setClipboardImage(item.content);
+                } else {
+                  await api.setClipboardContent(item.content);
+                }
+                showToast('已复制');
+              }
               closeContextMenu();
             }}>
               <span className="ci">📋</span> 复制

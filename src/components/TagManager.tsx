@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { Copy, Trash2 } from 'lucide-react';
+import { Copy } from 'lucide-react';
 import { setClipboardContent } from '../hooks/useApi';
 import type { ClipboardEntry } from '../types';
 

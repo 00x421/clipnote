@@ -8,9 +8,10 @@ interface ClipboardListProps {
   onSelect: (id: number) => void;
   onContextMenu?: (e: React.MouseEvent, id: number) => void;
   onUpdateTags?: (id: number, tags: string[]) => void;
-  onCopy?: (content: string) => void;
+  onCopy?: (content: string, contentType: string) => void;
   onTogglePin?: (id: number, pinned: boolean) => void;
   onDelete?: (id: number) => void;
+  onDoubleClick?: (content: string, contentType: string) => void;
 }
 
 function formatTime(ts: number): string {
@@ -97,7 +98,7 @@ function TagRow({ item, onUpdateTags }: { item: ClipboardEntry; onUpdateTags?: (
   );
 }
 
-export default function ClipboardList({ items, selectedId, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete }: ClipboardListProps) {
+export default function ClipboardList({ items, selectedId, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onDoubleClick }: ClipboardListProps) {
   if (items.length === 0) {
     return (
       <div className="empty-state">
@@ -123,6 +124,7 @@ export default function ClipboardList({ items, selectedId, onSelect, onContextMe
             key={item.id}
             className={`clip-item ${selectedId === item.id ? 'selected' : ''} ${item.is_pinned ? 'pinned' : ''}`}
             onClick={() => onSelect(item.id)}
+            onDoubleClick={() => onDoubleClick?.(item.content, item.content_type)}
             onContextMenu={e => onContextMenu?.(e, item.id)}
             style={{ animationDelay: `${idx * 0.02}s` }}
           >
@@ -131,7 +133,7 @@ export default function ClipboardList({ items, selectedId, onSelect, onContextMe
               <div className="clip-top">
                 <span className="clip-name">{item.preview}</span>
                 <div className="clip-acts">
-                  <button className="act-btn" title="复制" onClick={e => { e.stopPropagation(); onCopy?.(item.content); }}>
+                  <button className="act-btn" title="复制" onClick={e => { e.stopPropagation(); onCopy?.(item.content, item.content_type); }}>
                     <svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
                   </button>
                   <button className={`act-btn ${item.is_pinned ? 'active' : ''}`} title={item.is_pinned ? '取消置顶' : '置顶'} onClick={e => { e.stopPropagation(); onTogglePin?.(item.id, !item.is_pinned); }}>
