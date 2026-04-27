@@ -106,8 +106,33 @@ fn init_database() -> Result<rusqlite::Connection, String> {
         CREATE INDEX IF NOT EXISTS idx_clipboard_type ON clipboard_history(content_type);
         CREATE INDEX IF NOT EXISTS idx_clipboard_app ON clipboard_history(source_app);
         CREATE INDEX IF NOT EXISTS idx_snippets_group ON snippets(group_id);
-        CREATE INDEX IF NOT EXISTS idx_files_group ON file_favorites(group_id);"
+        CREATE INDEX IF NOT EXISTS idx_files_group ON file_favorites(group_id);
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS clip_fts USING fts5(
+            content, preview, tags,
+            content='clipboard_history',
+            content_rowid='id',
+            tokenize='trigram'
+        );
+
+        CREATE TRIGGER IF NOT EXISTS clip_fts_insert AFTER INSERT ON clipboard_history BEGIN
+            INSERT INTO clip_fts(rowid, content, preview, tags) VALUES (new.id, new.content, new.preview, new.tags);
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS clip_fts_delete AFTER DELETE ON clipboard_history BEGIN
+            INSERT INTO clip_fts(clip_fts, rowid, content, preview, tags) VALUES('delete', old.id, old.content, old.preview, old.tags);
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS clip_fts_update AFTER UPDATE ON clipboard_history BEGIN
+            INSERT INTO clip_fts(clip_fts, rowid, content, preview, tags) VALUES('delete', old.id, old.content, old.preview, old.tags);
+            INSERT INTO clip_fts(rowid, content, preview, tags) VALUES (new.id, new.content, new.preview, new.tags);
+        END;"
     ).map_err(|e| e.to_string())?;
+
+    let _ = conn.execute("ALTER TABLE clipboard_history ADD COLUMN rich_content TEXT DEFAULT ''", []);
+    let _ = conn.execute("ALTER TABLE clipboard_history ADD COLUMN is_sensitive INTEGER NOT NULL DEFAULT 0", []);
+
+    conn.execute("INSERT INTO clip_fts(clip_fts) VALUES('rebuild')", []).map_err(|e| e.to_string())?;
 
     // 初始化默认设置
     let default_settings = vec![
@@ -197,6 +222,8 @@ pub fn run() {
             commands::system::open_file,
             commands::system::open_folder,
             commands::system::get_app_icon_path,
+            commands::system::play_sound,
+            commands::system::set_clipboard_html,
             // URL 预览命令
             commands::url_preview::fetch_url_metadata,
             // 粘贴命令

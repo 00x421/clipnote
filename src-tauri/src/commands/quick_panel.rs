@@ -224,10 +224,8 @@ pub async fn paste_content(
         if let Some(window) = app.get_webview_window("main") {
             let _ = window.set_focusable(false);
         }
-    } else {
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.hide();
-        }
+    } else if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
     }
 
     tokio::time::sleep(Duration::from_millis(50)).await;

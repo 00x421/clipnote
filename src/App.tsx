@@ -182,16 +182,18 @@ function AppContent() {
                 } else {
                   await api.setClipboardContent(d.content);
                 }
-                showToast('已复制');
-              } catch {}
-            }}
-            onTogglePin={handleTogglePin}
-            onDelete={handleDeleteClipboard}
-            onDoubleClick={async (id) => {
-              try {
-                const d = await api.getClipboardDetail(id);
-                await api.pasteContent(d.content, d.content_type, windowPinned);
-              } catch {}
+                 showToast('已复制');
+                 api.playSound().catch(() => {});
+               } catch {}
+             }}
+             onTogglePin={handleTogglePin}
+             onDelete={handleDeleteClipboard}
+             onDoubleClick={async (id) => {
+               try {
+                 const d = await api.getClipboardDetail(id);
+                 await api.pasteContent(d.content, d.content_type, windowPinned);
+                 api.playSound().catch(() => {});
+               } catch {}
             }}
             endReached={hasActiveFilter ? undefined : loadMore}
           />
@@ -383,6 +385,7 @@ function AppContent() {
                   await api.setClipboardContent(d.content);
                 }
                 showToast('已复制');
+                api.playSound().catch(() => {});
               } catch {}
               closeContextMenu();
             }}>

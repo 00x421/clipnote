@@ -187,3 +187,74 @@ pub fn open_folder(path: String) -> Result<(), String> {
 
     Ok(())
 }
+
+#[tauri::command]
+pub fn play_sound() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "winmm")]
+        extern "system" {
+            fn PlaySoundW(pszSound: *const u16, hmod: *mut core::ffi::c_void, fdwSound: u32) -> i32;
+        }
+        let sound: Vec<u16> = "SystemAsterisk\0".encode_utf16().collect();
+        unsafe {
+            PlaySoundW(sound.as_ptr(), std::ptr::null_mut(), 0x10001);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_clipboard_html(html: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::System::DataExchange::{
+            OpenClipboard, CloseClipboard, EmptyClipboard, SetClipboardData,
+            RegisterClipboardFormatW,
+        };
+        use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+        use windows::Win32::Foundation::HANDLE;
+        use windows::core::PCWSTR;
+
+        unsafe {
+            if OpenClipboard(None).is_err() {
+                return Err("Failed to open clipboard".to_string());
+            }
+
+            let _ = EmptyClipboard();
+
+            let cf_html_name: Vec<u16> = "HTML Format\0".encode_utf16().collect();
+            let cf_html = RegisterClipboardFormatW(PCWSTR(cf_html_name.as_ptr()));
+
+            let html_bytes = html.encode_utf16().chain(std::iter::once(0u16)).collect::<Vec<u16>>();
+            let byte_len = html_bytes.len() * 2;
+
+            let h_mem = GlobalAlloc(GMEM_MOVEABLE, byte_len).map_err(|e| {
+                let _ = CloseClipboard();
+                e.to_string()
+            })?;
+
+            let ptr = GlobalLock(h_mem);
+            if ptr.is_null() {
+                let _ = CloseClipboard();
+                return Err("Failed to lock memory".to_string());
+            }
+
+            std::ptr::copy_nonoverlapping(html_bytes.as_ptr() as *const u8, ptr as *mut u8, byte_len);
+            let _ = GlobalUnlock(h_mem);
+
+            let _ = SetClipboardData(cf_html, Some(HANDLE(h_mem.0)));
+
+            let mut cb = Clipboard::new().map_err(|e| e.to_string())?;
+            cb.set_text(&html).map_err(|e| e.to_string())?;
+
+            let _ = CloseClipboard();
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut cb = Clipboard::new().map_err(|e| e.to_string())?;
+        cb.set_text(&html).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
