@@ -1,5 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
-import { listen } from '@tauri-apps/api/event';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { AppProvider, useAppState } from './store/AppContext';
 import Sidebar from './components/Sidebar';
@@ -10,6 +9,11 @@ import FileList from './components/FileList';
 import TagManager from './components/TagManager';
 import SettingsPanel from './components/SettingsPanel';
 import * as api from './hooks/useApi';
+import { useClipboardEvents } from './hooks/useClipboardEvents';
+import { useThemeApply } from './hooks/useThemeApply';
+import { useHistoryFetch } from './hooks/useHistoryFetch';
+import { useSearch } from './hooks/useSearch';
+import type { ClipboardDetail, ClipboardEntry } from './types';
 
 const appWindow = getCurrentWindow();
 
@@ -22,6 +26,24 @@ function AppContent() {
   const [toastVisible, setToastVisible] = useState(false);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; itemId: number } | null>(null);
   const [windowPinned, setWindowPinned] = useState(false);
+  const [detail, setDetail] = useState<ClipboardDetail | null>(null);
+  const detailLoadingRef = useRef<number | null>(null);
+
+  useThemeApply(state.settings.theme, state.settings.style, state.settings.surface_opacity);
+
+  const setHistory = useCallback((items: ClipboardEntry[]) => {
+    dispatch({ type: 'SET_CLIPBOARD_HISTORY', payload: items });
+  }, [dispatch]);
+
+  const appendHistory = useCallback((items: ClipboardEntry[]) => {
+    dispatch({ type: 'APPEND_CLIPBOARD_HISTORY', payload: items });
+  }, [dispatch]);
+
+  const { fetchHistory, loadMore } = useHistoryFetch({
+    setHistory,
+    appendHistory,
+    pageSize: 50,
+  });
 
   const togglePinWindow = useCallback(async () => {
     const next = !windowPinned;
@@ -37,71 +59,51 @@ function AppContent() {
 
   useEffect(() => {
     const loadData = async () => {
+      dispatch({ type: 'SET_LOADING', payload: true });
       try {
-        const [history, groups, snippets, fileGroups, fileFavorites, settings] = await Promise.all([
-          api.getHistory(100, 0),
+        const [groups, snippets, fileGroups, fileFavorites, settings] = await Promise.all([
           api.getSnippetGroups(),
           api.getSnippets(),
           api.getFileGroups(),
           api.getFileFavorites(),
           api.getSettings(),
         ]);
-        dispatch({ type: 'SET_CLIPBOARD_HISTORY', payload: history });
         dispatch({ type: 'SET_SNIPPET_GROUPS', payload: groups });
         dispatch({ type: 'SET_SNIPPETS', payload: snippets });
         dispatch({ type: 'SET_FILE_GROUPS', payload: fileGroups });
         dispatch({ type: 'SET_FILE_FAVORITES', payload: fileFavorites });
         dispatch({ type: 'SET_SETTINGS', payload: settings });
-        applyTheme(settings.theme, settings.style, settings.surface_opacity);
+        await fetchHistory(true);
+        api.cleanupExpired(settings.retention_days).catch(() => {});
       } catch (error) {
         console.error('Failed to load data:', error);
+      } finally {
+        dispatch({ type: 'SET_LOADING', payload: false });
       }
     };
     loadData();
+  }, [dispatch, fetchHistory]);
+
+  const handleNewEntry = useCallback((entry: ClipboardEntry) => {
+    dispatch({ type: 'ADD_CLIPBOARD_ENTRY', payload: entry });
   }, [dispatch]);
+
+  useClipboardEvents({ onNewEntry: handleNewEntry });
 
   useEffect(() => {
-    const unlisten = listen<{ content: string; content_type: string; source_app: string; preview: string }>(
-      'clipboard-change', async (event) => {
-        try {
-          await api.addClipboard(event.payload.content, event.payload.content_type, event.payload.source_app, event.payload.preview);
-          const history = await api.getHistory(100, 0);
-          dispatch({ type: 'SET_CLIPBOARD_HISTORY', payload: history });
-        } catch (error) {
-          console.error('Failed to save clipboard:', error);
-        }
-      }
-    );
-    return () => { unlisten.then(fn => fn()); };
-  }, [dispatch]);
-
-  const applyTheme = (theme: string, style: string, surfaceOpacity: number = 50) => {
-    const root = document.documentElement;
-    const normalizedStyle = style === 'acrylic' ? 'acrylic' : 'mica';
-    root.setAttribute('data-style', normalizedStyle);
-    const scale = Math.min(2, Math.max(0, surfaceOpacity / 50));
-    root.style.setProperty('--surface-opacity-scale', scale.toString());
-    if (theme === 'dark') root.classList.add('dark');
-    else if (theme === 'light') root.classList.remove('dark');
-    else {
-      if (window.matchMedia('(prefers-color-scheme: dark)').matches) root.classList.add('dark');
-      else root.classList.remove('dark');
+    if (!selectedId) {
+      setDetail(null);
+      return;
     }
-  };
-
-  // Re-apply dark class when OS theme changes (only when theme=system)
-  useEffect(() => {
-    const media = window.matchMedia('(prefers-color-scheme: dark)');
-    const handler = () => {
-      if (state.settings.theme === 'system') {
-        const root = document.documentElement;
-        if (media.matches) root.classList.add('dark');
-        else root.classList.remove('dark');
+    let cancelled = false;
+    detailLoadingRef.current = selectedId;
+    api.getClipboardDetail(selectedId).then(d => {
+      if (!cancelled && detailLoadingRef.current === selectedId) {
+        setDetail(d);
       }
-    };
-    media.addEventListener('change', handler);
-    return () => media.removeEventListener('change', handler);
-  }, [state.settings.theme]);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [selectedId]);
 
   const handleDeleteClipboard = async (id: number) => {
     const list = filteredHistory;
@@ -109,6 +111,7 @@ function AppContent() {
     await api.deleteClipboard(id);
     dispatch({ type: 'DELETE_CLIPBOARD_ENTRY', payload: id });
     if (selectedId === id) {
+      setDetail(null);
       const remaining = list.filter(e => e.id !== id);
       if (remaining.length > 0 && idx >= 0) {
         const nextIdx = Math.min(idx, remaining.length - 1);
@@ -121,31 +124,32 @@ function AppContent() {
 
   const handleTogglePin = async (id: number, pinned: boolean) => {
     await api.togglePin(id, pinned);
-    const history = await api.getHistory(100, 0);
-    dispatch({ type: 'SET_CLIPBOARD_HISTORY', payload: history });
+    dispatch({
+      type: 'SET_CLIPBOARD_HISTORY',
+      payload: state.clipboardHistory.map(e => e.id === id ? { ...e, is_pinned: pinned } : e),
+    });
   };
 
   const handleUpdateSetting = async (key: string, value: string) => {
     await api.setSetting(key, value);
     const settings = await api.getSettings();
     dispatch({ type: 'SET_SETTINGS', payload: settings });
-    applyTheme(settings.theme, settings.style, settings.surface_opacity);
   };
 
-  const filteredHistory = state.clipboardHistory.filter(item => {
-    const q = state.searchQuery.trim().toLowerCase();
-    const matchesSearch = !q ||
-      item.content.toLowerCase().includes(q) ||
-      item.preview.toLowerCase().includes(q) ||
-      item.tags.some(t => t.toLowerCase().includes(q));
-    const matchesType = contentTypeFilter === 'pinned'
-      ? item.is_pinned
-      : !contentTypeFilter || item.content_type === contentTypeFilter;
-    const matchesApp = !state.sourceAppFilter || (item.source_app || '未知') === state.sourceAppFilter;
-    return matchesSearch && matchesType && matchesApp;
+  const hasActiveFilter = !!(state.searchQuery.trim() || contentTypeFilter || state.sourceAppFilter);
+
+  const { results: searchResults } = useSearch({
+    searchQuery: state.searchQuery,
+    contentType: contentTypeFilter === 'pinned' ? '' : contentTypeFilter,
+    sourceApp: state.sourceAppFilter,
+    enabled: hasActiveFilter && state.activeTab === 'history',
   });
 
-  const selectedItem = selectedId ? state.clipboardHistory.find(e => e.id === selectedId) : null;
+  const filteredHistory = hasActiveFilter
+    ? (contentTypeFilter === 'pinned'
+        ? searchResults.filter(i => i.is_pinned)
+        : searchResults)
+    : state.clipboardHistory;
 
   const handleContextMenu = (e: React.MouseEvent, itemId: number) => {
     e.preventDefault();
@@ -170,19 +174,26 @@ function AppContent() {
               await api.updateTags(id, tags);
               dispatch({ type: 'SET_CLIPBOARD_HISTORY', payload: await api.getHistory(100, 0) });
             }}
-            onCopy={async (content, contentType) => {
-              if (contentType === 'image' && content.startsWith('data:')) {
-                await api.setClipboardImage(content);
-              } else {
-                await api.setClipboardContent(content);
-              }
-              showToast('已复制');
+            onCopy={async (id) => {
+              try {
+                const d = await api.getClipboardDetail(id);
+                if (d.content_type === 'image') {
+                  await api.setClipboardImage(d.content);
+                } else {
+                  await api.setClipboardContent(d.content);
+                }
+                showToast('已复制');
+              } catch {}
             }}
             onTogglePin={handleTogglePin}
             onDelete={handleDeleteClipboard}
-            onDoubleClick={async (content, contentType) => {
-              await api.pasteContent(content, contentType, windowPinned);
+            onDoubleClick={async (id) => {
+              try {
+                const d = await api.getClipboardDetail(id);
+                await api.pasteContent(d.content, d.content_type, windowPinned);
+              } catch {}
             }}
+            endReached={hasActiveFilter ? undefined : loadMore}
           />
         );
       case 'snippets':
@@ -328,12 +339,26 @@ function AppContent() {
             </div>
           </div>
 
-          {renderContent()}
+          {state.isLoading ? (
+            <div className="loading-skeleton">
+              {Array.from({ length: 8 }).map((_, i) => (
+                <div key={i} className="skeleton-item" style={{ animationDelay: `${i * 0.06}s` }}>
+                  <div className="skeleton-thumb" />
+                  <div className="skeleton-lines">
+                    <div className="skeleton-line" style={{ width: '60%' }} />
+                    <div className="skeleton-line short" style={{ width: '40%' }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            renderContent()
+          )}
         </div>
 
         {state.activeTab === 'history' && (
           <DetailPanel
-            item={selectedItem ?? null}
+            item={detail}
             onDelete={handleDeleteClipboard}
             onTogglePin={handleTogglePin}
             onUpdateTags={async (id, tags) => {
@@ -350,15 +375,15 @@ function AppContent() {
           <div className="ctx-overlay" onClick={closeContextMenu} />
           <div className="ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }}>
             <div className="ctx-item" onClick={async () => {
-              const item = state.clipboardHistory.find(e => e.id === ctxMenu.itemId);
-              if (item) {
-                if (item.content_type === 'image' && item.content.startsWith('data:')) {
-                  await api.setClipboardImage(item.content);
+              try {
+                const d = await api.getClipboardDetail(ctxMenu.itemId);
+                if (d.content_type === 'image') {
+                  await api.setClipboardImage(d.content);
                 } else {
-                  await api.setClipboardContent(item.content);
+                  await api.setClipboardContent(d.content);
                 }
                 showToast('已复制');
-              }
+              } catch {}
               closeContextMenu();
             }}>
               <span className="ci">📋</span> 复制

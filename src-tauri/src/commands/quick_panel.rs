@@ -148,13 +148,21 @@ fn write_text_with_retry(content: &str) -> Result<(), String> {
     Err("Failed to write text to clipboard".into())
 }
 
-fn write_image_with_retry(data_url: &str) -> Result<(), String> {
-    let b64 = data_url.split(',').nth(1).ok_or("Invalid data URL")?;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(b64)
-        .map_err(|e| e.to_string())?;
-    let img = image::load_from_memory(&bytes).map_err(|e| e.to_string())?;
-    let rgba = img.to_rgba8();
+fn write_image_with_retry(content: &str) -> Result<(), String> {
+    let rgba = if content.starts_with("data:") {
+        let b64 = content.split(',').nth(1).ok_or("Invalid data URL")?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|e| e.to_string())?;
+        image::load_from_memory(&bytes).map_err(|e| e.to_string())?.to_rgba8()
+    } else {
+        let path = std::path::Path::new(content);
+        if !path.exists() {
+            return Err(format!("Image file not found: {}", content));
+        }
+        let img = image::open(path).map_err(|e| e.to_string())?;
+        img.to_rgba8()
+    };
     let (w, h) = rgba.dimensions();
     let raw = rgba.as_raw().clone();
 
@@ -204,7 +212,7 @@ pub async fn paste_content(
     pinned: bool,
 ) -> Result<(), String> {
     // 1. Write to clipboard (with retry)
-    if content_type == "image" && content.starts_with("data:") {
+    if content_type == "image" {
         write_image_with_retry(&content)?;
     } else {
         write_text_with_retry(&content)?;

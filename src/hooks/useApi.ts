@@ -1,9 +1,12 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { ClipboardEntry, SnippetGroup, Snippet, FileGroup, FileFavorite, Settings } from '../types';
+import type { ClipboardEntry, ClipboardDetail, SnippetGroup, Snippet, FileGroup, FileFavorite, Settings } from '../types';
 
-// 剪贴板历史
-export async function getHistory(limit = 100, offset = 0, contentType?: string): Promise<ClipboardEntry[]> {
-  return invoke('get_history', { limit, offset, contentType });
+export async function getHistory(limit = 100, offset = 0, contentType?: string, sourceApp?: string, pinnedOnly?: boolean): Promise<ClipboardEntry[]> {
+  return invoke('get_history', { limit, offset, contentType, sourceApp, pinnedOnly });
+}
+
+export async function getClipboardDetail(id: number): Promise<ClipboardDetail> {
+  return invoke('get_clipboard_detail', { id });
 }
 
 export async function addClipboard(content: string, contentType: string, sourceApp: string, preview: string): Promise<number> {
@@ -24,8 +27,12 @@ export async function togglePin(id: number, pinned: boolean): Promise<void> {
   return invoke('toggle_pin', { id, pinned });
 }
 
-export async function searchHistory(query: string, limit = 50): Promise<ClipboardEntry[]> {
-  return invoke('search_history', { query, limit });
+export async function searchHistory(query: string, limit = 50, contentType?: string, sourceApp?: string): Promise<ClipboardEntry[]> {
+  return invoke('search_history', { query, limit, contentType, sourceApp });
+}
+
+export async function cleanupExpired(retentionDays: number): Promise<number> {
+  return invoke('cleanup_expired', { retentionDays });
 }
 
 export async function updateTags(id: number, tags: string[]): Promise<void> {

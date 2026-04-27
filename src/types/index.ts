@@ -9,6 +9,21 @@ export interface ClipboardEntry {
   tags: string[];
   is_pinned: boolean;
   use_count: number;
+  is_external?: boolean;
+}
+
+export interface ClipboardDetail {
+  id: number;
+  content: string;
+  content_type: string;
+  source_app: string;
+  timestamp: number;
+  preview: string;
+  content_hash: number;
+  tags: string[];
+  is_pinned: boolean;
+  use_count: number;
+  is_external?: boolean;
 }
 
 export interface SnippetGroup {
