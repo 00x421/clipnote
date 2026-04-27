@@ -48,7 +48,7 @@ const initialState: AppState = {
   },
   searchQuery: '',
   sourceAppFilter: '',
-  isLoading: false,
+  isLoading: true,
 };
 
 function appReducer(state: AppState, action: AppAction): AppState {

@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { AppProvider, useAppState } from './store/AppContext';
 import Sidebar from './components/Sidebar';
@@ -59,7 +59,6 @@ function AppContent() {
 
   useEffect(() => {
     const loadData = async () => {
-      dispatch({ type: 'SET_LOADING', payload: true });
       try {
         const [groups, snippets, fileGroups, fileFavorites, settings] = await Promise.all([
           api.getSnippetGroups(),
@@ -67,13 +66,13 @@ function AppContent() {
           api.getFileGroups(),
           api.getFileFavorites(),
           api.getSettings(),
+          fetchHistory(true),
         ]);
         dispatch({ type: 'SET_SNIPPET_GROUPS', payload: groups });
         dispatch({ type: 'SET_SNIPPETS', payload: snippets });
         dispatch({ type: 'SET_FILE_GROUPS', payload: fileGroups });
         dispatch({ type: 'SET_FILE_FAVORITES', payload: fileFavorites });
         dispatch({ type: 'SET_SETTINGS', payload: settings });
-        await fetchHistory(true);
         api.cleanupExpired(settings.retention_days).catch(() => {});
       } catch (error) {
         console.error('Failed to load data:', error);
@@ -142,14 +141,29 @@ function AppContent() {
     searchQuery: state.searchQuery,
     contentType: contentTypeFilter === 'pinned' ? '' : contentTypeFilter,
     sourceApp: state.sourceAppFilter,
-    enabled: hasActiveFilter && state.activeTab === 'history',
+    enabled: !!state.searchQuery.trim() && state.activeTab === 'history',
   });
 
-  const filteredHistory = hasActiveFilter
-    ? (contentTypeFilter === 'pinned'
+  const filteredHistory = useMemo(() => {
+    if (!hasActiveFilter) return state.clipboardHistory;
+
+    if (state.searchQuery.trim()) {
+      return contentTypeFilter === 'pinned'
         ? searchResults.filter(i => i.is_pinned)
-        : searchResults)
-    : state.clipboardHistory;
+        : searchResults;
+    }
+
+    let result = state.clipboardHistory;
+    if (contentTypeFilter === 'pinned') {
+      result = result.filter(i => i.is_pinned);
+    } else if (contentTypeFilter) {
+      result = result.filter(i => i.content_type === contentTypeFilter);
+    }
+    if (state.sourceAppFilter) {
+      result = result.filter(i => i.source_app === state.sourceAppFilter);
+    }
+    return result;
+  }, [hasActiveFilter, state.clipboardHistory, state.searchQuery, contentTypeFilter, state.sourceAppFilter, searchResults]);
 
   const handleContextMenu = (e: React.MouseEvent, itemId: number) => {
     e.preventDefault();
