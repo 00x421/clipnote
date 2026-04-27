@@ -19,10 +19,6 @@ export async function deleteClipboard(id: number): Promise<void> {
   return invoke('delete_clipboard', { id });
 }
 
-export async function clearHistory(): Promise<void> {
-  return invoke('clear_history');
-}
-
 export async function togglePin(id: number, pinned: boolean): Promise<void> {
   return invoke('toggle_pin', { id, pinned });
 }
@@ -62,10 +58,6 @@ export async function getSnippets(groupId?: number): Promise<Snippet[]> {
 
 export async function createSnippet(groupId: number, content: string, title: string): Promise<number> {
   return invoke('create_snippet', { groupId, content, title });
-}
-
-export async function updateSnippet(id: number, content: string, title: string): Promise<void> {
-  return invoke('update_snippet', { id, content, title });
 }
 
 export async function deleteSnippet(id: number): Promise<void> {
@@ -111,10 +103,6 @@ export async function setSetting(key: string, value: string): Promise<void> {
 }
 
 // 系统
-export async function getClipboardContent(): Promise<string> {
-  return invoke('get_clipboard_content');
-}
-
 export async function setClipboardContent(content: string): Promise<void> {
   return invoke('set_clipboard_content', { content });
 }
@@ -131,10 +119,6 @@ export async function openContent(content: string, contentType: string): Promise
   return invoke('open_content', { content, contentType });
 }
 
-export async function openFolder(path: string): Promise<void> {
-  return invoke('open_folder', { path });
-}
-
 export async function getAppIconPath(appName: string): Promise<string | null> {
   return invoke('get_app_icon_path', { appName });
 }
@@ -147,4 +131,8 @@ export async function pasteContent(content: string, contentType: string, pinned:
 // 设置窗口置顶模式（always_on_top + WS_EX_NOACTIVATE）
 export async function setWindowPinned(pinned: boolean): Promise<void> {
   return invoke('set_window_pinned', { pinned });
+}
+
+export async function playSound(): Promise<void> {
+  return invoke('play_sound');
 }

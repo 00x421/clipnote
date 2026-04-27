@@ -1,8 +1,8 @@
 import { useState, useMemo } from 'react';
 import { Virtuoso } from 'react-virtuoso';
-import { convertFileSrc } from '@tauri-apps/api/core';
 import type { ClipboardEntry } from '../types';
 import AppIcon from './AppIcon';
+import { useImageSrc } from '../hooks/useImageCache';
 
 interface ClipboardListProps {
   items: ClipboardEntry[];
@@ -35,9 +35,22 @@ function formatTime(ts: number): string {
 }
 
 function TypeThumb({ item }: { item: ClipboardEntry }) {
-  if (item.content_type === 'image' && item.content) {
-    const src = item.content.startsWith('data:') ? item.content : convertFileSrc(item.content);
-    return <img src={src} alt="" style={{ width: 28, height: 28, objectFit: 'cover', borderRadius: 4 }} />;
+  const imageSrc = useImageSrc(item.content_type === 'image' ? item.content : null);
+
+  if (item.content_type === 'image' && imageSrc) {
+    return <img src={imageSrc} alt="" style={{ width: 28, height: 28, objectFit: 'cover', borderRadius: 4 }} />;
+  }
+
+  if (item.content_type === 'color') {
+    return (
+      <span style={{
+        display: 'inline-block',
+        width: 20, height: 20,
+        borderRadius: '50%',
+        background: item.content || item.preview,
+        border: '2px solid var(--border)',
+      }} />
+    );
   }
 
   const icons: Record<string, string> = {
@@ -48,6 +61,8 @@ function TypeThumb({ item }: { item: ClipboardEntry }) {
     color: '🎨',
     code: '⟨⟩',
     file: '📁',
+    email: '✉️',
+    phone: '📞',
     other: '···',
   };
 
@@ -125,6 +140,12 @@ export default function ClipboardList({ items, selectedId, onSelect, onContextMe
     return result;
   }, [items]);
 
+  const handleDragStart = (e: React.DragEvent, item: ClipboardEntry) => {
+    const text = item.content || item.preview;
+    e.dataTransfer.setData('text/plain', text);
+    e.dataTransfer.effectAllowed = 'copy';
+  };
+
   if (items.length === 0) {
     return (
       <div className="empty-state">
@@ -146,6 +167,8 @@ export default function ClipboardList({ items, selectedId, onSelect, onContextMe
         return (
           <div
             className={`clip-item ${selectedId === entry.id ? 'selected' : ''} ${entry.is_pinned ? 'pinned' : ''}`}
+            draggable
+            onDragStart={e => handleDragStart(e, entry)}
             onClick={() => onSelect(entry.id)}
             onDoubleClick={() => onDoubleClick?.(entry.id)}
             onContextMenu={e => onContextMenu?.(e, entry.id)}

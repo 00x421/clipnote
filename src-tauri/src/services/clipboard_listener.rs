@@ -9,6 +9,10 @@ use tauri::{AppHandle, Emitter};
 use windows::Win32::System::DataExchange::GetClipboardOwner;
 #[cfg(target_os = "windows")]
 use windows::Win32::Foundation::HWND;
+#[cfg(target_os = "windows")]
+use windows::Win32::System::DataExchange::{OpenClipboard, CloseClipboard, GetClipboardData};
+#[cfg(target_os = "windows")]
+use windows::core::PCWSTR;
 
 /// 图标缓存目录
 pub fn get_icons_dir() -> std::path::PathBuf {
@@ -101,11 +105,16 @@ pub fn start_listener(app: AppHandle) {
                             };
 
                             let source_app = get_source_app();
+                            let rich_content = get_clipboard_html();
+                            let is_sensitive = crate::services::sensitive_detector::detect_sensitive(&content);
+
                             let payload = serde_json::json!({
                                 "content": content,
                                 "content_type": content_type,
                                 "source_app": source_app,
                                 "preview": preview,
+                                "rich_content": rich_content,
+                                "is_sensitive": is_sensitive,
                             });
 
                             if let Err(e) = app.emit("clipboard-change", payload) {
@@ -130,6 +139,16 @@ pub fn stop_listener() {
 
 fn detect_content_type(content: &str) -> String {
     let trimmed = content.trim();
+
+    // 邮箱
+    if is_email(trimmed) {
+        return "email".to_string();
+    }
+
+    // 电话号码
+    if is_phone_number(trimmed) {
+        return "phone".to_string();
+    }
 
     // 颜色: #rgb, #rrggbb, rgb(), rgba(), hsl(), hsla()
     if (trimmed.starts_with('#')
@@ -167,21 +186,21 @@ fn detect_content_type(content: &str) -> String {
     }
 
     // 本地文件路径
-    if trimmed.contains(":\\") || trimmed.starts_with("/") {
-        if std::path::Path::new(trimmed).exists() {
-            let lower = trimmed.to_lowercase();
-            if lower.ends_with(".mp4") || lower.ends_with(".webm") || lower.ends_with(".mov")
-                || lower.ends_with(".avi") || lower.ends_with(".mkv") || lower.ends_with(".flv")
-            {
-                return "video".to_string();
-            }
-            if lower.ends_with(".mp3") || lower.ends_with(".wav") || lower.ends_with(".ogg")
-                || lower.ends_with(".flac") || lower.ends_with(".aac") || lower.ends_with(".m4a")
-            {
-                return "audio".to_string();
-            }
-            return "file".to_string();
+    if (trimmed.contains(":\\") || trimmed.starts_with("/"))
+        && std::path::Path::new(trimmed).exists()
+    {
+        let lower = trimmed.to_lowercase();
+        if lower.ends_with(".mp4") || lower.ends_with(".webm") || lower.ends_with(".mov")
+            || lower.ends_with(".avi") || lower.ends_with(".mkv") || lower.ends_with(".flv")
+        {
+            return "video".to_string();
         }
+        if lower.ends_with(".mp3") || lower.ends_with(".wav") || lower.ends_with(".ogg")
+            || lower.ends_with(".flac") || lower.ends_with(".aac") || lower.ends_with(".m4a")
+        {
+            return "audio".to_string();
+        }
+        return "file".to_string();
     }
 
     // 代码评分系统（参考 tiez-clipboard）
@@ -190,7 +209,8 @@ fn detect_content_type(content: &str) -> String {
         "import ", "const ", "let ", "var ", "function ", "class ",
         "pub fn ", "impl ", "#include", "package ", "interface ",
         "namespace ", "void ", "return ", "if (", "for (", "while ",
-        "=>",
+        "=>", "async ", "await ", "struct ", "enum ", "match ",
+        "fn ", "-> ", "::", "use ",
     ];
     for k in &keywords {
         if content.contains(k) { score += 1; }
@@ -214,6 +234,94 @@ fn detect_content_type(content: &str) -> String {
     }
 
     "text".to_string()
+}
+
+fn is_email(s: &str) -> bool {
+    if s.len() > 320 || !s.contains('@') {
+        return false;
+    }
+    let parts: Vec<&str> = s.rsplitn(2, '@').collect();
+    if parts.len() != 2 {
+        return false;
+    }
+    let local = parts[1];
+    let domain = parts[0];
+    if local.is_empty() || domain.is_empty() {
+        return false;
+    }
+    if !domain.contains('.') {
+        return false;
+    }
+    let tld = domain.rsplit('.').next().unwrap_or("");
+    if tld.len() < 2 {
+        return false;
+    }
+    let local_valid = local.chars().all(|c| c.is_alphanumeric() || "._%+-".contains(c));
+    let domain_valid = domain.chars().all(|c| c.is_alphanumeric() || ".-".contains(c));
+    local_valid && domain_valid
+}
+
+fn is_phone_number(s: &str) -> bool {
+    if s.starts_with('1') && s.len() == 11 && s[1..].chars().all(|c| c.is_ascii_digit()) {
+        let second = s.chars().nth(1).unwrap_or('0');
+        if ('3'..='9').contains(&second) {
+            return true;
+        }
+    }
+    if s.starts_with('+') && s.len() >= 8 && s.len() <= 16 && s[1..].chars().all(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    if s.starts_with('0') {
+        let digits_only: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+        if digits_only.len() >= 10 && digits_only.len() <= 12 {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "windows")]
+fn get_clipboard_html() -> Option<String> {
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return None;
+        }
+
+        let html_format: Vec<u16> = "HTML Format\0".encode_utf16().collect();
+        let cf_html = {
+            let mut buf = [0u16; 64];
+            let src = &html_format[..html_format.len()];
+            buf[..src.len()].copy_from_slice(src);
+            windows::Win32::System::DataExchange::RegisterClipboardFormatW(PCWSTR(buf.as_ptr()))
+        };
+
+        let result = if cf_html != 0 {
+            if let Ok(handle) = GetClipboardData(cf_html) {
+                let hglobal = windows::Win32::Foundation::HGLOBAL(handle.0 as *mut _);
+                let ptr = windows::Win32::System::Memory::GlobalLock(hglobal);
+                if !ptr.is_null() {
+                    let len = windows::Win32::System::Memory::GlobalSize(hglobal);
+                    let bytes = std::slice::from_raw_parts(ptr as *const u8, len).to_vec();
+                    let _ = windows::Win32::System::Memory::GlobalUnlock(hglobal);
+                    String::from_utf8(bytes).ok()
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let _ = CloseClipboard();
+        result
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn get_clipboard_html() -> Option<String> {
+    None
 }
 
 fn calc_image_hash(bytes: &[u8]) -> u64 {

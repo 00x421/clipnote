@@ -25,6 +25,7 @@ export function useClipboardEvents({ onNewEntry }: UseClipboardEventsOptions) {
             is_pinned: false,
             use_count: 1,
           });
+          api.playSound().catch(() => {});
         } catch (error) {
           console.error('Failed to save clipboard:', error);
         }

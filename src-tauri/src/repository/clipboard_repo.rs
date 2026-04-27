@@ -18,6 +18,8 @@ pub struct ClipboardEntry {
     pub is_pinned: bool,
     pub use_count: i32,
     pub is_external: bool,
+    pub rich_content: String,
+    pub is_sensitive: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -33,6 +35,8 @@ pub struct ClipboardDetail {
     pub is_pinned: bool,
     pub use_count: i32,
     pub is_external: bool,
+    pub rich_content: String,
+    pub is_sensitive: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -41,6 +45,8 @@ pub struct AddClipboardRequest {
     pub content_type: String,
     pub source_app: String,
     pub preview: String,
+    pub rich_content: Option<String>,
+    pub is_sensitive: Option<bool>,
 }
 
 fn calc_hash(content: &str) -> i64 {
@@ -85,6 +91,8 @@ impl ClipboardRepo {
         let content_type: String = row.get(2)?;
         let tags_str: String = row.get(7)?;
         let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
+        let rich_content: String = row.get(10).unwrap_or_default();
+        let is_sensitive: i32 = row.get(11).unwrap_or(0);
         Ok(ClipboardEntry {
             id: row.get(0)?,
             content: truncate_content(&content, &content_type),
@@ -97,6 +105,8 @@ impl ClipboardRepo {
             is_pinned: row.get::<_, i32>(8)? == 1,
             use_count: row.get(9)?,
             is_external: is_image_content(&content),
+            rich_content,
+            is_sensitive: is_sensitive == 1,
         })
     }
 
@@ -104,6 +114,8 @@ impl ClipboardRepo {
         let content: String = row.get(1)?;
         let tags_str: String = row.get(7)?;
         let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
+        let rich_content: String = row.get(10).unwrap_or_default();
+        let is_sensitive: i32 = row.get(11).unwrap_or(0);
         Ok(ClipboardDetail {
             id: row.get(0)?,
             content: content.clone(),
@@ -116,6 +128,8 @@ impl ClipboardRepo {
             is_pinned: row.get::<_, i32>(8)? == 1,
             use_count: row.get(9)?,
             is_external: is_image_content(&content),
+            rich_content,
+            is_sensitive: is_sensitive == 1,
         })
     }
 
@@ -143,7 +157,7 @@ impl ClipboardRepo {
         let where_clause = if conditions.is_empty() { String::new() } else { format!("WHERE {}", conditions.join(" AND ")) };
 
         let query = format!(
-            "SELECT id, content, content_type, source_app, timestamp, preview, content_hash, tags, is_pinned, use_count
+            "SELECT id, content, content_type, source_app, timestamp, preview, content_hash, tags, is_pinned, use_count, rich_content, is_sensitive
              FROM clipboard_history
              {} ORDER BY is_pinned DESC, timestamp DESC
              LIMIT ?{} OFFSET ?{}",
@@ -186,9 +200,12 @@ impl ClipboardRepo {
             return Ok(id);
         }
 
+        let rich = request.rich_content.as_deref().unwrap_or("");
+        let sensitive = if request.is_sensitive.unwrap_or(false) { 1 } else { 0 };
+
         conn.execute(
-            "INSERT INTO clipboard_history (content, content_type, source_app, timestamp, preview, content_hash, tags, is_pinned, use_count)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, '[]', 0, 1)",
+            "INSERT INTO clipboard_history (content, content_type, source_app, timestamp, preview, content_hash, tags, is_pinned, use_count, rich_content, is_sensitive)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, '[]', 0, 1, ?7, ?8)",
             params![
                 request.content,
                 request.content_type,
@@ -196,6 +213,8 @@ impl ClipboardRepo {
                 now_timestamp(),
                 request.preview,
                 hash,
+                rich,
+                sensitive,
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -228,35 +247,90 @@ impl ClipboardRepo {
     }
 
     pub fn search_history(&self, query: &str, limit: i32, content_type: Option<&str>, source_app: Option<&str>) -> Result<Vec<ClipboardEntry>, String> {
-        let conn = self.db.lock().map_err(|e| e.to_string())?;
-        let search_pattern = format!("%{}%", query);
+        let use_fts = query.chars().count() >= 3;
 
-        let mut conditions = vec!["(content LIKE ?1 OR preview LIKE ?1 OR tags LIKE ?1)".to_string()];
-        let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(search_pattern)];
-        let mut idx = 2;
+        if use_fts {
+            if let Ok(entries) = self.search_with_fts(query, limit, content_type, source_app) {
+                return Ok(entries);
+            }
+        }
+
+        self.search_with_like(query, limit, content_type, source_app)
+    }
+
+    fn search_with_fts(&self, query: &str, limit: i32, content_type: Option<&str>, source_app: Option<&str>) -> Result<Vec<ClipboardEntry>, String> {
+        let conn = self.db.lock().map_err(|e| e.to_string())?;
+
+        let mut conditions = Vec::new();
+        let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+        let mut idx = 1;
+
+        let escaped = query.replace('"', "\"\"");
+        conditions.push(format!("cl.id IN (SELECT rowid FROM clip_fts WHERE clip_fts MATCH ?{})", idx));
+        param_values.push(Box::new(format!("\"{}\"", escaped)));
+        idx += 1;
 
         if let Some(ct) = content_type {
-            conditions.push(format!("content_type = ?{}", idx));
+            conditions.push(format!("cl.content_type = ?{}", idx));
             param_values.push(Box::new(ct.to_string()));
             idx += 1;
         }
         if let Some(app) = source_app {
-            conditions.push(format!("source_app = ?{}", idx));
+            conditions.push(format!("cl.source_app = ?{}", idx));
             param_values.push(Box::new(app.to_string()));
             idx += 1;
         }
 
-        let query = format!(
-            "SELECT id, content, content_type, source_app, timestamp, preview, content_hash, tags, is_pinned, use_count
-             FROM clipboard_history
-             WHERE {} ORDER BY timestamp DESC LIMIT ?{}",
+        let sql = format!(
+            "SELECT cl.id, cl.content, cl.content_type, cl.source_app, cl.timestamp, cl.preview, cl.content_hash, cl.tags, cl.is_pinned, cl.use_count, cl.rich_content, cl.is_sensitive
+             FROM clipboard_history cl
+             WHERE {} ORDER BY cl.is_pinned DESC, cl.timestamp DESC LIMIT ?{}",
             conditions.join(" AND "), idx
         );
 
         param_values.push(Box::new(limit));
         let param_refs: Vec<&dyn rusqlite::types::ToSql> = param_values.iter().map(|p| p.as_ref()).collect();
 
-        let mut stmt = conn.prepare(&query).map_err(|e| e.to_string())?;
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let entries: Vec<ClipboardEntry> = stmt
+            .query_map(param_refs.as_slice(), Self::row_to_entry)
+            .map_err(|e| e.to_string())?
+            .filter_map(|r| r.ok())
+            .collect();
+
+        Ok(entries)
+    }
+
+    fn search_with_like(&self, query: &str, limit: i32, content_type: Option<&str>, source_app: Option<&str>) -> Result<Vec<ClipboardEntry>, String> {
+        let conn = self.db.lock().map_err(|e| e.to_string())?;
+        let pattern = format!("%{}%", query);
+
+        let mut conditions = vec!["(cl.content LIKE ?1 OR cl.preview LIKE ?1 OR cl.tags LIKE ?1)".to_string()];
+        let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(pattern)];
+        let mut idx = 2;
+
+        if let Some(ct) = content_type {
+            conditions.push(format!("cl.content_type = ?{}", idx));
+            param_values.push(Box::new(ct.to_string()));
+            idx += 1;
+        }
+        if let Some(app) = source_app {
+            conditions.push(format!("cl.source_app = ?{}", idx));
+            param_values.push(Box::new(app.to_string()));
+            idx += 1;
+        }
+
+        let sql = format!(
+            "SELECT cl.id, cl.content, cl.content_type, cl.source_app, cl.timestamp, cl.preview, cl.content_hash, cl.tags, cl.is_pinned, cl.use_count, cl.rich_content, cl.is_sensitive
+             FROM clipboard_history cl
+             WHERE {} ORDER BY cl.is_pinned DESC, cl.timestamp DESC LIMIT ?{}",
+            conditions.join(" AND "), idx
+        );
+
+        param_values.push(Box::new(limit));
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> = param_values.iter().map(|p| p.as_ref()).collect();
+
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
         let entries = stmt
             .query_map(param_refs.as_slice(), Self::row_to_entry)
             .map_err(|e| e.to_string())?
@@ -280,7 +354,7 @@ impl ClipboardRepo {
     pub fn get_clipboard_detail(&self, id: i64) -> Result<ClipboardDetail, String> {
         let conn = self.db.lock().map_err(|e| e.to_string())?;
         let result = conn.query_row(
-            "SELECT id, content, content_type, source_app, timestamp, preview, content_hash, tags, is_pinned, use_count
+            "SELECT id, content, content_type, source_app, timestamp, preview, content_hash, tags, is_pinned, use_count, rich_content, is_sensitive
              FROM clipboard_history WHERE id = ?1",
             params![id],
             Self::row_to_detail,

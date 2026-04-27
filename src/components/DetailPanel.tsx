@@ -1,11 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
-import { convertFileSrc } from '@tauri-apps/api/core';
 import type { ClipboardDetail } from '../types';
 import AppIcon from './AppIcon';
 import UrlPreview from './UrlPreview';
 import * as api from '../hooks/useApi';
+import { useImageSrc } from '../hooks/useImageCache';
 
-// highlight.js
 import hljs from 'highlight.js/lib/core';
 import javascript from 'highlight.js/lib/languages/javascript';
 import typescript from 'highlight.js/lib/languages/typescript';
@@ -49,8 +48,6 @@ hljs.registerLanguage('yml', yaml);
 hljs.registerLanguage('markdown', markdown);
 hljs.registerLanguage('md', markdown);
 
-// ========== 工具函数 ==========
-
 interface DetailPanelProps {
   item: ClipboardDetail | null;
   onDelete: (id: number) => void;
@@ -78,6 +75,8 @@ function getTypeLabel(type: string): string {
     case 'color': return '颜色';
     case 'code': return '代码';
     case 'file': return '文件';
+    case 'email': return '邮箱';
+    case 'phone': return '电话';
     case 'other': return '其他';
     default: return '文本';
   }
@@ -99,6 +98,10 @@ function getTypeIcon(type: string) {
       return <svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6" /><polyline points="8 6 2 12 8 18" /></svg>;
     case 'file':
       return <svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" /></svg>;
+    case 'email':
+      return <svg viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" /><polyline points="22,6 12,13 2,6" /></svg>;
+    case 'phone':
+      return <svg viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" /></svg>;
     case 'other':
       return <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /><circle cx="5" cy="12" r="1" /></svg>;
     default:
@@ -109,8 +112,6 @@ function getTypeIcon(type: string) {
 function isImagePath(content: string): boolean {
   return /\.(png|jpg|jpeg|bmp|webp|gif|svg|tiff?)$/i.test(content);
 }
-
-// ========== 代码高亮组件（内部组件）==========
 
 function CodeBlock({ content }: { content: string }) {
   const codeRef = useRef<HTMLElement>(null);
@@ -152,8 +153,6 @@ function CodeBlock({ content }: { content: string }) {
   );
 }
 
-// ========== 主组件 ==========
-
 export default function DetailPanel({ item, onDelete, onTogglePin, onUpdateTags }: DetailPanelProps) {
   const [tagInput, setTagInput] = useState('');
 
@@ -185,6 +184,7 @@ export default function DetailPanel({ item, onDelete, onTogglePin, onUpdateTags 
   }
 
   const isImage = item.content_type === 'image' || isImagePath(item.content);
+  const imageSrc = useImageSrc(isImage && !item.content.startsWith('data:') ? item.content : null);
 
   return (
     <div className="detail-pane">
@@ -215,7 +215,7 @@ export default function DetailPanel({ item, onDelete, onTogglePin, onUpdateTags 
               src={
                 item.content.startsWith('data:')
                   ? item.content
-                  : convertFileSrc(item.content)
+                  : (imageSrc || item.content)
               }
               alt="clipboard image"
               style={{ maxWidth: '100%', maxHeight: 300, borderRadius: 'var(--radius-sm)', display: 'block', margin: '0 auto' }}
@@ -230,6 +230,18 @@ export default function DetailPanel({ item, onDelete, onTogglePin, onUpdateTags 
             <div className="prev-box" style={{ textAlign: 'center', fontFamily: 'var(--font-mono)', fontSize: 14 }}>
               {item.content}
             </div>
+          </div>
+        ) : item.content_type === 'email' ? (
+          <div className="prev-box" style={{ textAlign: 'center' }}>
+            <a href={`mailto:${item.content}`} style={{ fontSize: 18, color: 'var(--accent)' }}>
+              ✉️ {item.content}
+            </a>
+          </div>
+        ) : item.content_type === 'phone' ? (
+          <div className="prev-box" style={{ textAlign: 'center' }}>
+            <a href={`tel:${item.content}`} style={{ fontSize: 18, color: 'var(--accent)' }}>
+              📞 {item.content}
+            </a>
           </div>
         ) : item.content_type === 'code' ? (
           <CodeBlock content={item.content} />
@@ -255,7 +267,7 @@ export default function DetailPanel({ item, onDelete, onTogglePin, onUpdateTags 
             <div className="meta-key">创建时间</div>
             <div className="meta-val">{formatFullTime(item.timestamp)}</div>
           </div>
-          {!isImage && item.content_type !== 'url' && (
+          {!isImage && item.content_type !== 'url' && item.content_type !== 'email' && item.content_type !== 'phone' && (
             <>
               <div className="meta-row">
                 <div className="meta-key">字符数</div>

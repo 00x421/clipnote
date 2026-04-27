@@ -10,6 +10,8 @@ export interface ClipboardEntry {
   is_pinned: boolean;
   use_count: number;
   is_external?: boolean;
+  is_sensitive?: boolean;
+  rich_content?: string;
 }
 
 export interface ClipboardDetail {
@@ -24,6 +26,8 @@ export interface ClipboardDetail {
   is_pinned: boolean;
   use_count: number;
   is_external?: boolean;
+  is_sensitive?: boolean;
+  rich_content?: string;
 }
 
 export interface SnippetGroup {
