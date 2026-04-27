@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
+import { Virtuoso } from 'react-virtuoso';
+import { convertFileSrc } from '@tauri-apps/api/core';
 import type { ClipboardEntry } from '../types';
 import AppIcon from './AppIcon';
 
@@ -8,11 +10,16 @@ interface ClipboardListProps {
   onSelect: (id: number) => void;
   onContextMenu?: (e: React.MouseEvent, id: number) => void;
   onUpdateTags?: (id: number, tags: string[]) => void;
-  onCopy?: (content: string, contentType: string) => void;
+  onCopy?: (id: number) => void;
   onTogglePin?: (id: number, pinned: boolean) => void;
   onDelete?: (id: number) => void;
-  onDoubleClick?: (content: string, contentType: string) => void;
+  onDoubleClick?: (id: number) => void;
+  endReached?: () => void;
 }
+
+type ListItem =
+  | { type: 'header'; label: string }
+  | { type: 'item'; data: ClipboardEntry };
 
 function formatTime(ts: number): string {
   const diff = Date.now() - ts;
@@ -28,17 +35,13 @@ function formatTime(ts: number): string {
 }
 
 function TypeThumb({ item }: { item: ClipboardEntry }) {
-  if (item.content_type === 'image') {
-    return (
-      <img
-        className="thumb-img"
-        src={item.content.startsWith('data:') ? item.content : item.content}
-        alt=""
-      />
-    );
+  if (item.content_type === 'image' && item.content) {
+    const src = item.content.startsWith('data:') ? item.content : convertFileSrc(item.content);
+    return <img src={src} alt="" style={{ width: 28, height: 28, objectFit: 'cover', borderRadius: 4 }} />;
   }
 
   const icons: Record<string, string> = {
+    image: '🖼️',
     url: '🔗',
     video: '🎬',
     audio: '🎵',
@@ -98,7 +101,30 @@ function TagRow({ item, onUpdateTags }: { item: ClipboardEntry; onUpdateTags?: (
   );
 }
 
-export default function ClipboardList({ items, selectedId, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onDoubleClick }: ClipboardListProps) {
+export default function ClipboardList({ items, selectedId, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onDoubleClick, endReached }: ClipboardListProps) {
+  const listItems: ListItem[] = useMemo(() => {
+    const result: ListItem[] = [];
+    const pinned = items.filter(i => i.is_pinned);
+    const unpinned = items.filter(i => !i.is_pinned);
+    const now = Date.now();
+    const today = unpinned.filter(i => now - i.timestamp < 86400000);
+    const older = unpinned.filter(i => now - i.timestamp >= 86400000);
+
+    if (pinned.length > 0) {
+      result.push({ type: 'header', label: '置顶' });
+      pinned.forEach(i => result.push({ type: 'item', data: i }));
+    }
+    if (today.length > 0) {
+      result.push({ type: 'header', label: '今天' });
+      today.forEach(i => result.push({ type: 'item', data: i }));
+    }
+    if (older.length > 0) {
+      result.push({ type: 'header', label: '更早' });
+      older.forEach(i => result.push({ type: 'item', data: i }));
+    }
+    return result;
+  }, [items]);
+
   if (items.length === 0) {
     return (
       <div className="empty-state">
@@ -108,62 +134,50 @@ export default function ClipboardList({ items, selectedId, onSelect, onContextMe
     );
   }
 
-  const pinned = items.filter(i => i.is_pinned);
-  const unpinned = items.filter(i => !i.is_pinned);
-  const now = Date.now();
-  const today = unpinned.filter(i => now - i.timestamp < 86400000);
-  const older = unpinned.filter(i => now - i.timestamp >= 86400000);
-
-  const renderGroup = (label: string, groupItems: ClipboardEntry[]) => {
-    if (groupItems.length === 0) return null;
-    return (
-      <>
-        <div className="group-hd">{label}</div>
-        {groupItems.map((item, idx) => (
+  return (
+    <Virtuoso
+      data={listItems}
+      endReached={endReached}
+      itemContent={(_index, item) => {
+        if (item.type === 'header') {
+          return <div className="group-hd">{item.label}</div>;
+        }
+        const entry = item.data;
+        return (
           <div
-            key={item.id}
-            className={`clip-item ${selectedId === item.id ? 'selected' : ''} ${item.is_pinned ? 'pinned' : ''}`}
-            onClick={() => onSelect(item.id)}
-            onDoubleClick={() => onDoubleClick?.(item.content, item.content_type)}
-            onContextMenu={e => onContextMenu?.(e, item.id)}
-            style={{ animationDelay: `${idx * 0.02}s` }}
+            className={`clip-item ${selectedId === entry.id ? 'selected' : ''} ${entry.is_pinned ? 'pinned' : ''}`}
+            onClick={() => onSelect(entry.id)}
+            onDoubleClick={() => onDoubleClick?.(entry.id)}
+            onContextMenu={e => onContextMenu?.(e, entry.id)}
           >
-            <div className="thumb"><TypeThumb item={item} /></div>
+            <div className="thumb"><TypeThumb item={entry} /></div>
             <div className="info">
               <div className="clip-top">
-                <span className="clip-name">{item.preview}</span>
+                <span className="clip-name">{entry.preview}</span>
                 <div className="clip-acts">
-                  <button className="act-btn" title="复制" onClick={e => { e.stopPropagation(); onCopy?.(item.content, item.content_type); }}>
+                  <button className="act-btn" title="复制" onClick={e => { e.stopPropagation(); onCopy?.(entry.id); }}>
                     <svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
                   </button>
-                  <button className={`act-btn ${item.is_pinned ? 'active' : ''}`} title={item.is_pinned ? '取消置顶' : '置顶'} onClick={e => { e.stopPropagation(); onTogglePin?.(item.id, !item.is_pinned); }}>
+                  <button className={`act-btn ${entry.is_pinned ? 'active' : ''}`} title={entry.is_pinned ? '取消置顶' : '置顶'} onClick={e => { e.stopPropagation(); onTogglePin?.(entry.id, !entry.is_pinned); }}>
                     <svg viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" /></svg>
                   </button>
-                  <button className="act-btn" title="删除" onClick={e => { e.stopPropagation(); onDelete?.(item.id); }}>
+                  <button className="act-btn" title="删除" onClick={e => { e.stopPropagation(); onDelete?.(entry.id); }}>
                     <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
                   </button>
                 </div>
               </div>
               <div className="clip-meta">
-                <AppIcon app={item.source_app} size={10} />
-                <span>{getAppShort(item.source_app)}</span>
+                <AppIcon app={entry.source_app} size={10} />
+                <span>{getAppShort(entry.source_app)}</span>
                 <span>·</span>
-                <span>{formatTime(item.timestamp)}</span>
-                {item.is_pinned && <span className="pin-badge">📌</span>}
+                <span>{formatTime(entry.timestamp)}</span>
+                {entry.is_pinned && <span className="pin-badge">📌</span>}
               </div>
-              <TagRow item={item} onUpdateTags={onUpdateTags} />
+              <TagRow item={entry} onUpdateTags={onUpdateTags} />
             </div>
           </div>
-        ))}
-      </>
-    );
-  };
-
-  return (
-    <div className="list-wrap">
-      {renderGroup('置顶', pinned)}
-      {renderGroup('今天', today)}
-      {renderGroup('更早', older)}
-    </div>
+        );
+      }}
+    />
   );
 }

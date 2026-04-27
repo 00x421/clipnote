@@ -1,6 +1,4 @@
 use arboard::Clipboard;
-use base64::Engine;
-use image::ImageFormat;
 use log::{error, info};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -57,13 +55,17 @@ pub fn start_listener(app: AppHandle) {
                     last_text = None;
 
                     match save_clipboard_image(&image.bytes, image.width, image.height) {
-                        Ok((path, preview)) => {
+                        Ok((path, _w, _h)) => {
                             let source_app = get_source_app();
+                            let filename = std::path::Path::new(&path)
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("image.png");
                             let payload = serde_json::json!({
                                 "content": path,
                                 "content_type": "image",
                                 "source_app": source_app,
-                                "preview": preview,
+                                "preview": filename,
                             });
 
                             if let Err(e) = app.emit("clipboard-change", payload) {
@@ -226,20 +228,23 @@ fn save_clipboard_image(
     rgba_bytes: &[u8],
     width: usize,
     height: usize,
-) -> Result<(String, String), String> {
+) -> Result<(String, usize, usize), String> {
+    let data_dir = dirs::data_local_dir()
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join("ClipNote");
+    let attachments_dir = data_dir.join("attachments");
+    std::fs::create_dir_all(&attachments_dir).map_err(|e| e.to_string())?;
+
+    let now = chrono::Local::now();
+    let filename = format!("screenshot_{}_{}x{}.png", now.format("%Y%m%d_%H%M%S"), width, height);
+    let filepath = attachments_dir.join(&filename);
+
     let img = image::RgbaImage::from_raw(width as u32, height as u32, rgba_bytes.to_vec())
         .ok_or("Failed to create image from raw RGBA data")?;
+    img.save(&filepath).map_err(|e| e.to_string())?;
 
-    let mut png_bytes = Vec::new();
-    let mut cursor = std::io::Cursor::new(&mut png_bytes);
-    img.write_to(&mut cursor, ImageFormat::Png)
-        .map_err(|e| e.to_string())?;
-
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
-    let data_url = format!("data:image/png;base64,{}", b64);
-
-    let preview = format!("🖼️ {}×{}", width, height);
-    Ok((data_url, preview))
+    let path_str = filepath.to_string_lossy().to_string();
+    Ok((path_str, width, height))
 }
 
 /// 获取剪贴板来源应用名称

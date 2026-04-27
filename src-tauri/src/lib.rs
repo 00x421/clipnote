@@ -4,13 +4,18 @@ use std::sync::{Arc, Mutex};
 mod commands;
 mod services;
 mod global_state;
+mod repository;
+
+use crate::repository::clipboard_repo::ClipboardRepo;
+use crate::repository::settings_repo::SettingsRepo;
 
 pub use commands::*;
 pub use services::*;
 
-/// 全局数据库连接
 pub struct AppState {
     pub db: Arc<Mutex<rusqlite::Connection>>,
+    pub clipboard_repo: ClipboardRepo,
+    pub settings_repo: SettingsRepo,
 }
 
 fn setup_logging() {
@@ -98,6 +103,8 @@ fn init_database() -> Result<rusqlite::Connection, String> {
 
         CREATE INDEX IF NOT EXISTS idx_clipboard_timestamp ON clipboard_history(timestamp DESC);
         CREATE INDEX IF NOT EXISTS idx_clipboard_hash ON clipboard_history(content_hash);
+        CREATE INDEX IF NOT EXISTS idx_clipboard_type ON clipboard_history(content_type);
+        CREATE INDEX IF NOT EXISTS idx_clipboard_app ON clipboard_history(source_app);
         CREATE INDEX IF NOT EXISTS idx_snippets_group ON snippets(group_id);
         CREATE INDEX IF NOT EXISTS idx_files_group ON file_favorites(group_id);"
     ).map_err(|e| e.to_string())?;
@@ -136,7 +143,11 @@ pub fn run() {
         }
     };
 
-    let app_state = AppState { db: db_conn.clone() };
+    let app_state = AppState {
+        db: db_conn.clone(),
+        clipboard_repo: ClipboardRepo::new(db_conn.clone()),
+        settings_repo: SettingsRepo::new(db_conn.clone()),
+    };
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -156,6 +167,8 @@ pub fn run() {
             commands::clipboard::toggle_pin,
             commands::clipboard::search_history,
             commands::clipboard::update_tags,
+            commands::clipboard::get_clipboard_detail,
+            commands::clipboard::cleanup_expired,
             // 快捷短语命令
             commands::snippets::get_snippet_groups,
             commands::snippets::create_snippet_group,

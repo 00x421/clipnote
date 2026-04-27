@@ -16,14 +16,21 @@ pub fn set_clipboard_content(content: String) -> Result<(), String> {
     clipboard.set_text(&content).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-pub fn set_clipboard_image(data_url: String) -> Result<(), String> {
-    let b64 = data_url.split(',').nth(1).ok_or("Invalid data URL")?;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(b64)
-        .map_err(|e| e.to_string())?;
-    let img = image::load_from_memory(&bytes).map_err(|e| e.to_string())?;
-    let rgba = img.to_rgba8();
+fn load_image_to_clipboard(content: &str) -> Result<(), String> {
+    let rgba = if content.starts_with("data:") {
+        let b64 = content.split(',').nth(1).ok_or("Invalid data URL")?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|e| e.to_string())?;
+        image::load_from_memory(&bytes).map_err(|e| e.to_string())?.to_rgba8()
+    } else {
+        let path = std::path::Path::new(content);
+        if !path.exists() {
+            return Err(format!("Image file not found: {}", content));
+        }
+        let img = image::open(path).map_err(|e| e.to_string())?;
+        img.to_rgba8()
+    };
     let (w, h) = rgba.dimensions();
     let mut clipboard = Clipboard::new().map_err(|e| e.to_string())?;
     let img_data = arboard::ImageData {
@@ -32,6 +39,11 @@ pub fn set_clipboard_image(data_url: String) -> Result<(), String> {
         bytes: rgba.as_raw().clone().into(),
     };
     clipboard.set_image(img_data).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_clipboard_image(data_url: String) -> Result<(), String> {
+    load_image_to_clipboard(&data_url)
 }
 
 #[tauri::command]

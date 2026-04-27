@@ -1,74 +1,12 @@
 use crate::AppState;
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct Settings {
-    pub theme: String,
-    pub hotkey: String,
-    pub autostart: bool,
-    pub retention_days: i32,
-    pub max_history: i32,
-    pub deduplicate: bool,
-    pub style: String,
-    pub surface_opacity: i32,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            theme: "system".to_string(),
-            hotkey: "Alt+C".to_string(),
-            autostart: true,
-            retention_days: 3,
-            max_history: 1000,
-            deduplicate: true,
-            style: "mica".to_string(),
-            surface_opacity: 50,
-        }
-    }
-}
+use crate::repository::settings_repo::Settings;
 
 #[tauri::command]
 pub fn get_settings(state: tauri::State<AppState>) -> Result<Settings, String> {
-    let conn = state.db.lock().map_err(|e| e.to_string())?;
-
-    let mut settings = Settings::default();
-
-    let mut stmt = conn
-        .prepare("SELECT key, value FROM settings")
-        .map_err(|e| e.to_string())?;
-
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(|e| e.to_string())?;
-
-    for row in rows.flatten() {
-        let (key, value) = row;
-        match key.as_str() {
-            "theme" => settings.theme = value,
-            "hotkey" => settings.hotkey = value,
-            "autostart" => settings.autostart = value == "true",
-            "retention_days" => settings.retention_days = value.parse().unwrap_or(3),
-            "max_history" => settings.max_history = value.parse().unwrap_or(1000),
-            "deduplicate" => settings.deduplicate = value == "true",
-            "style" => settings.style = value,
-            "surface_opacity" => settings.surface_opacity = value.parse().unwrap_or(50),
-            _ => {}
-        }
-    }
-
-    Ok(settings)
+    state.settings_repo.get_settings()
 }
 
 #[tauri::command]
 pub fn set_setting(state: tauri::State<AppState>, key: String, value: String) -> Result<(), String> {
-    let conn = state.db.lock().map_err(|e| e.to_string())?;
-    conn.execute(
-        "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
-        [&key, &value],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
+    state.settings_repo.set_setting(&key, &value)
 }

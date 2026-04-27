@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
-import type { ClipboardEntry } from '../types';
+import type { ClipboardDetail } from '../types';
 import AppIcon from './AppIcon';
 import UrlPreview from './UrlPreview';
 import * as api from '../hooks/useApi';
@@ -52,7 +52,7 @@ hljs.registerLanguage('md', markdown);
 // ========== 工具函数 ==========
 
 interface DetailPanelProps {
-  item: ClipboardEntry | null;
+  item: ClipboardDetail | null;
   onDelete: (id: number) => void;
   onTogglePin: (id: number, pinned: boolean) => void;
   onUpdateTags?: (id: number, tags: string[]) => void;

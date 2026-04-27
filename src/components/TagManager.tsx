@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { Copy } from 'lucide-react';
-import { setClipboardContent } from '../hooks/useApi';
+import { getClipboardDetail, setClipboardContent } from '../hooks/useApi';
 import type { ClipboardEntry } from '../types';
 
 interface TagManagerProps {
@@ -25,9 +25,12 @@ export default function TagManager({ entries, onCopy }: TagManagerProps) {
     ? entries.filter(e => e.tags.includes(selectedTag))
     : [];
 
-  const handleCopy = async (content: string) => {
-    await setClipboardContent(content);
-    onCopy?.();
+  const handleCopy = async (id: number) => {
+    try {
+      const d = await getClipboardDetail(id);
+      await setClipboardContent(d.content);
+      onCopy?.();
+    } catch {}
   };
 
   if (tagMap.length === 0) {
@@ -44,7 +47,6 @@ export default function TagManager({ entries, onCopy }: TagManagerProps) {
 
   return (
     <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
-      {/* Tag list */}
       <div style={{ width: 160, borderRight: '1px solid var(--mica-border)', background: 'var(--mica-layer)', display: 'flex', flexDirection: 'column' }}>
         <div style={{ padding: '8px 8px 4px', fontSize: 11, color: 'var(--text-3)', textAlign: 'center' }}>
           {tagMap.length} 个标签
@@ -65,7 +67,6 @@ export default function TagManager({ entries, onCopy }: TagManagerProps) {
         </div>
       </div>
 
-      {/* Tagged entries */}
       <div style={{ flex: 1, overflowY: 'auto', padding: '8px 16px' }}>
         {!selectedTag ? (
           <div className="empty-state">
@@ -80,10 +81,10 @@ export default function TagManager({ entries, onCopy }: TagManagerProps) {
             <div key={entry.id} className="clip-card" style={{ marginBottom: 6 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <span style={{ fontSize: 12, color: 'var(--text-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
-                  {entry.preview || entry.content.slice(0, 80)}
+                  {entry.preview}
                 </span>
                 <div style={{ display: 'flex', gap: 4, opacity: 0, transition: 'opacity 0.12s' }} className="snippet-actions-target">
-                  <button className="clip-act-btn" title="复制" onClick={() => handleCopy(entry.content)}>
+                  <button className="clip-act-btn" title="复制" onClick={() => handleCopy(entry.id)}>
                     <Copy size={14} />
                   </button>
                 </div>

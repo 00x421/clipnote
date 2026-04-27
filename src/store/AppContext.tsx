@@ -18,6 +18,7 @@ type AppAction =
   | { type: 'SET_TAB'; payload: TabType }
   | { type: 'SET_CLIPBOARD_HISTORY'; payload: ClipboardEntry[] }
   | { type: 'ADD_CLIPBOARD_ENTRY'; payload: ClipboardEntry }
+  | { type: 'APPEND_CLIPBOARD_HISTORY'; payload: ClipboardEntry[] }
   | { type: 'DELETE_CLIPBOARD_ENTRY'; payload: number }
   | { type: 'SET_SNIPPET_GROUPS'; payload: SnippetGroup[] }
   | { type: 'SET_SNIPPETS'; payload: Snippet[] }
@@ -61,6 +62,11 @@ function appReducer(state: AppState, action: AppAction): AppState {
         ...state,
         clipboardHistory: [action.payload, ...state.clipboardHistory.filter(e => e.id !== action.payload.id)]
       };
+    case 'APPEND_CLIPBOARD_HISTORY': {
+      const existingIds = new Set(state.clipboardHistory.map(e => e.id));
+      const newItems = action.payload.filter(e => !existingIds.has(e.id));
+      return { ...state, clipboardHistory: [...state.clipboardHistory, ...newItems] };
+    }
     case 'DELETE_CLIPBOARD_ENTRY':
       return {
         ...state,
