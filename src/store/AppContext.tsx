@@ -27,7 +27,8 @@ type AppAction =
   | { type: 'SET_SETTINGS'; payload: Settings }
   | { type: 'SET_SEARCH_QUERY'; payload: string }
   | { type: 'SET_SOURCE_APP_FILTER'; payload: string }
-  | { type: 'SET_LOADING'; payload: boolean };
+  | { type: 'SET_LOADING'; payload: boolean }
+  | { type: 'UPDATE_CLIPBOARD_ENTRY'; payload: ClipboardEntry };
 
 const initialState: AppState = {
   activeTab: 'history',
@@ -45,6 +46,11 @@ const initialState: AppState = {
     deduplicate: true,
     style: 'mica',
     surface_opacity: 50,
+    privacy_protection: false,
+    privacy_prefix_visible: 3,
+    privacy_suffix_visible: 3,
+    privacy_mask_email_domain: false,
+    sequential_mode: false,
   },
   searchQuery: '',
   sourceAppFilter: '',
@@ -88,6 +94,13 @@ function appReducer(state: AppState, action: AppAction): AppState {
       return { ...state, sourceAppFilter: action.payload };
     case 'SET_LOADING':
       return { ...state, isLoading: action.payload };
+    case 'UPDATE_CLIPBOARD_ENTRY':
+      return {
+        ...state,
+        clipboardHistory: state.clipboardHistory.map(e =>
+          e.id === action.payload.id ? action.payload : e
+        ),
+      };
     default:
       return state;
   }

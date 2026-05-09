@@ -1,0 +1,242 @@
+use rusqlite::{params, Result};
+
+pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS schema_migrations (
+            version INTEGER PRIMARY KEY,
+            applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )",
+        [],
+    )?;
+
+    let current_version: i32 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+
+    // Migration 1: Initial baseline — all core tables
+    if current_version < 1 {
+        conn.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS clipboard_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                content TEXT NOT NULL,
+                content_type TEXT NOT NULL DEFAULT 'text',
+                source_app TEXT DEFAULT '',
+                timestamp INTEGER NOT NULL,
+                preview TEXT NOT NULL,
+                content_hash INTEGER NOT NULL DEFAULT 0,
+                tags TEXT NOT NULL DEFAULT '[]',
+                is_pinned INTEGER NOT NULL DEFAULT 0,
+                use_count INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS snippet_groups (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS snippets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                group_id INTEGER REFERENCES snippet_groups(id) ON DELETE CASCADE,
+                content TEXT NOT NULL,
+                title TEXT DEFAULT '',
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS file_groups (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS file_favorites (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                group_id INTEGER REFERENCES file_groups(id) ON DELETE CASCADE,
+                path TEXT NOT NULL,
+                name TEXT NOT NULL,
+                is_folder INTEGER NOT NULL DEFAULT 0,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_clipboard_timestamp ON clipboard_history(timestamp DESC);
+            CREATE INDEX IF NOT EXISTS idx_clipboard_hash ON clipboard_history(content_hash);
+            CREATE INDEX IF NOT EXISTS idx_clipboard_type ON clipboard_history(content_type);
+            CREATE INDEX IF NOT EXISTS idx_clipboard_app ON clipboard_history(source_app);
+            CREATE INDEX IF NOT EXISTS idx_snippets_group ON snippets(group_id);
+            CREATE INDEX IF NOT EXISTS idx_files_group ON file_favorites(group_id);
+
+            CREATE VIRTUAL TABLE IF NOT EXISTS clip_fts USING fts5(
+                content, preview, tags,
+                content='clipboard_history',
+                content_rowid='id',
+                tokenize='trigram'
+            );
+
+            CREATE TRIGGER IF NOT EXISTS clip_fts_insert AFTER INSERT ON clipboard_history BEGIN
+                INSERT INTO clip_fts(rowid, content, preview, tags) VALUES (new.id, new.content, new.preview, new.tags);
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS clip_fts_delete AFTER DELETE ON clipboard_history BEGIN
+                INSERT INTO clip_fts(clip_fts, rowid, content, preview, tags) VALUES('delete', old.id, old.content, old.preview, old.tags);
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS clip_fts_update AFTER UPDATE ON clipboard_history BEGIN
+                INSERT INTO clip_fts(clip_fts, rowid, content, preview, tags) VALUES('delete', old.id, old.content, old.preview, old.tags);
+                INSERT INTO clip_fts(rowid, content, preview, tags) VALUES (new.id, new.content, new.preview, new.tags);
+            END;
+            ",
+        )?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (1)", [])?;
+    }
+
+    // Migration 2: Add rich_content, is_sensitive, html_content columns
+    if current_version < 2 {
+        let columns = [
+            ("rich_content", "TEXT DEFAULT ''"),
+            ("is_sensitive", "INTEGER NOT NULL DEFAULT 0"),
+            ("html_content", "TEXT"),
+        ];
+        for (name, def) in columns {
+            if !has_column(conn, "clipboard_history", name)? {
+                conn.execute(
+                    &format!("ALTER TABLE clipboard_history ADD COLUMN {} {}", name, def),
+                    [],
+                )?;
+            }
+        }
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (2)", [])?;
+    }
+
+    // Migration 3: Tag management tables (saved_tags + entry_tags)
+    if current_version < 3 {
+        conn.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS saved_tags (
+                name TEXT PRIMARY KEY,
+                color TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS entry_tags (
+                entry_id INTEGER NOT NULL,
+                tag TEXT NOT NULL,
+                PRIMARY KEY (entry_id, tag)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_entry_tags_tag ON entry_tags (tag);
+            CREATE INDEX IF NOT EXISTS idx_entry_tags_entry ON entry_tags (entry_id);
+            ",
+        )?;
+
+        let _ = conn.execute(
+            "INSERT OR IGNORE INTO saved_tags (name) VALUES ('sensitive')",
+            [],
+        );
+        let _ = conn.execute(
+            "INSERT OR IGNORE INTO saved_tags (name) VALUES ('密码')",
+            [],
+        );
+
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (3)", [])?;
+    }
+
+    // Migration 4: Backfill entry_tags from existing JSON tags
+    if current_version < 4 {
+        conn.execute("BEGIN", [])?;
+        let backfill = (|| -> Result<()> {
+            let mut stmt = conn.prepare("SELECT id, tags FROM clipboard_history")?;
+            let rows = stmt.query_map([], |row| {
+                let id: i64 = row.get(0)?;
+                let tags: Option<String> = row.get(1)?;
+                Ok((id, tags.unwrap_or_else(|| "[]".to_string())))
+            })?;
+
+            for row in rows {
+                let (id, tags_json) = row?;
+                let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
+                for tag in tags {
+                    let t = tag.trim();
+                    if t.is_empty() {
+                        continue;
+                    }
+                    conn.execute(
+                        "INSERT OR IGNORE INTO entry_tags (entry_id, tag) VALUES (?1, ?2)",
+                        params![id, t],
+                    )?;
+                }
+            }
+            Ok(())
+        })();
+
+        if let Err(err) = backfill {
+            let _ = conn.execute("ROLLBACK", []);
+            return Err(err);
+        }
+        conn.execute("COMMIT", [])?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (4)", [])?;
+    }
+
+    // Migration 5: Add link_title and favicon_url for URL entries
+    if current_version < 5 {
+        let columns = [
+            ("link_title", "TEXT DEFAULT ''"),
+            ("favicon_url", "TEXT DEFAULT ''"),
+        ];
+        for (name, def) in columns {
+            if !has_column(conn, "clipboard_history", name)? {
+                conn.execute(
+                    &format!("ALTER TABLE clipboard_history ADD COLUMN {} {}", name, def),
+                    [],
+                )?;
+            }
+        }
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (5)", [])?;
+    }
+
+    Ok(())
+}
+
+pub fn seed_default_settings(conn: &rusqlite::Connection) -> Result<()> {
+    let defaults = vec![
+        ("theme", "system"),
+        ("hotkey", "Alt+C"),
+        ("autostart", "true"),
+        ("retention_days", "3"),
+        ("max_history", "1000"),
+        ("deduplicate", "true"),
+    ];
+
+    for (key, value) in defaults {
+        conn.execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES (?1, ?2)",
+            [key, value],
+        )?;
+    }
+
+    Ok(())
+}
+
+fn has_column(conn: &rusqlite::Connection, table_name: &str, column_name: &str) -> Result<bool> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({})", table_name))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if name == column_name {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}

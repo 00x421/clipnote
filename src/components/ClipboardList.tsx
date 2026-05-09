@@ -3,6 +3,7 @@ import { Virtuoso } from 'react-virtuoso';
 import type { ClipboardEntry } from '../types';
 import AppIcon from './AppIcon';
 import { useImageSrc } from '../hooks/useImageCache';
+import { isSensitiveEntry, formatSensitivePreview } from '../utils/privacyMask';
 
 interface ClipboardListProps {
   items: ClipboardEntry[];
@@ -15,6 +16,7 @@ interface ClipboardListProps {
   onDelete?: (id: number) => void;
   onDoubleClick?: (id: number) => void;
   endReached?: () => void;
+  privacyProtection?: boolean;
 }
 
 type ListItem =
@@ -39,6 +41,17 @@ function TypeThumb({ item }: { item: ClipboardEntry }) {
 
   if (item.content_type === 'image' && imageSrc) {
     return <img src={imageSrc} alt="" style={{ width: 28, height: 28, objectFit: 'cover', borderRadius: 4 }} />;
+  }
+
+  if (item.content_type === 'url' && item.favicon_url) {
+    return (
+      <img
+        src={item.favicon_url}
+        alt=""
+        style={{ width: 16, height: 16, objectFit: 'contain', borderRadius: 2 }}
+        onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
+      />
+    );
   }
 
   if (item.content_type === 'color') {
@@ -116,7 +129,17 @@ function TagRow({ item, onUpdateTags }: { item: ClipboardEntry; onUpdateTags?: (
   );
 }
 
-export default function ClipboardList({ items, selectedId, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onDoubleClick, endReached }: ClipboardListProps) {
+export default function ClipboardList({ items, selectedId, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onDoubleClick, endReached, privacyProtection }: ClipboardListProps) {
+  const [revealedIds, setRevealedIds] = useState<Set<number>>(new Set());
+
+  const toggleReveal = (id: number) => {
+    setRevealedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+
   const listItems: ListItem[] = useMemo(() => {
     const result: ListItem[] = [];
     const pinned = items.filter(i => i.is_pinned);
@@ -176,7 +199,11 @@ export default function ClipboardList({ items, selectedId, onSelect, onContextMe
             <div className="thumb"><TypeThumb item={entry} /></div>
             <div className="info">
               <div className="clip-top">
-                <span className="clip-name">{entry.preview}</span>
+                <span className="clip-name">
+                  {privacyProtection && isSensitiveEntry(entry.tags) && !revealedIds.has(entry.id)
+                    ? formatSensitivePreview(entry.preview, entry.content_type)
+                    : (entry.content_type === 'url' && entry.link_title) || entry.preview}
+                </span>
                 <div className="clip-acts">
                   <button className="act-btn" title="复制" onClick={e => { e.stopPropagation(); onCopy?.(entry.id); }}>
                     <svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
@@ -195,6 +222,16 @@ export default function ClipboardList({ items, selectedId, onSelect, onContextMe
                 <span>·</span>
                 <span>{formatTime(entry.timestamp)}</span>
                 {entry.is_pinned && <span className="pin-badge">📌</span>}
+                {privacyProtection && isSensitiveEntry(entry.tags) && (
+                  <span
+                    className="reveal-btn"
+                    style={{ cursor: 'pointer', fontSize: 10, opacity: 0.6, marginLeft: 4 }}
+                    onClick={e => { e.stopPropagation(); toggleReveal(entry.id); }}
+                    title={revealedIds.has(entry.id) ? '隐藏' : '显示'}
+                  >
+                    {revealedIds.has(entry.id) ? '🔒' : '👁'}
+                  </span>
+                )}
               </div>
               <TagRow item={entry} onUpdateTags={onUpdateTags} />
             </div>

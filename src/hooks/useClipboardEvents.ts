@@ -5,9 +5,10 @@ import type { ClipboardEntry } from '../types';
 
 interface UseClipboardEventsOptions {
   onNewEntry: (entry: ClipboardEntry) => void;
+  onLinkMetadataUpdated?: (id: number) => void;
 }
 
-export function useClipboardEvents({ onNewEntry }: UseClipboardEventsOptions) {
+export function useClipboardEvents({ onNewEntry, onLinkMetadataUpdated }: UseClipboardEventsOptions) {
   useEffect(() => {
     const unlisten = listen<{ content: string; content_type: string; source_app: string; preview: string }>(
       'clipboard-change', async (event) => {
@@ -31,6 +32,14 @@ export function useClipboardEvents({ onNewEntry }: UseClipboardEventsOptions) {
         }
       }
     );
-    return () => { unlisten.then(fn => fn()); };
-  }, [onNewEntry]);
+
+    const unlistenLink = listen<number>('link-metadata-updated', async (event) => {
+      onLinkMetadataUpdated?.(event.payload);
+    });
+
+    return () => {
+      unlisten.then(fn => fn());
+      unlistenLink.then(fn => fn());
+    };
+  }, [onNewEntry, onLinkMetadataUpdated]);
 }

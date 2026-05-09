@@ -414,6 +414,7 @@ body {
 .detail-actions button svg { width: 13px; height: 13px; stroke: currentColor; stroke-width: 2; fill: none; }
 .detail-actions button.danger:hover { background: rgba(196,43,28,0.08); color: var(--red); }
 .detail-actions button.danger:hover svg { stroke: var(--red); }
+.detail-actions button.active { color: var(--accent); background: var(--surface-hover); }
 
 .detail-body {
   flex: 1;
