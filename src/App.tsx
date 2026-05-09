@@ -87,7 +87,17 @@ function AppContent() {
     dispatch({ type: 'ADD_CLIPBOARD_ENTRY', payload: entry });
   }, [dispatch]);
 
-  useClipboardEvents({ onNewEntry: handleNewEntry });
+  const handleLinkMetadataUpdated = useCallback(async (id: number) => {
+    try {
+      const entries = await api.getHistory(100, 0);
+      const updated = entries.find(e => e.id === id);
+      if (updated) {
+        dispatch({ type: 'UPDATE_CLIPBOARD_ENTRY', payload: updated });
+      }
+    } catch {}
+  }, [dispatch]);
+
+  useClipboardEvents({ onNewEntry: handleNewEntry, onLinkMetadataUpdated: handleLinkMetadataUpdated });
 
   useEffect(() => {
     if (!selectedId) {
@@ -184,6 +194,7 @@ function AppContent() {
             selectedId={selectedId}
             onSelect={setSelectedId}
             onContextMenu={handleContextMenu}
+            privacyProtection={state.settings.privacy_protection}
             onUpdateTags={async (id, tags) => {
               await api.updateTags(id, tags);
               dispatch({ type: 'SET_CLIPBOARD_HISTORY', payload: await api.getHistory(100, 0) });
@@ -377,6 +388,7 @@ function AppContent() {
             item={detail}
             onDelete={handleDeleteClipboard}
             onTogglePin={handleTogglePin}
+            privacyProtection={state.settings.privacy_protection}
             onUpdateTags={async (id, tags) => {
               await api.updateTags(id, tags);
               dispatch({ type: 'SET_CLIPBOARD_HISTORY', payload: await api.getHistory(100, 0) });

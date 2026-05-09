@@ -35,6 +35,48 @@ export async function updateTags(id: number, tags: string[]): Promise<void> {
   return invoke('update_tags', { id, tags });
 }
 
+// Tag management
+export async function getAllTags(): Promise<Record<string, number>> {
+  return invoke('get_all_tags');
+}
+
+export async function createTag(name: string): Promise<void> {
+  return invoke('create_tag', { name });
+}
+
+export async function renameTagGlobally(oldName: string, newName: string): Promise<void> {
+  return invoke('rename_tag_globally', { oldName, newName });
+}
+
+export async function deleteTagGlobally(name: string): Promise<void> {
+  return invoke('delete_tag_globally', { name });
+}
+
+export async function setTagColor(name: string, color: string | null): Promise<void> {
+  return invoke('set_tag_color', { name, color });
+}
+
+export async function getTagColors(): Promise<Record<string, string>> {
+  return invoke('get_tag_colors');
+}
+
+export async function getEntriesByTag(tag: string): Promise<ClipboardEntry[]> {
+  return invoke('get_entries_by_tag', { tag });
+}
+
+// Paste queue
+export async function getPasteQueue(): Promise<number[]> {
+  return invoke('get_paste_queue');
+}
+
+export async function setPasteQueue(itemIds: number[]): Promise<void> {
+  return invoke('set_paste_queue', { itemIds });
+}
+
+export async function pasteNextStep(): Promise<void> {
+  return invoke('paste_next_step');
+}
+
 // 快捷短语
 export async function getSnippetGroups(): Promise<SnippetGroup[]> {
   return invoke('get_snippet_groups');

@@ -2,12 +2,14 @@ use log::{info, error, LevelFilter};
 use std::sync::{Arc, Mutex};
 
 mod commands;
-mod services;
+mod domain;
 mod global_state;
-mod repository;
+mod infrastructure;
+mod services;
 
-use crate::repository::clipboard_repo::ClipboardRepo;
-use crate::repository::settings_repo::SettingsRepo;
+use crate::infrastructure::repository::clipboard_repo::ClipboardRepo;
+use crate::infrastructure::repository::settings_repo::SettingsRepo;
+use crate::infrastructure::repository::tag_repo::TagRepo;
 
 pub use commands::*;
 pub use services::*;
@@ -16,6 +18,7 @@ pub struct AppState {
     pub db: Arc<Mutex<rusqlite::Connection>>,
     pub clipboard_repo: ClipboardRepo,
     pub settings_repo: SettingsRepo,
+    pub tag_repo: TagRepo,
 }
 
 fn setup_logging() {
@@ -41,115 +44,21 @@ fn init_database() -> Result<rusqlite::Connection, String> {
 
     let conn = rusqlite::Connection::open(&db_path).map_err(|e| e.to_string())?;
 
-    // 性能优化
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
-         PRAGMA auto_vacuum = INCREMENTAL;"
-    ).map_err(|e| e.to_string())?;
+         PRAGMA auto_vacuum = INCREMENTAL;",
+    )
+    .map_err(|e| e.to_string())?;
 
-    // 创建表
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS clipboard_history (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            content TEXT NOT NULL,
-            content_type TEXT NOT NULL DEFAULT 'text',
-            source_app TEXT DEFAULT '',
-            timestamp INTEGER NOT NULL,
-            preview TEXT NOT NULL,
-            content_hash INTEGER NOT NULL DEFAULT 0,
-            tags TEXT NOT NULL DEFAULT '[]',
-            is_pinned INTEGER NOT NULL DEFAULT 0,
-            use_count INTEGER NOT NULL DEFAULT 0
-        );
+    crate::infrastructure::repository::migrations::run_migrations(&conn)
+        .map_err(|e| e.to_string())?;
 
-        CREATE TABLE IF NOT EXISTS snippet_groups (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            sort_order INTEGER NOT NULL DEFAULT 0,
-            created_at INTEGER NOT NULL
-        );
+    crate::infrastructure::repository::migrations::seed_default_settings(&conn)
+        .map_err(|e| e.to_string())?;
 
-        CREATE TABLE IF NOT EXISTS snippets (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            group_id INTEGER REFERENCES snippet_groups(id) ON DELETE CASCADE,
-            content TEXT NOT NULL,
-            title TEXT DEFAULT '',
-            sort_order INTEGER NOT NULL DEFAULT 0,
-            created_at INTEGER NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS file_groups (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            sort_order INTEGER NOT NULL DEFAULT 0,
-            created_at INTEGER NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS file_favorites (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            group_id INTEGER REFERENCES file_groups(id) ON DELETE CASCADE,
-            path TEXT NOT NULL,
-            name TEXT NOT NULL,
-            is_folder INTEGER NOT NULL DEFAULT 0,
-            sort_order INTEGER NOT NULL DEFAULT 0,
-            created_at INTEGER NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS settings (
-            key TEXT PRIMARY KEY,
-            value TEXT NOT NULL
-        );
-
-        CREATE INDEX IF NOT EXISTS idx_clipboard_timestamp ON clipboard_history(timestamp DESC);
-        CREATE INDEX IF NOT EXISTS idx_clipboard_hash ON clipboard_history(content_hash);
-        CREATE INDEX IF NOT EXISTS idx_clipboard_type ON clipboard_history(content_type);
-        CREATE INDEX IF NOT EXISTS idx_clipboard_app ON clipboard_history(source_app);
-        CREATE INDEX IF NOT EXISTS idx_snippets_group ON snippets(group_id);
-        CREATE INDEX IF NOT EXISTS idx_files_group ON file_favorites(group_id);
-
-        CREATE VIRTUAL TABLE IF NOT EXISTS clip_fts USING fts5(
-            content, preview, tags,
-            content='clipboard_history',
-            content_rowid='id',
-            tokenize='trigram'
-        );
-
-        CREATE TRIGGER IF NOT EXISTS clip_fts_insert AFTER INSERT ON clipboard_history BEGIN
-            INSERT INTO clip_fts(rowid, content, preview, tags) VALUES (new.id, new.content, new.preview, new.tags);
-        END;
-
-        CREATE TRIGGER IF NOT EXISTS clip_fts_delete AFTER DELETE ON clipboard_history BEGIN
-            INSERT INTO clip_fts(clip_fts, rowid, content, preview, tags) VALUES('delete', old.id, old.content, old.preview, old.tags);
-        END;
-
-        CREATE TRIGGER IF NOT EXISTS clip_fts_update AFTER UPDATE ON clipboard_history BEGIN
-            INSERT INTO clip_fts(clip_fts, rowid, content, preview, tags) VALUES('delete', old.id, old.content, old.preview, old.tags);
-            INSERT INTO clip_fts(rowid, content, preview, tags) VALUES (new.id, new.content, new.preview, new.tags);
-        END;"
-    ).map_err(|e| e.to_string())?;
-
-    let _ = conn.execute("ALTER TABLE clipboard_history ADD COLUMN rich_content TEXT DEFAULT ''", []);
-    let _ = conn.execute("ALTER TABLE clipboard_history ADD COLUMN is_sensitive INTEGER NOT NULL DEFAULT 0", []);
-
-    conn.execute("INSERT INTO clip_fts(clip_fts) VALUES('rebuild')", []).map_err(|e| e.to_string())?;
-
-    // 初始化默认设置
-    let default_settings = vec![
-        ("theme", "system"),
-        ("hotkey", "Alt+C"),
-        ("autostart", "true"),
-        ("retention_days", "3"),
-        ("max_history", "1000"),
-        ("deduplicate", "true"),
-    ];
-
-    for (key, value) in default_settings {
-        conn.execute(
-            "INSERT OR IGNORE INTO settings (key, value) VALUES (?1, ?2)",
-            [key, value],
-        ).map_err(|e| e.to_string())?;
-    }
+    // Rebuild FTS index after migrations
+    let _ = conn.execute("INSERT INTO clip_fts(clip_fts) VALUES('rebuild')", []);
 
     info!("Database initialized successfully");
     Ok(conn)
@@ -159,7 +68,6 @@ fn init_database() -> Result<rusqlite::Connection, String> {
 pub fn run() {
     setup_logging();
 
-    // 初始化数据库
     let db_conn = match init_database() {
         Ok(conn) => Arc::new(Mutex::new(conn)),
         Err(e) => {
@@ -168,10 +76,12 @@ pub fn run() {
         }
     };
 
+    let tag_repo = TagRepo::new(db_conn.clone());
     let app_state = AppState {
         db: db_conn.clone(),
-        clipboard_repo: ClipboardRepo::new(db_conn.clone()),
+        clipboard_repo: ClipboardRepo::new(db_conn.clone(), TagRepo::new(db_conn.clone())),
         settings_repo: SettingsRepo::new(db_conn.clone()),
+        tag_repo,
     };
 
     tauri::Builder::default()
@@ -183,8 +93,11 @@ pub fn run() {
         ))
         .plugin(tauri_plugin_shell::init())
         .manage(app_state)
+        .manage(services::paste_queue::PasteQueue(Mutex::new(
+            services::paste_queue::PasteQueueState::default(),
+        )))
         .invoke_handler(tauri::generate_handler![
-            // 剪贴板命令
+            // Clipboard commands
             commands::clipboard::get_history,
             commands::clipboard::add_clipboard,
             commands::clipboard::delete_clipboard,
@@ -194,7 +107,7 @@ pub fn run() {
             commands::clipboard::update_tags,
             commands::clipboard::get_clipboard_detail,
             commands::clipboard::cleanup_expired,
-            // 快捷短语命令
+            // Snippet commands
             commands::snippets::get_snippet_groups,
             commands::snippets::create_snippet_group,
             commands::snippets::delete_snippet_group,
@@ -203,7 +116,7 @@ pub fn run() {
             commands::snippets::create_snippet,
             commands::snippets::update_snippet,
             commands::snippets::delete_snippet,
-            // 文件收藏命令
+            // File commands
             commands::files::get_file_groups,
             commands::files::create_file_group,
             commands::files::delete_file_group,
@@ -211,10 +124,10 @@ pub fn run() {
             commands::files::get_file_favorites,
             commands::files::add_file_favorite,
             commands::files::remove_file_favorite,
-            // 设置命令
+            // Settings commands
             commands::settings::get_settings,
             commands::settings::set_setting,
-            // 系统命令
+            // System commands
             commands::system::get_clipboard_content,
             commands::system::set_clipboard_content,
             commands::system::set_clipboard_image,
@@ -224,32 +137,43 @@ pub fn run() {
             commands::system::get_app_icon_path,
             commands::system::play_sound,
             commands::system::set_clipboard_html,
-            // URL 预览命令
-            commands::url_preview::fetch_url_metadata,
-            // 粘贴命令
+            // URL preview
+            commands::url_preview::fetch_link_title,
+            // Paste commands
             commands::quick_panel::paste_content,
             commands::quick_panel::set_window_pinned,
+            // Tag commands
+            commands::tag::get_all_tags,
+            commands::tag::create_tag,
+            commands::tag::rename_tag_globally,
+            commands::tag::delete_tag_globally,
+            commands::tag::set_tag_color,
+            commands::tag::get_tag_colors,
+            commands::tag::get_entries_by_tag,
+            // Paste queue commands
+            services::paste_queue::get_paste_queue,
+            services::paste_queue::set_paste_queue,
+            services::paste_queue::paste_next_step,
         ])
         .setup(|app| {
             info!("ClipNote setup...");
 
-            // 启动窗口追踪钩子
             #[cfg(target_os = "windows")]
             services::window_tracker::start_window_tracking();
 
-            // 启动剪贴板监听
             let app_handle = app.handle().clone();
-            services::clipboard_listener::start_listener(app_handle);
+            services::clipboard_listener::start_listener(app_handle.clone());
 
-            // 创建系统托盘
             services::tray::create_tray(app)?;
+
+            // Run sensitive alignment in background
+            services::sensitive_align::spawn_sensitive_alignment(app_handle);
 
             info!("ClipNote started successfully");
             Ok(())
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                // 点击关闭按钮时隐藏窗口而不是退出
                 window.hide().unwrap();
                 api.prevent_close();
             }

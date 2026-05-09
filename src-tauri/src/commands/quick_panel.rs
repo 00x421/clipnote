@@ -91,7 +91,7 @@ fn release_modifiers() {
 }
 
 #[cfg(target_os = "windows")]
-fn do_paste() {
+pub fn do_paste() {
     unsafe {
         let v_scan = MapVirtualKeyW(VK_V.0 as u32, MAPVK_VK_TO_VSC) as u16;
         let ctrl_scan = MapVirtualKeyW(VK_CONTROL.0 as u32, MAPVK_VK_TO_VSC) as u16;
@@ -112,9 +112,9 @@ fn do_paste() {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn do_paste() {}
+pub fn do_paste() {}
 
-fn restore_foreground() {
+pub fn restore_foreground() {
     let hwnd_val = LAST_ACTIVE_HWND.load(Ordering::SeqCst);
     if hwnd_val != 0 {
         #[cfg(target_os = "windows")]

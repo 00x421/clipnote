@@ -134,6 +134,66 @@ export default function SettingsPanel({ settings, isOpen, onClose, onUpdateSetti
               value={settings.max_history} min={100} max={10000}
               onChange={e => onUpdateSetting('max_history', e.target.value)} />
           </div>
+
+          {/* Privacy Protection */}
+          <div style={{ borderTop: '1px solid var(--border)', margin: '12px 0', paddingTop: 12 }}>
+            <div className="setting-label" style={{ marginBottom: 8, fontSize: 13, fontWeight: 600 }}>隐私保护</div>
+          </div>
+
+          <div className="setting-row">
+            <div>
+              <div className="setting-label">隐私遮盖</div>
+              <div className="setting-sublabel">自动遮盖含敏感标签的条目内容</div>
+            </div>
+            <button className={`toggle-switch ${settings.privacy_protection ? 'on' : 'off'}`}
+              onClick={() => onUpdateSetting('privacy_protection', settings.privacy_protection ? 'false' : 'true')}>
+              <div className="toggle-thumb" />
+            </button>
+          </div>
+
+          <div className="setting-row">
+            <div>
+              <div className="setting-label">前缀可见字符</div>
+            </div>
+            <input className="win-input" type="number" style={{ width: 60, textAlign: 'center' }}
+              value={settings.privacy_prefix_visible ?? 3} min={0} max={10}
+              onChange={e => onUpdateSetting('privacy_prefix_visible', e.target.value)} />
+          </div>
+
+          <div className="setting-row">
+            <div>
+              <div className="setting-label">后缀可见字符</div>
+            </div>
+            <input className="win-input" type="number" style={{ width: 60, textAlign: 'center' }}
+              value={settings.privacy_suffix_visible ?? 3} min={0} max={10}
+              onChange={e => onUpdateSetting('privacy_suffix_visible', e.target.value)} />
+          </div>
+
+          <div className="setting-row">
+            <div>
+              <div className="setting-label">遮盖邮箱域名</div>
+            </div>
+            <button className={`toggle-switch ${settings.privacy_mask_email_domain ? 'on' : 'off'}`}
+              onClick={() => onUpdateSetting('privacy_mask_email_domain', settings.privacy_mask_email_domain ? 'false' : 'true')}>
+              <div className="toggle-thumb" />
+            </button>
+          </div>
+
+          {/* Sequential Paste */}
+          <div style={{ borderTop: '1px solid var(--border)', margin: '12px 0', paddingTop: 12 }}>
+            <div className="setting-label" style={{ marginBottom: 8, fontSize: 13, fontWeight: 600 }}>粘贴模式</div>
+          </div>
+
+          <div className="setting-row">
+            <div>
+              <div className="setting-label">顺序粘贴模式</div>
+              <div className="setting-sublabel">按 Alt+V 逐条粘贴队列中的条目</div>
+            </div>
+            <button className={`toggle-switch ${settings.sequential_mode ? 'on' : 'off'}`}
+              onClick={() => onUpdateSetting('sequential_mode', settings.sequential_mode ? 'false' : 'true')}>
+              <div className="toggle-thumb" />
+            </button>
+          </div>
         </div>
       </div>
     </div>

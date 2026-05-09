@@ -4,6 +4,7 @@ import AppIcon from './AppIcon';
 import UrlPreview from './UrlPreview';
 import * as api from '../hooks/useApi';
 import { useImageSrc } from '../hooks/useImageCache';
+import { isSensitiveEntry, formatSensitivePreview } from '../utils/privacyMask';
 
 import hljs from 'highlight.js/lib/core';
 import javascript from 'highlight.js/lib/languages/javascript';
@@ -53,6 +54,7 @@ interface DetailPanelProps {
   onDelete: (id: number) => void;
   onTogglePin: (id: number, pinned: boolean) => void;
   onUpdateTags?: (id: number, tags: string[]) => void;
+  privacyProtection?: boolean;
 }
 
 function formatFullTime(ts: number): string {
@@ -153,7 +155,15 @@ function CodeBlock({ content }: { content: string }) {
   );
 }
 
-export default function DetailPanel({ item, onDelete, onTogglePin, onUpdateTags }: DetailPanelProps) {
+export default function DetailPanel({ item, onDelete, onTogglePin, onUpdateTags, privacyProtection }: DetailPanelProps) {
+  const [revealed, setRevealed] = useState(false);
+  const [webPreview, setWebPreview] = useState(false);
+
+  // Reset state when item changes
+  useEffect(() => { setRevealed(false); setWebPreview(false); }, [item?.id]);
+
+  const isSensitive = item ? isSensitiveEntry(item.tags) : false;
+  const shouldMask = privacyProtection && isSensitive && !revealed;
   const [tagInput, setTagInput] = useState('');
 
   const handleAddTag = () => {
@@ -194,6 +204,15 @@ export default function DetailPanel({ item, onDelete, onTogglePin, onUpdateTags 
           <span>{getTypeLabel(item.content_type)}</span>
         </div>
         <div className="detail-actions">
+          {item.content_type === 'url' && (
+            <button
+              className={webPreview ? 'active' : ''}
+              title={webPreview ? '关闭网页预览' : '网页预览'}
+              onClick={() => setWebPreview(!webPreview)}
+            >
+              <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2" ry="2" /><line x1="8" y1="21" x2="16" y2="21" /><line x1="12" y1="17" x2="12" y2="21" /></svg>
+            </button>
+          )}
           <button title="打开" onClick={() => api.openContent(item.content, item.content_type)}>
             <svg viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" /></svg>
           </button>
@@ -207,8 +226,28 @@ export default function DetailPanel({ item, onDelete, onTogglePin, onUpdateTags 
       </div>
 
       <div className="detail-body">
+        {shouldMask && (
+          <div style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+            padding: '8px 12px', marginBottom: 8, borderRadius: 'var(--radius-sm)',
+            background: 'var(--bg-2)', fontSize: 12, color: 'var(--text-2)',
+          }}>
+            <span style={{ fontFamily: 'var(--font-mono)', letterSpacing: 1, opacity: 0.7 }}>
+              {formatSensitivePreview(item.preview, item.content_type)} ({item.content.length} chars)
+            </span>
+            <button
+              className="win-btn"
+              style={{ fontSize: 11, padding: '2px 8px' }}
+              onClick={() => setRevealed(true)}
+            >
+              👁 显示
+            </button>
+          </div>
+        )}
+        {(shouldMask) ? null : (
+        <>
         {item.content_type === 'url' ? (
-          <UrlPreview url={item.content} />
+          <UrlPreview url={item.content} linkTitle={item.link_title} faviconUrl={item.favicon_url} webPreview={webPreview} />
         ) : isImage ? (
           <div className="prev-box" style={{ padding: 0, overflow: 'hidden', textAlign: 'center' }}>
             <img
@@ -249,6 +288,8 @@ export default function DetailPanel({ item, onDelete, onTogglePin, onUpdateTags 
           <div className="prev-box">
             {item.content}
           </div>
+        )}
+        </>
         )}
 
         <div className="meta-tbl">

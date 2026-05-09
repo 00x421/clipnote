@@ -1,5 +1,5 @@
 use crate::AppState;
-use crate::repository::settings_repo::Settings;
+use crate::infrastructure::repository::settings_repo::Settings;
 
 #[tauri::command]
 pub fn get_settings(state: tauri::State<AppState>) -> Result<Settings, String> {

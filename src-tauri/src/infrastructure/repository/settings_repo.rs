@@ -1,4 +1,4 @@
-use rusqlite::{Connection, params};
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 
@@ -12,6 +12,11 @@ pub struct Settings {
     pub deduplicate: bool,
     pub style: String,
     pub surface_opacity: i32,
+    pub privacy_protection: bool,
+    pub privacy_prefix_visible: i32,
+    pub privacy_suffix_visible: i32,
+    pub privacy_mask_email_domain: bool,
+    pub sequential_mode: bool,
 }
 
 impl Default for Settings {
@@ -25,6 +30,11 @@ impl Default for Settings {
             deduplicate: true,
             style: "mica".to_string(),
             surface_opacity: 50,
+            privacy_protection: false,
+            privacy_prefix_visible: 3,
+            privacy_suffix_visible: 3,
+            privacy_mask_email_domain: false,
+            sequential_mode: false,
         }
     }
 }
@@ -60,10 +70,28 @@ impl SettingsRepo {
                 "deduplicate" => settings.deduplicate = value == "true",
                 "style" => settings.style = value,
                 "surface_opacity" => settings.surface_opacity = value.parse().unwrap_or(50),
+                "privacy_protection" => settings.privacy_protection = value == "true",
+                "privacy_prefix_visible" => settings.privacy_prefix_visible = value.parse().unwrap_or(3),
+                "privacy_suffix_visible" => settings.privacy_suffix_visible = value.parse().unwrap_or(3),
+                "privacy_mask_email_domain" => settings.privacy_mask_email_domain = value == "true",
+                "sequential_mode" => settings.sequential_mode = value == "true",
                 _ => {}
             }
         }
         Ok(settings)
+    }
+
+    pub fn get(&self, key: &str) -> Result<Option<String>, String> {
+        let conn = self.db.lock().map_err(|e| e.to_string())?;
+        let result = conn.query_row(
+            "SELECT value FROM settings WHERE key = ?",
+            [key],
+            |row| row.get(0),
+        );
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(_) => Ok(None),
+        }
     }
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<(), String> {

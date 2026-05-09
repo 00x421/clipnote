@@ -1,67 +1,74 @@
 use serde::{Deserialize, Serialize};
-use scraper::{Html, Selector};
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct UrlMetadata {
-    pub url: String,
+pub struct LinkMetadata {
     pub title: String,
-    pub description: String,
-    pub image: String,
     pub favicon: String,
-    pub site_name: String,
-    pub domain: String,
 }
 
 #[tauri::command]
-pub fn fetch_url_metadata(url: String) -> Result<UrlMetadata, String> {
+pub async fn fetch_link_title(url: String) -> Result<LinkMetadata, String> {
     let domain = extract_domain(&url);
     let favicon = format!(
         "https://www.google.com/s2/favicons?domain={}&sz=32",
         domain
     );
 
-    let client = reqwest::blocking::Client::builder()
+    let title = fetch_title(&url).await.unwrap_or_default();
+
+    Ok(LinkMetadata {
+        title,
+        favicon,
+    })
+}
+
+async fn fetch_title(url: &str) -> Option<String> {
+    let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(5))
         .user_agent(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
              (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         )
         .build()
-        .map_err(|e| e.to_string())?;
+        .ok()?;
 
-    let response = client.get(&url).send().map_err(|e| e.to_string())?;
-    let body = response.text().map_err(|e| e.to_string())?;
+    let response = client.get(url).send().await.ok()?;
+    let body = response.text().await.ok()?;
 
-    let document = Html::parse_document(&body);
+    // Only parse first 50KB like PasteMemo
+    let slice = if body.len() > 50000 { &body[..50000] } else { &body };
 
-    let title = extract_meta_content(&document, "og:title")
-        .or_else(|| extract_tag_text(&document, "title"))
-        .unwrap_or_default();
-
-    let description = extract_meta_content(&document, "og:description")
-        .or_else(|| extract_meta_content(&document, "description"))
-        .or_else(|| extract_meta_content(&document, "twitter:description"))
-        .unwrap_or_default();
-
-    let image = extract_meta_content(&document, "og:image")
-        .or_else(|| extract_meta_content(&document, "twitter:image"))
-        .unwrap_or_default();
-
-    let site_name = extract_meta_content(&document, "og:site_name")
-        .unwrap_or_else(|| domain.clone());
-
-    Ok(UrlMetadata {
-        url,
-        title,
-        description,
-        image,
-        favicon,
-        site_name,
-        domain,
-    })
+    // Try to extract <title>...</title> with simple string matching
+    extract_title(slice)
 }
 
-// 这里参数名改为 url_str，避免和 url crate 冲突
+fn extract_title(html: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    let start_tag = lower.find("<title")?;
+    let close_bracket = lower[start_tag..].find('>')?;
+    let content_start = start_tag + close_bracket + 1;
+    let end_tag = lower[content_start..].find("</title>")?;
+    let raw = &html[content_start..content_start + end_tag];
+
+    let title = raw
+        .trim()
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#x27;", "'")
+        .replace("&#x2F;", "/");
+
+    if title.is_empty() {
+        None
+    } else {
+        // Truncate to 200 chars like PasteMemo
+        let truncated: String = title.chars().take(200).collect();
+        Some(truncated)
+    }
+}
+
 fn extract_domain(url_str: &str) -> String {
     ::url::Url::parse(url_str)
         .ok()
@@ -72,35 +79,24 @@ fn extract_domain(url_str: &str) -> String {
         })
 }
 
-fn extract_meta_content(document: &Html, name: &str) -> Option<String> {
-    let by_property = Selector::parse(&format!("meta[property=\"{}\"]", name)).ok();
-    if let Some(sel) = by_property {
-        if let Some(el) = document.select(&sel).next() {
-            if let Some(val) = el.value().attr("content") {
-                return Some(val.to_string());
-            }
-        }
-    }
+/// Background task: fetch title + favicon and update DB
+pub async fn fetch_and_store_metadata(
+    entry_id: i64,
+    url: String,
+    db: std::sync::Arc<std::sync::Mutex<rusqlite::Connection>>,
+) {
+    let result = fetch_title(&url).await;
+    let title = result.unwrap_or_default();
+    let domain = extract_domain(&url);
+    let favicon = format!(
+        "https://www.google.com/s2/favicons?domain={}&sz=32",
+        domain
+    );
 
-    let by_name = Selector::parse(&format!("meta[name=\"{}\"]", name)).ok();
-    if let Some(sel) = by_name {
-        if let Some(el) = document.select(&sel).next() {
-            if let Some(val) = el.value().attr("content") {
-                return Some(val.to_string());
-            }
-        }
-    }
-
-    None
-}
-
-fn extract_tag_text(document: &Html, tag: &str) -> Option<String> {
-    let selector = Selector::parse(tag).ok()?;
-    let element = document.select(&selector).next()?;
-    let text = element.text().collect::<String>().trim().to_string();
-    if text.is_empty() {
-        None
-    } else {
-        Some(text)
+    if let Ok(conn) = db.lock() {
+        let _ = conn.execute(
+            "UPDATE clipboard_history SET link_title = ?1, favicon_url = ?2 WHERE id = ?3",
+            rusqlite::params![title, favicon, entry_id],
+        );
     }
 }
