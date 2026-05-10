@@ -8,11 +8,15 @@ import SnippetList from './components/SnippetList';
 import FileList from './components/FileList';
 import TagManager from './components/TagManager';
 import SettingsPanel from './components/SettingsPanel';
+import SnapPanel from './components/SnapPanel';
+import SnapPill from './components/SnapPill';
 import * as api from './hooks/useApi';
 import { useClipboardEvents } from './hooks/useClipboardEvents';
 import { useThemeApply } from './hooks/useThemeApply';
 import { useHistoryFetch } from './hooks/useHistoryFetch';
 import { useSearch } from './hooks/useSearch';
+import { useKeyboardNavigation } from './hooks/useKeyboardNavigation';
+import { useSnapShortcut } from './hooks/useSnapShortcut';
 import type { ClipboardDetail, ClipboardEntry } from './types';
 
 const appWindow = getCurrentWindow();
@@ -26,6 +30,7 @@ function AppContent() {
   const [toastVisible, setToastVisible] = useState(false);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; itemId: number } | null>(null);
   const [windowPinned, setWindowPinned] = useState(false);
+  const [snapPinned, setSnapPinned] = useState(false);
   const [detail, setDetail] = useState<ClipboardDetail | null>(null);
   const detailLoadingRef = useRef<number | null>(null);
 
@@ -99,6 +104,65 @@ function AppContent() {
 
   useClipboardEvents({ onNewEntry: handleNewEntry, onLinkMetadataUpdated: handleLinkMetadataUpdated });
 
+  // ── Snap mode ───────────────────────────────
+  const windowMode = state.windowMode;
+
+  const enterSnap = useCallback(async () => {
+    if (windowPinned) { setWindowPinned(false); await api.setWindowPinned(false); }
+    dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
+    await api.snapEnter();
+  }, [dispatch, windowPinned]);
+
+  const collapseToPill = useCallback(async () => {
+    dispatch({ type: 'SET_WINDOW_MODE', payload: 'pill' });
+    await api.snapCollapse();
+  }, [dispatch]);
+
+  const expandFromPill = useCallback(async () => {
+    dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
+    await api.snapEnter();
+  }, [dispatch]);
+
+  const exitSnap = useCallback(async () => {
+    dispatch({ type: 'SET_WINDOW_MODE', payload: 'normal' });
+    await api.snapRestore();
+  }, [dispatch]);
+
+  useSnapShortcut(useCallback(() => {
+    if (windowMode === 'normal') enterSnap();
+    else if (windowMode === 'snap') collapseToPill();
+    else expandFromPill();
+  }, [windowMode, enterSnap, collapseToPill, expandFromPill]));
+
+  useEffect(() => {
+    if (windowMode !== 'snap') return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') collapseToPill();
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [windowMode, collapseToPill]);
+
+  const snapCopy = useCallback(async (id: number) => {
+    try {
+      const d = await api.getClipboardDetail(id);
+      if (d.content_type === 'image') await api.setClipboardImage(d.content);
+      else await api.setClipboardContent(d.content);
+      api.incrementUseCount(id).catch(() => {});
+      showToast('已复制');
+      api.playSound().catch(() => {});
+    } catch {}
+  }, [showToast]);
+
+  const snapPaste = useCallback(async (id: number) => {
+    try {
+      const d = await api.getClipboardDetail(id);
+      await api.pasteContent(d.content, d.content_type, false);
+      api.incrementUseCount(id).catch(() => {});
+      api.playSound().catch(() => {});
+    } catch {}
+  }, []);
+
   useEffect(() => {
     if (!selectedId) {
       setDetail(null);
@@ -167,7 +231,11 @@ function AppContent() {
     if (contentTypeFilter === 'pinned') {
       result = result.filter(i => i.is_pinned);
     } else if (contentTypeFilter) {
-      result = result.filter(i => i.content_type === contentTypeFilter);
+      if (contentTypeFilter === 'text') {
+        result = result.filter(i => i.content_type === 'text' || i.content_type === 'rich_text');
+      } else {
+        result = result.filter(i => i.content_type === contentTypeFilter);
+      }
     }
     if (state.sourceAppFilter) {
       result = result.filter(i => i.source_app === state.sourceAppFilter);
@@ -185,6 +253,38 @@ function AppContent() {
 
   const isPinned = ctxMenu ? (state.clipboardHistory.find(e => e.id === ctxMenu.itemId)?.is_pinned ?? false) : false;
 
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const { focusedIndex, virtuosoRef } = useKeyboardNavigation({
+    items: filteredHistory,
+    onSelect: setSelectedId,
+    onCopy: async (id) => {
+      try {
+        const d = await api.getClipboardDetail(id);
+        if (d.content_type === 'image') {
+          await api.setClipboardImage(d.content);
+        } else {
+          await api.setClipboardContent(d.content);
+        }
+        api.incrementUseCount(id).catch(() => {});
+        showToast('已复制');
+        api.playSound().catch(() => {});
+      } catch {}
+    },
+    onPaste: async (id) => {
+      try {
+        const d = await api.getClipboardDetail(id);
+        await api.pasteContent(d.content, d.content_type, windowPinned);
+        api.incrementUseCount(id).catch(() => {});
+        api.playSound().catch(() => {});
+      } catch {}
+    },
+    onDelete: handleDeleteClipboard,
+    onFocusSearch: () => searchInputRef.current?.focus(),
+    windowPinned,
+    enabled: state.activeTab === 'history',
+  });
+
   const renderContent = () => {
     switch (state.activeTab) {
       case 'history':
@@ -192,9 +292,12 @@ function AppContent() {
           <ClipboardList
             items={filteredHistory}
             selectedId={selectedId}
+            focusedIndex={focusedIndex}
+            virtuosoRef={virtuosoRef}
             onSelect={setSelectedId}
             onContextMenu={handleContextMenu}
             privacyProtection={state.settings.privacy_protection}
+            maskOptions={{ prefixVisible: state.settings.privacy_prefix_visible, suffixVisible: state.settings.privacy_suffix_visible, maskEmailDomain: state.settings.privacy_mask_email_domain }}
             onUpdateTags={async (id, tags) => {
               await api.updateTags(id, tags);
               dispatch({ type: 'SET_CLIPBOARD_HISTORY', payload: await api.getHistory(100, 0) });
@@ -207,6 +310,7 @@ function AppContent() {
                 } else {
                   await api.setClipboardContent(d.content);
                 }
+                 api.incrementUseCount(id).catch(() => {});
                  showToast('已复制');
                  api.playSound().catch(() => {});
                } catch {}
@@ -217,6 +321,7 @@ function AppContent() {
                try {
                  const d = await api.getClipboardDetail(id);
                  await api.pasteContent(d.content, d.content_type, windowPinned);
+                 api.incrementUseCount(id).catch(() => {});
                  api.playSound().catch(() => {});
                } catch {}
             }}
@@ -299,6 +404,35 @@ function AppContent() {
     : contentTypeFilter === 'other' ? '其他'
     : '全部';
 
+  // Snap mode renders (must be after handleDeleteClipboard/handleTogglePin)
+  if (windowMode === 'pill') {
+    return (
+      <div className="snap-pill-root">
+        <SnapPill count={state.clipboardHistory.length} onExpand={expandFromPill} />
+      </div>
+    );
+  }
+
+  if (windowMode === 'snap') {
+    return (
+      <div className="snap-root">
+        <SnapPanel
+          items={state.clipboardHistory}
+          onCopy={snapCopy}
+          onPaste={snapPaste}
+          onTogglePin={handleTogglePin}
+          onDelete={handleDeleteClipboard}
+          onCollapse={collapseToPill}
+          onExitSnap={exitSnap}
+          snapPinned={snapPinned}
+          onToggleSnapPin={() => setSnapPinned(p => !p)}
+          privacyProtection={state.settings.privacy_protection}
+          maskOptions={{ prefixVisible: state.settings.privacy_prefix_visible, suffixVisible: state.settings.privacy_suffix_visible, maskEmailDomain: state.settings.privacy_mask_email_domain }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="app-window">
       {/* Titlebar */}
@@ -359,6 +493,7 @@ function AppContent() {
               <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
               <input
                 type="text"
+                ref={searchInputRef}
                 placeholder="搜索剪贴板历史..."
                 value={state.searchQuery}
                 onChange={e => dispatch({ type: 'SET_SEARCH_QUERY', payload: e.target.value })}
@@ -444,6 +579,7 @@ function AppContent() {
         isOpen={showSettings}
         onClose={() => setShowSettings(false)}
         onUpdateSetting={handleUpdateSetting}
+        onEnterSnap={enterSnap}
       />
 
       <div className={`toast ${toastVisible ? 'show' : ''}`}>

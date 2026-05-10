@@ -82,6 +82,11 @@ pub fn update_tags(
 }
 
 #[tauri::command]
+pub fn increment_use_count(state: tauri::State<AppState>, id: i64) -> Result<(), String> {
+    state.clipboard_repo.increment_use_count(id)
+}
+
+#[tauri::command]
 pub fn get_clipboard_detail(
     state: tauri::State<AppState>,
     id: i64,

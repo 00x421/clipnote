@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { Copy } from 'lucide-react';
-import { getClipboardDetail, setClipboardContent } from '../hooks/useApi';
+import { getClipboardDetail, setClipboardContent, incrementUseCount } from '../hooks/useApi';
 import type { ClipboardEntry } from '../types';
 
 interface TagManagerProps {
@@ -29,6 +29,7 @@ export default function TagManager({ entries, onCopy }: TagManagerProps) {
     try {
       const d = await getClipboardDetail(id);
       await setClipboardContent(d.content);
+      incrementUseCount(id).catch(() => {});
       onCopy?.();
     } catch {}
   };

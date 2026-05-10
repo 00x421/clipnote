@@ -6,3 +6,5 @@ pub mod system;
 pub mod url_preview;
 pub mod quick_panel;
 pub mod tag;
+pub mod snap;
+

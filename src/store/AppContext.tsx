@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useReducer, ReactNode } from 'react';
-import type { ClipboardEntry, SnippetGroup, Snippet, FileGroup, FileFavorite, Settings, TabType } from '../types';
+import type { ClipboardEntry, SnippetGroup, Snippet, FileGroup, FileFavorite, Settings, TabType, WindowMode } from '../types';
 
 interface AppState {
   activeTab: TabType;
@@ -12,6 +12,7 @@ interface AppState {
   searchQuery: string;
   sourceAppFilter: string;
   isLoading: boolean;
+  windowMode: WindowMode;
 }
 
 type AppAction =
@@ -28,7 +29,8 @@ type AppAction =
   | { type: 'SET_SEARCH_QUERY'; payload: string }
   | { type: 'SET_SOURCE_APP_FILTER'; payload: string }
   | { type: 'SET_LOADING'; payload: boolean }
-  | { type: 'UPDATE_CLIPBOARD_ENTRY'; payload: ClipboardEntry };
+  | { type: 'UPDATE_CLIPBOARD_ENTRY'; payload: ClipboardEntry }
+  | { type: 'SET_WINDOW_MODE'; payload: WindowMode };
 
 const initialState: AppState = {
   activeTab: 'history',
@@ -55,6 +57,7 @@ const initialState: AppState = {
   searchQuery: '',
   sourceAppFilter: '',
   isLoading: true,
+  windowMode: 'normal',
 };
 
 function appReducer(state: AppState, action: AppAction): AppState {
@@ -101,6 +104,8 @@ function appReducer(state: AppState, action: AppAction): AppState {
           e.id === action.payload.id ? action.payload : e
         ),
       };
+    case 'SET_WINDOW_MODE':
+      return { ...state, windowMode: action.payload };
     default:
       return state;
   }

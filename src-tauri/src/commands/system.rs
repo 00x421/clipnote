@@ -2,7 +2,9 @@ use arboard::Clipboard;
 use base64::Engine;
 use std::process::Command;
 
+use crate::domain::models::calc_hash;
 use crate::services::clipboard_listener::get_icons_dir;
+use crate::services::pipeline;
 
 #[tauri::command]
 pub fn get_clipboard_content() -> Result<String, String> {
@@ -12,6 +14,7 @@ pub fn get_clipboard_content() -> Result<String, String> {
 
 #[tauri::command]
 pub fn set_clipboard_content(content: String) -> Result<(), String> {
+    pipeline::mark_written_hash(calc_hash(&content));
     let mut clipboard = Clipboard::new().map_err(|e| e.to_string())?;
     clipboard.set_text(&content).map_err(|e| e.to_string())
 }
@@ -206,6 +209,7 @@ pub fn play_sound() -> Result<(), String> {
 
 #[tauri::command]
 pub fn set_clipboard_html(html: String) -> Result<(), String> {
+    pipeline::mark_written_hash(calc_hash(&html));
     #[cfg(target_os = "windows")]
     {
         use windows::Win32::System::DataExchange::{

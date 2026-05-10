@@ -206,6 +206,35 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
         conn.execute("INSERT INTO schema_migrations (version) VALUES (5)", [])?;
     }
 
+    // Migration 6: Ensure html_content column exists (safety for older DBs)
+    if current_version < 6 {
+        if !has_column(conn, "clipboard_history", "html_content")? {
+            conn.execute(
+                "ALTER TABLE clipboard_history ADD COLUMN html_content TEXT",
+                [],
+            )?;
+        }
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (6)", [])?;
+    }
+
+    // Migration 7: Convert email/phone content types to text
+    if current_version < 7 {
+        conn.execute(
+            "UPDATE clipboard_history SET content_type = 'text' WHERE content_type IN ('email', 'phone')",
+            [],
+        )?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (7)", [])?;
+    }
+
+    // Migration 8: Update favicon URLs from Google to Yandex
+    if current_version < 8 {
+        conn.execute(
+            "UPDATE clipboard_history SET favicon_url = REPLACE(favicon_url, 'https://www.google.com/s2/favicons?domain=', 'https://favicon.yandex.net/favicon/v2/') WHERE favicon_url LIKE 'https://www.google.com/s2/favicons%'",
+            [],
+        )?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (8)", [])?;
+    }
+
     Ok(())
 }
 

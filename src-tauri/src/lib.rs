@@ -1,5 +1,6 @@
 use log::{info, error, LevelFilter};
 use std::sync::{Arc, Mutex};
+use tauri::Emitter;
 
 mod commands;
 mod domain;
@@ -86,7 +87,21 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin({
+            use tauri_plugin_global_shortcut::{Code, Modifiers, ShortcutState};
+            let builder = tauri_plugin_global_shortcut::Builder::new()
+                .with_shortcuts(["ctrl+backquote"])
+                .expect("failed to register ctrl+backquote shortcut");
+            builder
+                .with_handler(|app, shortcut, event| {
+                    if event.state == ShortcutState::Pressed
+                        && shortcut.matches(Modifiers::CONTROL, Code::Backquote)
+                    {
+                        let _ = app.emit("snap-toggle", ());
+                    }
+                })
+                .build()
+        })
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--minimized"]),
@@ -106,6 +121,7 @@ pub fn run() {
             commands::clipboard::search_history,
             commands::clipboard::update_tags,
             commands::clipboard::get_clipboard_detail,
+            commands::clipboard::increment_use_count,
             commands::clipboard::cleanup_expired,
             // Snippet commands
             commands::snippets::get_snippet_groups,
@@ -154,6 +170,11 @@ pub fn run() {
             services::paste_queue::get_paste_queue,
             services::paste_queue::set_paste_queue,
             services::paste_queue::paste_next_step,
+            // Snap mode commands
+            commands::snap::snap_enter,
+            commands::snap::snap_collapse,
+            commands::snap::snap_restore,
+            commands::snap::get_screen_info,
         ])
         .setup(|app| {
             info!("ClipNote setup...");
@@ -174,8 +195,11 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                window.hide().unwrap();
-                api.prevent_close();
+                let label = window.label().to_string();
+                if label == "main" {
+                    window.hide().unwrap();
+                    api.prevent_close();
+                }
             }
         })
         .run(tauri::generate_context!())

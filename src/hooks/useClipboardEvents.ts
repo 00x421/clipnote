@@ -14,17 +14,24 @@ export function useClipboardEvents({ onNewEntry, onLinkMetadataUpdated }: UseCli
       'clipboard-change', async (event) => {
         try {
           const id = await api.addClipboard(event.payload.content, event.payload.content_type, event.payload.source_app, event.payload.preview);
+          const entry = await api.getClipboardDetail(id);
           onNewEntry({
-            id,
-            content: event.payload.content,
-            content_type: event.payload.content_type,
-            source_app: event.payload.source_app,
-            timestamp: Date.now(),
-            preview: event.payload.preview,
-            content_hash: 0,
-            tags: [],
-            is_pinned: false,
-            use_count: 1,
+            id: entry.id,
+            content: entry.content,
+            content_type: entry.content_type,
+            source_app: entry.source_app,
+            timestamp: entry.timestamp,
+            preview: entry.preview,
+            content_hash: entry.content_hash,
+            tags: entry.tags,
+            is_pinned: entry.is_pinned,
+            use_count: entry.use_count,
+            is_external: entry.is_external,
+            rich_content: entry.rich_content,
+            is_sensitive: entry.is_sensitive,
+            html_content: entry.html_content,
+            link_title: entry.link_title,
+            favicon_url: entry.favicon_url,
           });
           api.playSound().catch(() => {});
         } catch (error) {
