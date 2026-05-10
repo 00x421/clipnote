@@ -1,13 +1,16 @@
-import { useState, useMemo } from 'react';
-import { Virtuoso } from 'react-virtuoso';
+import { useState, useMemo, type RefObject } from 'react';
+import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import type { ClipboardEntry } from '../types';
 import AppIcon from './AppIcon';
 import { useImageSrc } from '../hooks/useImageCache';
-import { isSensitiveEntry, formatSensitivePreview } from '../utils/privacyMask';
+import { isSensitiveEntry, formatSensitivePreview, type MaskOptions } from '../utils/privacyMask';
+import RichTextThumbnail from './RichTextThumbnail';
 
 interface ClipboardListProps {
   items: ClipboardEntry[];
   selectedId?: number;
+  focusedIndex?: number;
+  virtuosoRef?: RefObject<VirtuosoHandle | null>;
   onSelect: (id: number) => void;
   onContextMenu?: (e: React.MouseEvent, id: number) => void;
   onUpdateTags?: (id: number, tags: string[]) => void;
@@ -17,6 +20,7 @@ interface ClipboardListProps {
   onDoubleClick?: (id: number) => void;
   endReached?: () => void;
   privacyProtection?: boolean;
+  maskOptions?: MaskOptions;
 }
 
 type ListItem =
@@ -66,6 +70,10 @@ function TypeThumb({ item }: { item: ClipboardEntry }) {
     );
   }
 
+  if (item.content_type === 'rich_text' && item.html_content) {
+    return <RichTextThumbnail html={item.html_content} />;
+  }
+
   const icons: Record<string, string> = {
     image: '🖼️',
     url: '🔗',
@@ -76,6 +84,7 @@ function TypeThumb({ item }: { item: ClipboardEntry }) {
     file: '📁',
     email: '✉️',
     phone: '📞',
+    rich_text: '📝',
     other: '···',
   };
 
@@ -129,7 +138,7 @@ function TagRow({ item, onUpdateTags }: { item: ClipboardEntry; onUpdateTags?: (
   );
 }
 
-export default function ClipboardList({ items, selectedId, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onDoubleClick, endReached, privacyProtection }: ClipboardListProps) {
+export default function ClipboardList({ items, selectedId, focusedIndex, virtuosoRef, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onDoubleClick, endReached, privacyProtection, maskOptions }: ClipboardListProps) {
   const [revealedIds, setRevealedIds] = useState<Set<number>>(new Set());
 
   const toggleReveal = (id: number) => {
@@ -180,6 +189,7 @@ export default function ClipboardList({ items, selectedId, onSelect, onContextMe
 
   return (
     <Virtuoso
+      ref={virtuosoRef}
       data={listItems}
       endReached={endReached}
       itemContent={(_index, item) => {
@@ -187,9 +197,22 @@ export default function ClipboardList({ items, selectedId, onSelect, onContextMe
           return <div className="group-hd">{item.label}</div>;
         }
         const entry = item.data;
+        const isFocused = focusedIndex !== undefined && focusedIndex >= 0
+          ? (() => {
+              // Find the item's position in the flat items array
+              let pos = 0;
+              for (const li of listItems) {
+                if (li.type === 'item') {
+                  if (li.data.id === entry.id) break;
+                  pos++;
+                }
+              }
+              return pos === focusedIndex;
+            })()
+          : false;
         return (
           <div
-            className={`clip-item ${selectedId === entry.id ? 'selected' : ''} ${entry.is_pinned ? 'pinned' : ''}`}
+            className={`clip-item ${selectedId === entry.id ? 'selected' : ''} ${isFocused ? 'keyboard-focused' : ''} ${entry.is_pinned ? 'pinned' : ''}`}
             draggable
             onDragStart={e => handleDragStart(e, entry)}
             onClick={() => onSelect(entry.id)}
@@ -200,8 +223,8 @@ export default function ClipboardList({ items, selectedId, onSelect, onContextMe
             <div className="info">
               <div className="clip-top">
                 <span className="clip-name">
-                  {privacyProtection && isSensitiveEntry(entry.tags) && !revealedIds.has(entry.id)
-                    ? formatSensitivePreview(entry.preview, entry.content_type)
+                  {privacyProtection && (entry.is_sensitive || isSensitiveEntry(entry.tags)) && !revealedIds.has(entry.id)
+                    ? formatSensitivePreview(entry.preview, entry.content_type, maskOptions)
                     : (entry.content_type === 'url' && entry.link_title) || entry.preview}
                 </span>
                 <div className="clip-acts">
@@ -222,7 +245,7 @@ export default function ClipboardList({ items, selectedId, onSelect, onContextMe
                 <span>·</span>
                 <span>{formatTime(entry.timestamp)}</span>
                 {entry.is_pinned && <span className="pin-badge">📌</span>}
-                {privacyProtection && isSensitiveEntry(entry.tags) && (
+                {privacyProtection && (entry.is_sensitive || isSensitiveEntry(entry.tags)) && (
                   <span
                     className="reveal-btn"
                     style={{ cursor: 'pointer', fontSize: 10, opacity: 0.6, marginLeft: 4 }}

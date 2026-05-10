@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import type { ClipboardDetail } from '../types';
 import AppIcon from './AppIcon';
 import UrlPreview from './UrlPreview';
+import RichTextPreview from './RichTextPreview';
 import * as api from '../hooks/useApi';
 import { useImageSrc } from '../hooks/useImageCache';
 import { isSensitiveEntry, formatSensitivePreview } from '../utils/privacyMask';
@@ -79,6 +80,7 @@ function getTypeLabel(type: string): string {
     case 'file': return '文件';
     case 'email': return '邮箱';
     case 'phone': return '电话';
+    case 'rich_text': return '富文本';
     case 'other': return '其他';
     default: return '文本';
   }
@@ -118,9 +120,11 @@ function isImagePath(content: string): boolean {
 function CodeBlock({ content }: { content: string }) {
   const codeRef = useRef<HTMLElement>(null);
   const [copied, setCopied] = useState(false);
+  const [wrap, setWrap] = useState(false);
 
   useEffect(() => {
     if (codeRef.current) {
+      delete codeRef.current.dataset.highlighted;
       codeRef.current.textContent = content;
       hljs.highlightElement(codeRef.current);
     }
@@ -142,11 +146,26 @@ function CodeBlock({ content }: { content: string }) {
     <div className="code-block">
       <div className="code-header">
         <span className="code-lang">{detected.language || 'code'}</span>
-        <button className="code-copy-btn" onClick={handleCopy}>
-          {copied ? '已复制' : '复制'}
-        </button>
+        <div className="code-header-actions">
+          <button className={`code-action-btn${wrap ? ' active' : ''}`} onClick={() => setWrap(w => !w)} title={wrap ? '取消换行' : '自动换行'}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 6h18" /><path d="M3 12h15a3 3 0 1 1 0 6h-4" /><polyline points="14 15 11 18 14 21" />
+            </svg>
+          </button>
+          <button className="code-action-btn" onClick={handleCopy} title="复制">
+            {copied ? (
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+            ) : (
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+              </svg>
+            )}
+          </button>
+        </div>
       </div>
-      <pre className="code-pre">
+      <pre className={`code-pre${wrap ? ' wrap' : ''}`}>
         <code ref={codeRef} className={`hljs language-${detected.language || 'plaintext'}`}>
           {content}
         </code>
@@ -162,7 +181,7 @@ export default function DetailPanel({ item, onDelete, onTogglePin, onUpdateTags,
   // Reset state when item changes
   useEffect(() => { setRevealed(false); setWebPreview(false); }, [item?.id]);
 
-  const isSensitive = item ? isSensitiveEntry(item.tags) : false;
+  const isSensitive = item ? (item.is_sensitive || isSensitiveEntry(item.tags)) : false;
   const shouldMask = privacyProtection && isSensitive && !revealed;
   const [tagInput, setTagInput] = useState('');
 
@@ -284,6 +303,8 @@ export default function DetailPanel({ item, onDelete, onTogglePin, onUpdateTags,
           </div>
         ) : item.content_type === 'code' ? (
           <CodeBlock content={item.content} />
+        ) : item.content_type === 'rich_text' && item.html_content ? (
+          <RichTextPreview html={item.html_content} />
         ) : (
           <div className="prev-box">
             {item.content}

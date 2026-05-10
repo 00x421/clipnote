@@ -6,9 +6,10 @@ interface SettingsPanelProps {
   isOpen: boolean;
   onClose: () => void;
   onUpdateSetting: (key: string, value: string) => void;
+  onEnterSnap?: () => void;
 }
 
-export default function SettingsPanel({ settings, isOpen, onClose, onUpdateSetting }: SettingsPanelProps) {
+export default function SettingsPanel({ settings, isOpen, onClose, onUpdateSetting, onEnterSnap }: SettingsPanelProps) {
   if (!isOpen) return null;
 
   return (
@@ -85,6 +86,17 @@ export default function SettingsPanel({ settings, isOpen, onClose, onUpdateSetti
             </div>
             <input className="win-input" style={{ width: 100, textAlign: 'center' }} value={settings.hotkey}
               onChange={e => onUpdateSetting('hotkey', e.target.value)} placeholder="Alt+C" />
+          </div>
+
+          {/* Snap Mode */}
+          <div className="setting-row">
+            <div>
+              <div className="setting-label">贴靠模式</div>
+              <div className="setting-sublabel">切换为屏幕边缘的精简面板（Ctrl+`）</div>
+            </div>
+            <button className="win-btn accent" onClick={() => { onClose(); onEnterSnap?.(); }}>
+              进入贴靠
+            </button>
           </div>
 
           {/* Auto start */}
@@ -194,6 +206,7 @@ export default function SettingsPanel({ settings, isOpen, onClose, onUpdateSetti
               <div className="toggle-thumb" />
             </button>
           </div>
+
         </div>
       </div>
     </div>

@@ -191,7 +191,7 @@ impl ClipboardRepo {
 
         if let Some(id) = existing {
             conn.execute(
-                "UPDATE clipboard_history SET timestamp = ?1 WHERE id = ?2",
+                "UPDATE clipboard_history SET timestamp = ?1, use_count = use_count + 1 WHERE id = ?2",
                 params![now_timestamp(), id],
             )
             .map_err(|e| e.to_string())?;
@@ -413,6 +413,16 @@ impl ClipboardRepo {
 
     pub fn update_tags(&self, id: i64, tags: Vec<String>) -> Result<(), String> {
         self.tag_repo.update_entry_tags(id, tags)
+    }
+
+    pub fn increment_use_count(&self, id: i64) -> Result<(), String> {
+        let conn = self.db.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE clipboard_history SET use_count = use_count + 1 WHERE id = ?1",
+            params![id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     pub fn get_clipboard_detail(&self, id: i64) -> Result<ClipboardDetail, String> {

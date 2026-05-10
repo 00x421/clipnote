@@ -86,3 +86,4 @@ export interface Settings {
 }
 
 export type TabType = 'history' | 'snippets' | 'files' | 'tags';
+export type WindowMode = 'normal' | 'snap' | 'pill';

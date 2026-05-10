@@ -1,4 +1,6 @@
 use crate::AppState;
+use crate::domain::models::calc_hash;
+use crate::services::pipeline;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State};
@@ -74,6 +76,9 @@ pub async fn paste_next_step(app_handle: tauri::AppHandle) {
             .unwrap_or(None);
 
         if let Some(content) = content_opt {
+            // Mark hash for echo prevention before writing
+            pipeline::mark_written_hash(calc_hash(&content));
+
             // Write to clipboard directly
             if let Ok(mut cb) = arboard::Clipboard::new() {
                 let _ = cb.set_text(&content);

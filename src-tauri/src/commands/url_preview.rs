@@ -9,10 +9,7 @@ pub struct LinkMetadata {
 #[tauri::command]
 pub async fn fetch_link_title(url: String) -> Result<LinkMetadata, String> {
     let domain = extract_domain(&url);
-    let favicon = format!(
-        "https://www.google.com/s2/favicons?domain={}&sz=32",
-        domain
-    );
+    let favicon = build_favicon_url(&domain);
 
     let title = fetch_title(&url).await.unwrap_or_default();
 
@@ -79,6 +76,10 @@ fn extract_domain(url_str: &str) -> String {
         })
 }
 
+fn build_favicon_url(domain: &str) -> String {
+    format!("https://favicon.yandex.net/favicon/v2/{}/?size=32", domain)
+}
+
 /// Background task: fetch title + favicon and update DB
 pub async fn fetch_and_store_metadata(
     entry_id: i64,
@@ -88,10 +89,7 @@ pub async fn fetch_and_store_metadata(
     let result = fetch_title(&url).await;
     let title = result.unwrap_or_default();
     let domain = extract_domain(&url);
-    let favicon = format!(
-        "https://www.google.com/s2/favicons?domain={}&sz=32",
-        domain
-    );
+    let favicon = build_favicon_url(&domain);
 
     if let Ok(conn) = db.lock() {
         let _ = conn.execute(

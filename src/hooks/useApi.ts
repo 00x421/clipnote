@@ -35,6 +35,10 @@ export async function updateTags(id: number, tags: string[]): Promise<void> {
   return invoke('update_tags', { id, tags });
 }
 
+export async function incrementUseCount(id: number): Promise<void> {
+  return invoke('increment_use_count', { id });
+}
+
 // Tag management
 export async function getAllTags(): Promise<Record<string, number>> {
   return invoke('get_all_tags');
@@ -177,4 +181,21 @@ export async function setWindowPinned(pinned: boolean): Promise<void> {
 
 export async function playSound(): Promise<void> {
   return invoke('play_sound');
+}
+
+// 贴靠模式
+export async function snapEnter(): Promise<void> {
+  return invoke('snap_enter');
+}
+
+export async function snapCollapse(): Promise<void> {
+  return invoke('snap_collapse');
+}
+
+export async function snapRestore(): Promise<void> {
+  return invoke('snap_restore');
+}
+
+export async function getScreenInfo(): Promise<{ width: number; height: number }> {
+  return invoke('get_screen_info');
 }

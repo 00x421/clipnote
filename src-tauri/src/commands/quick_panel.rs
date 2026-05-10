@@ -1,4 +1,6 @@
 use crate::global_state::LAST_ACTIVE_HWND;
+use crate::domain::models::calc_hash;
+use crate::services::pipeline;
 use arboard::Clipboard;
 use base64::Engine;
 use std::sync::atomic::Ordering;
@@ -211,6 +213,9 @@ pub async fn paste_content(
     content_type: String,
     pinned: bool,
 ) -> Result<(), String> {
+    // 0. Mark hash for echo prevention before writing
+    pipeline::mark_written_hash(calc_hash(&content));
+
     // 1. Write to clipboard (with retry)
     if content_type == "image" {
         write_image_with_retry(&content)?;
