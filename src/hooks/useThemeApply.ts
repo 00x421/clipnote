@@ -1,6 +1,27 @@
 import { useEffect } from 'react';
 import { getCurrentWindow, Effect } from '@tauri-apps/api/window';
 
+async function probeEffects(): Promise<'mica' | 'acrylic' | 'blur' | 'none'> {
+  const win = getCurrentWindow();
+  try {
+    // Try Mica first (Win11 only)
+    await win.setEffects({ effects: [Effect.Mica], color: [0, 0, 0, 0] });
+    // If it succeeded without error, Mica is supported
+    return 'mica';
+  } catch {}
+  try {
+    await win.setEffects({ effects: [Effect.Acrylic], color: [0, 0, 0, 0] });
+    return 'acrylic';
+  } catch {}
+  try {
+    await win.setEffects({ effects: [Effect.Blur], color: [0, 0, 0, 0] });
+    return 'blur';
+  } catch {}
+  return 'none';
+}
+
+let supportedEffect: 'mica' | 'acrylic' | 'blur' | 'none' | null = null;
+
 export function useThemeApply(theme: string, style: string, surfaceOpacity: number) {
   useEffect(() => {
     const root = document.documentElement;
@@ -15,13 +36,32 @@ export function useThemeApply(theme: string, style: string, surfaceOpacity: numb
       else root.classList.remove('dark');
     }
 
-    // Apply native window effects (real Windows 11 Mica/Acrylic)
-    try {
+    // Apply native window effects
+    (async () => {
       const win = getCurrentWindow();
-      win.setEffects({
-        effects: [normalizedStyle === 'acrylic' ? Effect.Acrylic : Effect.Mica]
-      }).catch(() => {});
-    } catch {}
+      if (supportedEffect === null) {
+        supportedEffect = await probeEffects();
+      }
+
+      if (supportedEffect === 'none') {
+        try { await win.setEffects({ effects: [] }); } catch {}
+        return;
+      }
+
+      let effect: Effect;
+      if (normalizedStyle === 'acrylic') {
+        effect = Effect.Acrylic;
+      } else {
+        // Mica style: use Mica if available, else fall back
+        effect = supportedEffect === 'mica' ? Effect.Mica
+          : supportedEffect === 'blur' ? Effect.Blur
+          : Effect.Acrylic;
+      }
+
+      try {
+        await win.setEffects({ effects: [effect], color: [0, 0, 0, 0] });
+      } catch {}
+    })();
   }, [theme, style, surfaceOpacity]);
 
   useEffect(() => {
