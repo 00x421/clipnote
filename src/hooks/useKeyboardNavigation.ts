@@ -9,9 +9,12 @@ interface UseKeyboardNavigationOptions {
   onCopy: (id: number) => void;
   onPaste: (id: number) => void;
   onDelete: (id: number) => void;
+  onDeleteSelected?: () => void;
+  onSelectAll?: () => void;
   onFocusSearch: () => void;
   windowPinned: boolean;
   enabled: boolean;
+  selectedIds?: Set<number>;
 }
 
 const appWindow = getCurrentWindow();
@@ -22,19 +25,24 @@ export function useKeyboardNavigation({
   onCopy,
   onPaste,
   onDelete,
+  onDeleteSelected,
+  onSelectAll,
   onFocusSearch,
   windowPinned,
   enabled,
+  selectedIds,
 }: UseKeyboardNavigationOptions) {
   const [focusedIndex, setFocusedIndex] = useState(-1);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const itemsRef = useRef(items);
-  const callbacksRef = useRef({ onSelect, onCopy, onPaste, onDelete, onFocusSearch, windowPinned });
+  const callbacksRef = useRef({ onSelect, onCopy, onPaste, onDelete, onDeleteSelected, onSelectAll, onFocusSearch, windowPinned });
   const enabledRef = useRef(enabled);
+  const selectedIdsRef = useRef(selectedIds);
 
   itemsRef.current = items;
-  callbacksRef.current = { onSelect, onCopy, onPaste, onDelete, onFocusSearch, windowPinned };
+  callbacksRef.current = { onSelect, onCopy, onPaste, onDelete, onDeleteSelected, onSelectAll, onFocusSearch, windowPinned };
   enabledRef.current = enabled;
+  selectedIdsRef.current = selectedIds;
 
   const selectItem = useCallback((index: number) => {
     setFocusedIndex(index);
@@ -44,10 +52,6 @@ export function useKeyboardNavigation({
     }
   }, []);
 
-  // Map item-only index to Virtuoso's flat index (which includes headers).
-  // The list structure is: [header?, item+, header?, item+, ...]
-  // We need to figure out which Virtuoso index corresponds to item index N.
-  // This is done by counting headers that appear before the Nth item.
   const getItemVirtuosoIndex = useCallback((itemIndex: number): number => {
     const items_ = itemsRef.current;
     const pinned = items_.filter(i => i.is_pinned);
@@ -61,9 +65,9 @@ export function useKeyboardNavigation({
 
     if (pinned.length > 0) {
       if (remaining < pinned.length) {
-        return offset + 1 + remaining; // +1 for header
+        return offset + 1 + remaining;
       }
-      offset += 1 + pinned.length; // header + pinned items
+      offset += 1 + pinned.length;
       remaining -= pinned.length;
     }
     if (today.length > 0) {
@@ -97,6 +101,13 @@ export function useKeyboardNavigation({
 
       const items_ = itemsRef.current;
       const cb = callbacksRef.current;
+
+      // Ctrl+A: select all
+      if (e.key === 'a' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        cb.onSelectAll?.();
+        return;
+      }
 
       // Alt + 1~9: quick paste pinned items
       if (e.altKey && !e.ctrlKey && !e.shiftKey) {
@@ -140,9 +151,11 @@ export function useKeyboardNavigation({
         }
         case 'Delete': {
           e.preventDefault();
-          if (focusedIndex >= 0 && focusedIndex < items_.length) {
+          const sIds = selectedIdsRef.current;
+          if (sIds && sIds.size > 1) {
+            cb.onDeleteSelected?.();
+          } else if (focusedIndex >= 0 && focusedIndex < items_.length) {
             cb.onDelete(items_[focusedIndex].id);
-            // Move focus to next item
             const nextIdx = Math.min(focusedIndex, items_.length - 2);
             if (nextIdx >= 0) {
               selectItem(nextIdx);
@@ -178,7 +191,6 @@ export function useKeyboardNavigation({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [enabled, focusedIndex, selectItem, scrollToItem]);
 
-  // Reset focus when items change significantly (e.g. filter change)
   useEffect(() => {
     if (focusedIndex >= items.length) {
       setFocusedIndex(items.length > 0 ? items.length - 1 : -1);
