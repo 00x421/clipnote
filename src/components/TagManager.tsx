@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { Copy } from 'lucide-react';
+import { Copy, Tag } from 'lucide-react';
 import { getClipboardDetail, setClipboardContent, incrementUseCount } from '../hooks/useApi';
 import type { ClipboardEntry } from '../types';
 
@@ -37,9 +37,7 @@ export default function TagManager({ entries, onCopy }: TagManagerProps) {
   if (tagMap.length === 0) {
     return (
       <div className="empty-state" style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <svg viewBox="0 0 16 16" width={48} height={48} fill="none" stroke="currentColor" strokeWidth="1">
-          <path d="M2 2h5l7 7-5 5-7-7V2z" /><circle cx="5" cy="5" r="1" />
-        </svg>
+        <Tag size={48} />
         <p style={{ fontSize: 14 }}>暂无标签</p>
         <p style={{ fontSize: 12 }}>在详情面板给剪贴内容添加标签</p>
       </div>

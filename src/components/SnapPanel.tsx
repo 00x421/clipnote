@@ -1,5 +1,20 @@
 import { useState, useRef, useCallback, useMemo } from 'react';
 import { Virtuoso } from 'react-virtuoso';
+import {
+  Pin,
+  ChevronLeft,
+  X,
+  Search,
+  Code2,
+  FileCode,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  ClipboardCopy,
+  Trash2,
+  Inbox,
+  Link,
+} from 'lucide-react';
 import type { ClipboardEntry } from '../types';
 import { useImageSrc } from '../hooks/useImageCache';
 import AppIcon from './AppIcon';
@@ -146,28 +161,20 @@ export default function SnapPanel({
             onClick={onToggleSnapPin}
             title={snapPinned ? '取消固定' : '固定面板'}
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill={snapPinned ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 17v5" /><path d="M9 11l-4 4h14l-4-4" /><path d="M15 3.5L9.5 9 15 11l-2.5 2.5" />
-            </svg>
+            <Pin size={14} fill={snapPinned ? 'currentColor' : 'none'} />
           </button>
           <button className="snap-ctrl-btn" onClick={onCollapse} title="收起">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="11 17 6 12 11 7" /><polyline points="18 17 13 12 18 7" />
-            </svg>
+            <ChevronLeft size={14} />
           </button>
           <button className="snap-ctrl-btn" onClick={onExitSnap} title="退出贴靠模式">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="9" y1="3" x2="9" y2="21" />
-            </svg>
+            <X size={14} />
           </button>
         </div>
       </div>
 
       {/* Search */}
       <div className="snap-search">
-        <svg className="snap-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
-        </svg>
+        <Search className="snap-search-icon" size={14} />
         <input
           className="snap-search-input"
           type="text"
@@ -194,7 +201,7 @@ export default function SnapPanel({
       <div className="snap-clip-list">
         {filteredItems.length === 0 ? (
           <div className="snap-empty">
-            <div className="snap-empty-icon">📋</div>
+            <div className="snap-empty-icon"><Inbox size={48} strokeWidth={1.2} /></div>
             <div className="snap-empty-text">没有匹配的记录</div>
           </div>
         ) : (
@@ -202,10 +209,10 @@ export default function SnapPanel({
             data={allItems}
             itemContent={(_, item) => {
               if (item === 'section-pinned') {
-                return <div className="snap-section-label">📌 已固定</div>;
+                return <div className="snap-section-label">置顶 已固定</div>;
               }
               if (item === 'section-recent') {
-                return <div className="snap-section-label">🕐 最近</div>;
+                return <div className="snap-section-label">最近</div>;
               }
               return (
                 <SnapClipCard
@@ -327,13 +334,9 @@ function SnapClipCard({
             onClick={e => { e.stopPropagation(); setShowRich(r => !r); }}
           >
             {showRich ? (
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="16 18 22 12 16 6" /><polyline points="8 6 2 12 8 18" />
-              </svg>
+              <Code2 size={13} />
             ) : (
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M12 20h9" /><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
-              </svg>
+              <FileCode size={13} />
             )}
           </button>
         </div>
@@ -361,9 +364,7 @@ function SnapClipCard({
             title={showUrlPreview ? '收起预览' : '链接预览'}
             onClick={e => { e.stopPropagation(); setShowUrlPreview(p => !p); }}
           >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
-            </svg>
+            <Link size={13} />
           </button>
         </div>
       );
@@ -380,13 +381,9 @@ function SnapClipCard({
             onClick={e => { e.stopPropagation(); setRevealed(r => !r); }}
           >
             {revealed ? (
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" /><line x1="1" y1="1" x2="23" y2="23" />
-              </svg>
+              <EyeOff size={13} />
             ) : (
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" />
-              </svg>
+              <Eye size={13} />
             )}
           </button>
         )}
@@ -408,25 +405,17 @@ function SnapClipCard({
         </div>
         <div className="snap-card-actions">
           <button className="snap-card-btn" title="打开" onClick={e => { e.stopPropagation(); handleOpen(); }}>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" />
-            </svg>
+            <ExternalLink size={13} />
           </button>
           <button className="snap-card-btn" title="复制" onClick={e => { e.stopPropagation(); onCopy(item.id); }}>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-            </svg>
+            <ClipboardCopy size={13} />
           </button>
           <button className={`snap-card-btn${item.is_pinned ? ' pinned' : ''}`} title={item.is_pinned ? '取消固定' : '固定'}
             onClick={e => { e.stopPropagation(); onTogglePin(item.id, !item.is_pinned); }}>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill={item.is_pinned ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 17v5" /><path d="M9 11l-4 4h14l-4-4" /><path d="M15 3.5L9.5 9 15 11l-2.5 2.5" />
-            </svg>
+            <Pin size={13} fill={item.is_pinned ? 'currentColor' : 'none'} />
           </button>
           <button className="snap-card-btn snap-card-btn-delete" title="删除" onClick={e => { e.stopPropagation(); onDelete(item.id); }}>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
+            <Trash2 size={13} />
           </button>
         </div>
       </div>
