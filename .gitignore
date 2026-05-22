@@ -33,3 +33,4 @@ docs/plans/
 
 # Rust
 src-tauri/target/
+.superpowers/
