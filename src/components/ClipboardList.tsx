@@ -9,10 +9,10 @@ import RichTextThumbnail from './RichTextThumbnail';
 
 interface ClipboardListProps {
   items: ClipboardEntry[];
-  selectedId?: number;
+  selectedIds: Set<number>;
   focusedIndex?: number;
   virtuosoRef?: RefObject<VirtuosoHandle | null>;
-  onSelect: (id: number) => void;
+  onSelect: (id: number, e?: React.MouseEvent) => void;
   onContextMenu?: (e: React.MouseEvent, id: number) => void;
   onUpdateTags?: (id: number, tags: string[]) => void;
   onCopy?: (id: number) => void;
@@ -139,7 +139,7 @@ function TagRow({ item, onUpdateTags }: { item: ClipboardEntry; onUpdateTags?: (
   );
 }
 
-export default function ClipboardList({ items, selectedId, focusedIndex, virtuosoRef, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onDoubleClick, endReached, privacyProtection, maskOptions }: ClipboardListProps) {
+export default function ClipboardList({ items, selectedIds, focusedIndex, virtuosoRef, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onDoubleClick, endReached, privacyProtection, maskOptions }: ClipboardListProps) {
   const [revealedIds, setRevealedIds] = useState<Set<number>>(new Set());
 
   const toggleReveal = (id: number) => {
@@ -213,10 +213,10 @@ export default function ClipboardList({ items, selectedId, focusedIndex, virtuos
           : false;
         return (
           <div
-            className={`clip-item ${selectedId === entry.id ? 'selected' : ''} ${isFocused ? 'keyboard-focused' : ''} ${entry.is_pinned ? 'pinned' : ''}`}
+            className={`clip-item ${selectedIds.has(entry.id) ? 'selected' : ''} ${isFocused ? 'keyboard-focused' : ''} ${entry.is_pinned ? 'pinned' : ''}`}
             draggable
             onDragStart={e => handleDragStart(e, entry)}
-            onClick={() => onSelect(entry.id)}
+            onClick={(e) => onSelect(entry.id, e)}
             onDoubleClick={() => onDoubleClick?.(entry.id)}
             onContextMenu={e => onContextMenu?.(e, entry.id)}
           >
@@ -228,7 +228,7 @@ export default function ClipboardList({ items, selectedId, focusedIndex, virtuos
                     ? formatSensitivePreview(entry.preview, entry.content_type, maskOptions)
                     : (entry.content_type === 'url' && entry.link_title) || entry.preview}
                 </span>
-                <div className="clip-acts">
+                {selectedIds.size <= 1 && <div className="clip-acts">
                   <button className="act-btn" title="复制" onClick={e => { e.stopPropagation(); onCopy?.(entry.id); }}>
                     <ClipboardCopy size={14} />
                   </button>
@@ -238,7 +238,7 @@ export default function ClipboardList({ items, selectedId, focusedIndex, virtuos
                   <button className="act-btn" title="删除" onClick={e => { e.stopPropagation(); onDelete?.(entry.id); }}>
                     <Trash2 size={14} />
                   </button>
-                </div>
+                </div>}
               </div>
               <div className="clip-meta">
                 <AppIcon app={entry.source_app} size={10} />

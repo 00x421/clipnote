@@ -24,7 +24,7 @@ const appWindow = getCurrentWindow();
 
 function AppContent() {
   const { state, dispatch } = useAppState();
-  const [selectedId, setSelectedId] = useState<number | undefined>();
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [showSettings, setShowSettings] = useState(false);
   const [contentTypeFilter, setContentTypeFilter] = useState('');
   const [toastText, setToastText] = useState('');
@@ -34,6 +34,8 @@ function AppContent() {
   const [snapPinned, setSnapPinned] = useState(false);
   const [detail, setDetail] = useState<ClipboardDetail | null>(null);
   const detailLoadingRef = useRef<number | null>(null);
+
+  const selectedId = selectedIds.size === 1 ? [...selectedIds][0] : undefined;
 
   useThemeApply(state.settings.theme, state.settings.style, state.settings.surface_opacity);
 
@@ -104,6 +106,19 @@ function AppContent() {
   }, [dispatch]);
 
   useClipboardEvents({ onNewEntry: handleNewEntry, onLinkMetadataUpdated: handleLinkMetadataUpdated });
+
+  const handleSelect = useCallback((id: number, e?: React.MouseEvent) => {
+    if (e?.ctrlKey || e?.metaKey) {
+      setSelectedIds(prev => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+    } else {
+      setSelectedIds(new Set([id]));
+    }
+  }, []);
 
   // ── Snap mode ───────────────────────────────
   const windowMode = state.windowMode;
@@ -184,17 +199,29 @@ function AppContent() {
     const idx = list.findIndex(e => e.id === id);
     await api.deleteClipboard(id);
     dispatch({ type: 'DELETE_CLIPBOARD_ENTRY', payload: id });
-    if (selectedId === id) {
-      setDetail(null);
-      const remaining = list.filter(e => e.id !== id);
-      if (remaining.length > 0 && idx >= 0) {
-        const nextIdx = Math.min(idx, remaining.length - 1);
-        setSelectedId(remaining[nextIdx].id);
-      } else {
-        setSelectedId(undefined);
+    setDetail(null);
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      next.delete(id);
+      if (next.size === 0) {
+        const remaining = list.filter(e => e.id !== id);
+        if (remaining.length > 0 && idx >= 0) {
+          return new Set([remaining[Math.min(idx, remaining.length - 1)].id]);
+        }
       }
-    }
+      return next;
+    });
   };
+
+  const handleDeleteSelected = useCallback(async () => {
+    const ids = [...selectedIds];
+    if (ids.length === 0) return;
+    await Promise.all(ids.map(id => api.deleteClipboard(id)));
+    dispatch({ type: 'DELETE_CLIPBOARD_ENTRIES', payload: ids });
+    setSelectedIds(new Set());
+    setDetail(null);
+    showToast(`已删除 ${ids.length} 条记录`);
+  }, [selectedIds, dispatch, showToast]);
 
   const handleTogglePin = async (id: number, pinned: boolean) => {
     await api.togglePin(id, pinned);
@@ -246,7 +273,9 @@ function AppContent() {
 
   const handleContextMenu = (e: React.MouseEvent, itemId: number) => {
     e.preventDefault();
-    setSelectedId(itemId);
+    if (!selectedIds.has(itemId)) {
+      setSelectedIds(new Set([itemId]));
+    }
     setCtxMenu({ x: e.clientX, y: e.clientY, itemId });
   };
 
@@ -258,7 +287,8 @@ function AppContent() {
 
   const { focusedIndex, virtuosoRef } = useKeyboardNavigation({
     items: filteredHistory,
-    onSelect: setSelectedId,
+    onSelect: (id) => handleSelect(id),
+    selectedIds,
     onCopy: async (id) => {
       try {
         const d = await api.getClipboardDetail(id);
@@ -281,6 +311,8 @@ function AppContent() {
       } catch {}
     },
     onDelete: handleDeleteClipboard,
+    onDeleteSelected: handleDeleteSelected,
+    onSelectAll: useCallback(() => setSelectedIds(new Set(filteredHistory.map(e => e.id))), [filteredHistory]),
     onFocusSearch: () => searchInputRef.current?.focus(),
     windowPinned,
     enabled: state.activeTab === 'history',
@@ -292,10 +324,10 @@ function AppContent() {
         return (
           <ClipboardList
             items={filteredHistory}
-            selectedId={selectedId}
+            selectedIds={selectedIds}
             focusedIndex={focusedIndex}
             virtuosoRef={virtuosoRef}
-            onSelect={setSelectedId}
+            onSelect={handleSelect}
             onContextMenu={handleContextMenu}
             privacyProtection={state.settings.privacy_protection}
             maskOptions={{ prefixVisible: state.settings.privacy_prefix_visible, suffixVisible: state.settings.privacy_suffix_visible, maskEmailDomain: state.settings.privacy_mask_email_domain }}
@@ -495,10 +527,9 @@ function AppContent() {
                 onChange={e => dispatch({ type: 'SET_SEARCH_QUERY', payload: e.target.value })}
               />
             </div>
-            <button className="del-btn" title="删除选中" onClick={() => {
-              if (selectedId) handleDeleteClipboard(selectedId);
-            }}>
+            <button className="del-btn" title="删除选中" onClick={handleDeleteSelected} style={{ position: 'relative' }}>
               <Trash2 size={14} />
+              {selectedIds.size > 1 && <span className="del-count">{selectedIds.size}</span>}
             </button>
           </div>
 
@@ -538,37 +569,43 @@ function AppContent() {
         <>
           <div className="ctx-overlay" onClick={closeContextMenu} />
           <div className="ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }}>
-            <div className="ctx-item" onClick={async () => {
-              try {
-                const d = await api.getClipboardDetail(ctxMenu.itemId);
-                if (d.content_type === 'image') {
-                  await api.setClipboardImage(d.content);
-                } else {
-                  await api.setClipboardContent(d.content);
-                }
-                showToast('已复制');
-                api.playSound().catch(() => {});
-              } catch {}
-              closeContextMenu();
-            }}>
-              <ClipboardCopy size={14} className="ctx-icon" /> <span>复制</span>
-              <span className="ck">C</span>
-            </div>
-            <div className="ctx-div" />
-            <div className="ctx-item" onClick={() => {
-              handleTogglePin(ctxMenu.itemId, !isPinned);
-              showToast(isPinned ? '已取消置顶' : '已置顶');
-              closeContextMenu();
-            }}>
-              <Pin size={14} className="ctx-icon" /> <span>{isPinned ? '取消置顶' : '置顶'}</span>
-              <span className="ck">T</span>
-            </div>
-            <div className="ctx-div" />
+            {selectedIds.size <= 1 && <>
+              <div className="ctx-item" onClick={async () => {
+                try {
+                  const d = await api.getClipboardDetail(ctxMenu.itemId);
+                  if (d.content_type === 'image') {
+                    await api.setClipboardImage(d.content);
+                  } else {
+                    await api.setClipboardContent(d.content);
+                  }
+                  showToast('已复制');
+                  api.playSound().catch(() => {});
+                } catch {}
+                closeContextMenu();
+              }}>
+                <ClipboardCopy size={14} className="ctx-icon" /> <span>复制</span>
+                <span className="ck">C</span>
+              </div>
+              <div className="ctx-div" />
+              <div className="ctx-item" onClick={() => {
+                handleTogglePin(ctxMenu.itemId, !isPinned);
+                showToast(isPinned ? '已取消置顶' : '已置顶');
+                closeContextMenu();
+              }}>
+                <Pin size={14} className="ctx-icon" /> <span>{isPinned ? '取消置顶' : '置顶'}</span>
+                <span className="ck">T</span>
+              </div>
+              <div className="ctx-div" />
+            </>}
             <div className="ctx-item danger" onClick={() => {
-              handleDeleteClipboard(ctxMenu.itemId);
+              if (selectedIds.size > 1) {
+                handleDeleteSelected();
+              } else {
+                handleDeleteClipboard(ctxMenu.itemId);
+              }
               closeContextMenu();
             }}>
-              <Trash2 size={14} className="ctx-icon" /> <span>删除</span>
+              <Trash2 size={14} className="ctx-icon" /> <span>{selectedIds.size > 1 ? `删除 ${selectedIds.size} 条` : '删除'}</span>
               <span className="ck">D</span>
             </div>
           </div>
