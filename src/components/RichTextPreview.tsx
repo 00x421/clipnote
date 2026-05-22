@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { ClipboardCopy, Eye, WrapText } from 'lucide-react';
 import { repairHtml, sanitizeHtml } from '../utils/repairHtml';
 
 interface RichTextPreviewProps {
@@ -41,9 +42,7 @@ export default function RichTextPreview({ html }: RichTextPreviewProps) {
               onClick={() => setWrap(w => !w)}
               title={wrap ? '取消换行' : '自动换行'}
             >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M3 6h18" /><path d="M3 12h15a3 3 0 1 1 0 6h-4" /><polyline points="14 15 11 18 14 21" />
-              </svg>
+              <WrapText size={13} />
             </button>
           )}
           <button
@@ -52,13 +51,9 @@ export default function RichTextPreview({ html }: RichTextPreviewProps) {
             title={showSource ? '渲染预览' : '查看源码'}
           >
             {showSource ? (
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M12 20h9" /><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
-              </svg>
+              <ClipboardCopy size={13} />
             ) : (
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="16 18 22 12 16 6" /><polyline points="8 6 2 12 8 18" />
-              </svg>
+              <Eye size={13} />
             )}
           </button>
         </div>

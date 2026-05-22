@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { ClipboardList as ClipboardListIcon, MapPin, Settings, Minus, Square, X, ClipboardCopy, Pin, Trash2, Check, Search } from 'lucide-react';
 import { AppProvider, useAppState } from './store/AppContext';
 import Sidebar from './components/Sidebar';
 import ClipboardList from './components/ClipboardList';
@@ -447,7 +448,7 @@ function AppContent() {
       }}>
         <div className="tb-left">
           <div className="tb-icon">
-            <svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+            <ClipboardListIcon size={16} />
           </div>
           <div className="tb-title">
             <span>{filterLabel}</span>
@@ -457,19 +458,19 @@ function AppContent() {
         <div className="tb-center" />
         <div className="tb-right">
           <button className={`tb-btn ${windowPinned ? 'active' : ''}`} title={windowPinned ? '取消置顶' : '置顶窗口'} onClick={togglePinWindow}>
-            <svg viewBox="0 0 12 12"><path d="M3 1h6M6 1v9M4 10h4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" /></svg>
+            <MapPin size={10} />
           </button>
           <button className="tb-btn" title="设置" onClick={() => setShowSettings(true)}>
-            <svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="2" stroke="currentColor" strokeWidth="1.2" fill="none" /><path d="M10.5 7.5a.83.83 0 0 0 .17.91l.03.03a1 1 0 0 1-1.41 1.41l-.03-.03a.83.83 0 0 0-.91-.17.83.83 0 0 0-.5.76V10.5a1 1 0 0 1-2 0v-.06a.83.83 0 0 0-.54-.76.83.83 0 0 0-.91.17l-.03.03a1 1 0 0 1-1.41-1.41l.03-.03A.83.83 0 0 0 2.34 7.5a.83.83 0 0 0-.76-.5H1.5a1 1 0 0 1 0-2h.06a.83.83 0 0 0 .76-.54.83.83 0 0 0-.17-.91l-.03-.03a1 1 0 0 1 1.41-1.41l.03.03a.83.83 0 0 0 .91.17H4.5a.83.83 0 0 0 .5-.76V1.5a1 1 0 0 1 2 0v.06a.83.83 0 0 0 .54.76.83.83 0 0 0 .91-.17l.03-.03a1 1 0 0 1 1.41 1.41l-.03.03a.83.83 0 0 0-.17.91v0a.83.83 0 0 0 .76.54h.06a1 1 0 0 1 0 2h-.06a.83.83 0 0 0-.76.54z" stroke="currentColor" strokeWidth="0.8" fill="none" /></svg>
+            <Settings size={10} />
           </button>
           <button className="tb-btn" title="最小化" onClick={() => appWindow.minimize()}>
-            <svg viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" /></svg>
+            <Minus size={10} />
           </button>
           <button className="tb-btn" title="最大化" onClick={() => appWindow.toggleMaximize()}>
-            <svg viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" rx="1" /></svg>
+            <Square size={10} />
           </button>
           <button className="tb-btn close" title="关闭" onClick={() => appWindow.hide()}>
-            <svg viewBox="0 0 12 12"><line x1="3" y1="3" x2="9" y2="9" /><line x1="9" y1="3" x2="3" y2="9" /></svg>
+            <X size={10} />
           </button>
         </div>
       </div>
@@ -484,13 +485,8 @@ function AppContent() {
 
         <div className="content-pane">
           <div className="content-header">
-            <button className="del-btn" title="删除选中" onClick={() => {
-              if (selectedId) handleDeleteClipboard(selectedId);
-            }}>
-              <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
-            </button>
             <div className="search-box">
-              <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+              <Search size={14} />
               <input
                 type="text"
                 ref={searchInputRef}
@@ -499,6 +495,11 @@ function AppContent() {
                 onChange={e => dispatch({ type: 'SET_SEARCH_QUERY', payload: e.target.value })}
               />
             </div>
+            <button className="del-btn" title="删除选中" onClick={() => {
+              if (selectedId) handleDeleteClipboard(selectedId);
+            }}>
+              <Trash2 size={14} />
+            </button>
           </div>
 
           {state.isLoading ? (
@@ -550,7 +551,7 @@ function AppContent() {
               } catch {}
               closeContextMenu();
             }}>
-              <span className="ci">📋</span> 复制
+              <ClipboardCopy size={14} className="ctx-icon" /> <span>复制</span>
               <span className="ck">C</span>
             </div>
             <div className="ctx-div" />
@@ -559,7 +560,7 @@ function AppContent() {
               showToast(isPinned ? '已取消置顶' : '已置顶');
               closeContextMenu();
             }}>
-              <span className="ci">📌</span> {isPinned ? '取消置顶' : '置顶'}
+              <Pin size={14} className="ctx-icon" /> <span>{isPinned ? '取消置顶' : '置顶'}</span>
               <span className="ck">T</span>
             </div>
             <div className="ctx-div" />
@@ -567,7 +568,7 @@ function AppContent() {
               handleDeleteClipboard(ctxMenu.itemId);
               closeContextMenu();
             }}>
-              <span className="ci">🗑️</span> 删除
+              <Trash2 size={14} className="ctx-icon" /> <span>删除</span>
               <span className="ck">D</span>
             </div>
           </div>
@@ -583,7 +584,7 @@ function AppContent() {
       />
 
       <div className={`toast ${toastVisible ? 'show' : ''}`}>
-        <svg viewBox="0 0 24 24"><polyline points="3 8 7 12 13 4" /></svg>
+        <Check size={14} />
         <span>{toastText}</span>
       </div>
     </div>

@@ -1,5 +1,6 @@
 import { useState, useMemo, type RefObject } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
+import { Image, Link2, Video, Music, Palette, Code2, File, Mail, Phone, FileText, MoreHorizontal, Pin, Eye, EyeOff, ClipboardCopy, Star, Trash2, ClipboardList as ClipboardListIcon } from 'lucide-react';
 import type { ClipboardEntry } from '../types';
 import AppIcon from './AppIcon';
 import { useImageSrc } from '../hooks/useImageCache';
@@ -74,21 +75,21 @@ function TypeThumb({ item }: { item: ClipboardEntry }) {
     return <RichTextThumbnail html={item.html_content} />;
   }
 
-  const icons: Record<string, string> = {
-    image: '🖼️',
-    url: '🔗',
-    video: '🎬',
-    audio: '🎵',
-    color: '🎨',
-    code: '⟨⟩',
-    file: '📁',
-    email: '✉️',
-    phone: '📞',
-    rich_text: '📝',
-    other: '···',
+  const icons: Record<string, React.ReactNode> = {
+    image: <Image size={16} />,
+    url: <Link2 size={16} />,
+    video: <Video size={16} />,
+    audio: <Music size={16} />,
+    color: <Palette size={16} />,
+    code: <Code2 size={16} />,
+    file: <File size={16} />,
+    email: <Mail size={16} />,
+    phone: <Phone size={16} />,
+    rich_text: <FileText size={16} />,
+    other: <MoreHorizontal size={16} />,
   };
 
-  return <span>{icons[item.content_type] || '📄'}</span>;
+  return <>{icons[item.content_type] || <FileText size={16} />}</>;
 }
 
 function getAppShort(app: string): string {
@@ -181,7 +182,7 @@ export default function ClipboardList({ items, selectedId, focusedIndex, virtuos
   if (items.length === 0) {
     return (
       <div className="empty-state">
-        <svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+        <ClipboardListIcon size={48} strokeWidth={1.2} />
         <p>没有找到匹配的记录</p>
       </div>
     );
@@ -229,13 +230,13 @@ export default function ClipboardList({ items, selectedId, focusedIndex, virtuos
                 </span>
                 <div className="clip-acts">
                   <button className="act-btn" title="复制" onClick={e => { e.stopPropagation(); onCopy?.(entry.id); }}>
-                    <svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                    <ClipboardCopy size={14} />
                   </button>
                   <button className={`act-btn ${entry.is_pinned ? 'active' : ''}`} title={entry.is_pinned ? '取消置顶' : '置顶'} onClick={e => { e.stopPropagation(); onTogglePin?.(entry.id, !entry.is_pinned); }}>
-                    <svg viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" /></svg>
+                    <Star size={14} />
                   </button>
                   <button className="act-btn" title="删除" onClick={e => { e.stopPropagation(); onDelete?.(entry.id); }}>
-                    <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
+                    <Trash2 size={14} />
                   </button>
                 </div>
               </div>
@@ -244,7 +245,7 @@ export default function ClipboardList({ items, selectedId, focusedIndex, virtuos
                 <span>{getAppShort(entry.source_app)}</span>
                 <span>·</span>
                 <span>{formatTime(entry.timestamp)}</span>
-                {entry.is_pinned && <span className="pin-badge">📌</span>}
+                {entry.is_pinned && <span className="pin-badge"><Pin size={10} /></span>}
                 {privacyProtection && (entry.is_sensitive || isSensitiveEntry(entry.tags)) && (
                   <span
                     className="reveal-btn"
@@ -252,7 +253,7 @@ export default function ClipboardList({ items, selectedId, focusedIndex, virtuos
                     onClick={e => { e.stopPropagation(); toggleReveal(entry.id); }}
                     title={revealedIds.has(entry.id) ? '隐藏' : '显示'}
                   >
-                    {revealedIds.has(entry.id) ? '🔒' : '👁'}
+                    {revealedIds.has(entry.id) ? <EyeOff size={10} /> : <Eye size={10} />}
                   </span>
                 )}
               </div>

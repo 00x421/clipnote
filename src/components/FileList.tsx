@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { Plus, Trash2, Folder, File, ExternalLink, FolderOpen, Pencil } from 'lucide-react';
+import { Plus, Trash2, Folder, File, ExternalLink, FolderOpen, Pencil, X, FolderClosed } from 'lucide-react';
 import { openFile } from '../hooks/useApi';
 import type { FileGroup, FileFavorite } from '../types';
 
@@ -104,7 +104,7 @@ export default function FileList({ groups, files, onCreateGroup, onDeleteGroup, 
                 />
               ) : (
                 <>
-                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>📂 {group.name}</span>
+                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 4 }}><FolderClosed size={14} /> {group.name}</span>
                   <div className="group-actions">
                     <button className="clip-act-btn" title="重命名" onClick={e => { e.stopPropagation(); handleRenameStart(group); }}>
                       <Pencil size={12} />
@@ -168,7 +168,7 @@ export default function FileList({ groups, files, onCreateGroup, onDeleteGroup, 
             <div className="modal-header">
               <h2>新建分组</h2>
               <button className="win-btn icon-only" style={{ width: 28, height: 28 }} onClick={() => setShowAddGroup(false)}>
-                <svg viewBox="0 0 16 16" width={12} height={12} fill="none" stroke="currentColor" strokeWidth="1.5"><line x1="3" y1="3" x2="13" y2="13" /><line x1="13" y1="3" x2="3" y2="13" /></svg>
+                <X size={14} />
               </button>
             </div>
             <div className="modal-body">
@@ -190,7 +190,7 @@ export default function FileList({ groups, files, onCreateGroup, onDeleteGroup, 
             <div className="modal-header">
               <h2>添加文件</h2>
               <button className="win-btn icon-only" style={{ width: 28, height: 28 }} onClick={() => setShowAddFile(false)}>
-                <svg viewBox="0 0 16 16" width={12} height={12} fill="none" stroke="currentColor" strokeWidth="1.5"><line x1="3" y1="3" x2="13" y2="13" /><line x1="13" y1="3" x2="3" y2="13" /></svg>
+                <X size={14} />
               </button>
             </div>
             <div className="modal-body">

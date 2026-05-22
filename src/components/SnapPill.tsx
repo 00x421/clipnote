@@ -1,4 +1,5 @@
 import { useRef, useCallback } from 'react';
+import { ClipboardList } from 'lucide-react';
 
 interface SnapPillProps {
   count: number;
@@ -27,10 +28,7 @@ export default function SnapPill({ count, onExpand }: SnapPillProps) {
       onClick={onExpand}
     >
       <div className="snap-pill">
-        <svg className="snap-pill-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="8" y="2" width="8" height="4" rx="1" ry="1" />
-          <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
-        </svg>
+        <ClipboardList className="snap-pill-icon" size={14} />
         <span className="snap-pill-badge">{count > 99 ? '99' : count}</span>
       </div>
     </div>
