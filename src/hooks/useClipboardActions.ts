@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import type { ClipboardEntry } from '../types';
 import * as api from './useApi';
 
@@ -9,6 +9,8 @@ interface UseClipboardActionsParams {
 }
 
 export function useClipboardActions({ dispatch, showToast, windowPinned }: UseClipboardActionsParams) {
+  const historyRef = useRef<ClipboardEntry[]>([]);
+
   const copyItem = useCallback(async (id: number) => {
     try {
       const d = await api.getClipboardDetail(id);
@@ -41,17 +43,18 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
 
   const togglePin = useCallback(async (id: number, pinned: boolean) => {
     await api.togglePin(id, pinned);
-    const entries: ClipboardEntry[] = await api.getHistory(100, 0);
     dispatch({
       type: 'SET_CLIPBOARD_HISTORY',
-      payload: entries,
+      payload: historyRef.current.map(e => e.id === id ? { ...e, is_pinned: pinned } : e),
     });
   }, [dispatch]);
 
   const updateTags = useCallback(async (id: number, tags: string[]) => {
     await api.updateTags(id, tags);
-    const entries: ClipboardEntry[] = await api.getHistory(100, 0);
-    dispatch({ type: 'SET_CLIPBOARD_HISTORY', payload: entries });
+    dispatch({
+      type: 'SET_CLIPBOARD_HISTORY',
+      payload: historyRef.current.map(e => e.id === id ? { ...e, tags: [...tags] } : e),
+    });
   }, [dispatch]);
 
   const snapCopy = useCallback(async (id: number) => {
@@ -86,5 +89,9 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
     showToast(`已删除 ${ids.length} 条记录`);
   }, [dispatch, showToast]);
 
-  return { copyItem, pasteItem, openItem, togglePin, updateTags, snapCopy, snapPaste, deleteItem, deleteSelected };
+  const syncHistory = useCallback((history: ClipboardEntry[]) => {
+    historyRef.current = history;
+  }, []);
+
+  return { copyItem, pasteItem, openItem, togglePin, updateTags, snapCopy, snapPaste, deleteItem, deleteSelected, syncHistory };
 }

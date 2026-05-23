@@ -173,6 +173,10 @@ function AppContent() {
   const actions = useClipboardActions({ dispatch, showToast, windowPinned });
 
   useEffect(() => {
+    actions.syncHistory(state.clipboardHistory);
+  }, [state.clipboardHistory, actions]);
+
+  useEffect(() => {
     if (!selectedId) {
       setDetail(null);
       return;
