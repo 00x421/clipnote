@@ -336,55 +336,11 @@ fn calc_byte_hash(bytes: &[u8]) -> u64 {
 
 #[cfg(target_os = "windows")]
 fn get_source_app() -> String {
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::System::Threading::{
-        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
-        PROCESS_NAME_FORMAT,
-    };
-    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
-    use windows::Win32::System::DataExchange::GetClipboardOwner;
-    use windows::core::PWSTR;
-
-    unsafe {
-        let Ok(hwnd) = GetClipboardOwner() else {
-            return "System".to_string();
-        };
-        if hwnd.is_invalid() || hwnd == HWND::default() {
-            return "System".to_string();
-        }
-
-        let mut pid: u32 = 0;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if pid == 0 {
-            return "System".to_string();
-        }
-
-        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return "System".to_string();
-        };
-
-        let mut buf = [0u16; 512];
-        let mut size = buf.len() as u32;
-        let Ok(()) = QueryFullProcessImageNameW(
-            handle,
-            PROCESS_NAME_FORMAT(0),
-            PWSTR(buf.as_mut_ptr()),
-            &mut size,
-        ) else {
-            return "System".to_string();
-        };
-
-        let exe_path = String::from_utf16_lossy(&buf[..size as usize]);
-        let exe_name = std::path::Path::new(&exe_path)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("System")
-            .to_string();
-
-        cache_app_icon(&exe_path, &exe_name);
-
-        exe_name
+    let info = crate::services::window_tracker::get_source_app_info();
+    if let Some(ref exe_path) = info.exe_path {
+        cache_app_icon(exe_path, &info.app_name);
     }
+    info.app_name
 }
 
 #[cfg(not(target_os = "windows"))]

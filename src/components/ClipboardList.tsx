@@ -3,6 +3,7 @@ import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { Pin, Eye, EyeOff, ClipboardCopy, Star, Trash2, ExternalLink, ClipboardList as ClipboardListIcon } from 'lucide-react';
 import type { ClipboardEntry } from '../types';
 import { isSensitiveEntry, formatSensitivePreview, type MaskOptions } from '../utils/privacyMask';
+import { useImageSrc } from '../hooks/useImageCache';
 import AppIcon from './AppIcon';
 
 interface ClipboardListProps {
@@ -19,7 +20,6 @@ interface ClipboardListProps {
   onOpen?: (id: number) => void;
   onDoubleClick?: (id: number) => void;
   endReached?: () => void;
-  privacyProtection?: boolean;
   maskOptions?: MaskOptions;
 }
 
@@ -31,6 +31,30 @@ import { formatTime } from '../utils/format';
 
 function getAppShort(app: string): string {
   return (app || '未知').substring(0, 10);
+}
+
+function ClipPreview({ entry, masked, maskOptions }: { entry: ClipboardEntry; masked: boolean; maskOptions?: MaskOptions }) {
+  const imageSrc = useImageSrc(entry.content_type === 'image' ? entry.content : null);
+  const isImage = entry.content_type === 'image' && imageSrc;
+
+  if (masked && isImage) {
+    return (
+      <div className="clip-preview-image" style={{ filter: 'blur(6px)' }}>
+        <img src={imageSrc} alt="" loading="lazy" />
+      </div>
+    );
+  }
+  if (masked) {
+    return <span className="clip-sensitive">{formatSensitivePreview(entry.preview, entry.content_type, maskOptions)}</span>;
+  }
+  if (isImage) {
+    return (
+      <div className="clip-preview-image">
+        <img src={imageSrc} alt="" loading="lazy" />
+      </div>
+    );
+  }
+  return <>{(entry.content_type === 'url' && entry.link_title) || entry.preview}</>;
 }
 
 function TagRow({ item, onUpdateTags }: { item: ClipboardEntry; onUpdateTags?: (id: number, tags: string[]) => void }) {
@@ -76,7 +100,7 @@ function TagRow({ item, onUpdateTags }: { item: ClipboardEntry; onUpdateTags?: (
   );
 }
 
-export default function ClipboardList({ items, selectedIds, focusedIndex, virtuosoRef, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onOpen, onDoubleClick, endReached, privacyProtection, maskOptions }: ClipboardListProps) {
+export default function ClipboardList({ items, selectedIds, focusedIndex, virtuosoRef, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onOpen, onDoubleClick, endReached, maskOptions }: ClipboardListProps) {
   const [revealedIds, setRevealedIds] = useState<Set<number>>(new Set());
 
   const toggleReveal = (id: number) => {
@@ -167,7 +191,7 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
                 <span className="clip-time">{formatTime(entry.timestamp)}</span>
               </div>
               <div className="clip-acts">
-                {privacyProtection && (entry.is_sensitive || isSensitiveEntry(entry.tags)) && (
+                {(entry.is_sensitive || isSensitiveEntry(entry.tags)) && (
                   <button className="icon-btn" title={revealedIds.has(entry.id) ? '隐藏' : '显示'} onClick={e => { e.stopPropagation(); toggleReveal(entry.id); }}>
                     {revealedIds.has(entry.id) ? <EyeOff size={12} /> : <Eye size={12} />}
                   </button>
@@ -189,9 +213,11 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
               </div>
             </div>
             <div className="clip-preview">
-              {privacyProtection && (entry.is_sensitive || isSensitiveEntry(entry.tags)) && !revealedIds.has(entry.id)
-                ? formatSensitivePreview(entry.preview, entry.content_type, maskOptions)
-                : (entry.content_type === 'url' && entry.link_title) || entry.preview}
+              <ClipPreview
+                entry={entry}
+                masked={!!((entry.is_sensitive || isSensitiveEntry(entry.tags)) && !revealedIds.has(entry.id))}
+                maskOptions={maskOptions}
+              />
             </div>
             <TagRow item={entry} onUpdateTags={onUpdateTags} />
           </div>

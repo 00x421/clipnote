@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { Link2, Image, Video, Music, Palette, Code2, File, Mail, Phone, MoreHorizontal, Type, Eye, ClipboardCopy, Check, Pin, Trash2, ExternalLink, Monitor, WrapText, X } from 'lucide-react';
+import { Link2, Image, Video, Music, Palette, Code2, File, Mail, Phone, MoreHorizontal, Type, Eye, EyeOff, ClipboardCopy, Check, Pin, Trash2, ExternalLink, Monitor, WrapText, X } from 'lucide-react';
 import type { ClipboardDetail } from '../types';
 import AppIcon from './AppIcon';
 import UrlPreview from './UrlPreview';
@@ -57,7 +57,6 @@ interface DetailPanelProps {
   onDelete: (id: number) => void;
   onTogglePin: (id: number, pinned: boolean) => void;
   onUpdateTags?: (id: number, tags: string[]) => void;
-  privacyProtection?: boolean;
 }
 
 import { formatFullTime } from '../utils/format';
@@ -147,7 +146,7 @@ function CodeBlock({ content }: { content: string }) {
   );
 }
 
-export default function DetailPanel({ item, onClose, onDelete, onTogglePin, onUpdateTags, privacyProtection }: DetailPanelProps) {
+export default function DetailPanel({ item, onClose, onDelete, onTogglePin, onUpdateTags }: DetailPanelProps) {
   const [revealed, setRevealed] = useState(false);
   const [webPreview, setWebPreview] = useState(false);
 
@@ -155,7 +154,7 @@ export default function DetailPanel({ item, onClose, onDelete, onTogglePin, onUp
   useEffect(() => { setRevealed(false); setWebPreview(false); }, [item?.id]);
 
   const isSensitive = item ? (item.is_sensitive || isSensitiveEntry(item.tags)) : false;
-  const shouldMask = privacyProtection && isSensitive && !revealed;
+  const shouldMask = isSensitive && !revealed;
   const [tagInput, setTagInput] = useState('');
 
   const handleAddTag = () => {
@@ -186,10 +185,16 @@ export default function DetailPanel({ item, onClose, onDelete, onTogglePin, onUp
           {getTypeIcon(item.content_type)}
           <span>{getTypeLabel(item.content_type)}</span>
         </div>
+        <div className="detail-header-sep" />
         <div className="detail-actions">
-          <button title="关闭" onClick={onClose}>
+          <button className="detail-close-btn" title="关闭" onClick={onClose}>
             <X size={14} />
           </button>
+          {isSensitive && (
+            <button className={revealed ? 'active' : ''} title={revealed ? '隐藏' : '显示'} onClick={() => setRevealed(r => !r)}>
+              {revealed ? <EyeOff size={14} /> : <Eye size={14} />}
+            </button>
+          )}
           {item.content_type === 'url' && (
             <button
               className={webPreview ? 'active' : ''}
@@ -212,39 +217,25 @@ export default function DetailPanel({ item, onClose, onDelete, onTogglePin, onUp
       </div>
 
       <div className="detail-body">
-        {shouldMask && (
-          <div style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-            padding: '8px 12px', marginBottom: 8, borderRadius: 'var(--radius-sm)',
-            background: 'var(--bg-2)', fontSize: 12, color: 'var(--text-2)',
-          }}>
-            <span style={{ fontFamily: 'var(--font-mono)', letterSpacing: 1, opacity: 0.7 }}>
-              {formatSensitivePreview(item.preview, item.content_type)} ({item.content.length} chars)
-            </span>
-            <button
-              className="win-btn"
-              style={{ fontSize: 11, padding: '2px 8px' }}
-              onClick={() => setRevealed(true)}
-            >
-              <Eye size={12} /> 显示
-            </button>
-          </div>
-        )}
-        {(shouldMask) ? null : (
+        <div className="detail-section">
+        {shouldMask ? (
+          isImage ? (
+            <div className="detail-image" style={{ filter: 'blur(8px)' }}>
+              <img src={item.content.startsWith('data:') ? item.content : (imageSrc || item.content)} alt="" />
+            </div>
+          ) : (
+            <div className="detail-sensitive">
+              <span>{formatSensitivePreview(item.preview, item.content_type)}</span>
+              <span className="detail-sensitive-chars">({item.content.length} chars)</span>
+            </div>
+          )
+        ) : (
         <>
         {item.content_type === 'url' ? (
           <UrlPreview url={item.content} linkTitle={item.link_title} faviconUrl={item.favicon_url} webPreview={webPreview} />
         ) : isImage ? (
-          <div className="prev-box" style={{ padding: 0, overflow: 'hidden', textAlign: 'center' }}>
-            <img
-              src={
-                item.content.startsWith('data:')
-                  ? item.content
-                  : (imageSrc || item.content)
-              }
-              alt="clipboard image"
-              style={{ maxWidth: '100%', maxHeight: 300, borderRadius: 'var(--radius-sm)', display: 'block', margin: '0 auto' }}
-            />
+          <div className="detail-image">
+            <img src={item.content.startsWith('data:') ? item.content : (imageSrc || item.content)} alt="clipboard image" />
           </div>
         ) : item.content_type === 'color' ? (
           <div style={{ textAlign: 'center' }}>
@@ -279,7 +270,9 @@ export default function DetailPanel({ item, onClose, onDelete, onTogglePin, onUp
         )}
         </>
         )}
+        </div>
 
+        <div className="detail-section">
         <div className="meta-tbl">
           <div className="meta-row">
             <div className="meta-key">来源</div>
@@ -315,11 +308,14 @@ export default function DetailPanel({ item, onClose, onDelete, onTogglePin, onUp
             </div>
           )}
         </div>
+        </div>
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+        <div className="detail-section">
+        <div className="detail-tags">
+          <span className="detail-tags-label">标签</span>
           {item.tags.map(tag => (
-            <span key={tag} className="detail-tag" style={{ cursor: 'pointer' }} onClick={() => handleRemoveTag(tag)}>
-              {tag} ×
+            <span key={tag} className="detail-tag" onClick={() => handleRemoveTag(tag)}>
+              {tag}
             </span>
           ))}
           <input
@@ -329,6 +325,7 @@ export default function DetailPanel({ item, onClose, onDelete, onTogglePin, onUp
             onChange={e => setTagInput(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') handleAddTag(); }}
           />
+        </div>
         </div>
       </div>
     </div>

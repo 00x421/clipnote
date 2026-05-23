@@ -36,7 +36,7 @@ impl ClipboardRepo {
         let content_raw: String = row.get(1)?;
         let content_type: String = row.get(2)?;
         let tags_str: String = row.get(7)?;
-        let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
+        let mut tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
         let rich_content: String = row.get(10).unwrap_or_default();
         let is_sensitive: i32 = row.get(11).unwrap_or(0);
         let html_raw: Option<String> = row.get(12).unwrap_or(None);
@@ -45,6 +45,10 @@ impl ClipboardRepo {
         let preview_raw: String = row.get(5)?;
         let preview = self.maybe_decrypt_text(&preview_raw);
         let html_content = html_raw.map(|h| self.maybe_decrypt_text(&h));
+
+        if is_sensitive == 1 && !tags.iter().any(|t| t.eq_ignore_ascii_case("sensitive")) {
+            tags.push("sensitive".to_string());
+        }
 
         Ok(ClipboardEntry {
             id: row.get(0)?,
@@ -69,7 +73,7 @@ impl ClipboardRepo {
     fn row_to_detail(&self, row: &rusqlite::Row) -> rusqlite::Result<ClipboardDetail> {
         let content_raw: String = row.get(1)?;
         let tags_str: String = row.get(7)?;
-        let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
+        let mut tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
         let rich_content: String = row.get(10).unwrap_or_default();
         let is_sensitive: i32 = row.get(11).unwrap_or(0);
         let html_raw: Option<String> = row.get(12).unwrap_or(None);
@@ -78,6 +82,10 @@ impl ClipboardRepo {
         let preview_raw: String = row.get(5)?;
         let preview = self.maybe_decrypt_text(&preview_raw);
         let html_content = html_raw.map(|h| self.maybe_decrypt_text(&h));
+
+        if is_sensitive == 1 && !tags.iter().any(|t| t.eq_ignore_ascii_case("sensitive")) {
+            tags.push("sensitive".to_string());
+        }
 
         Ok(ClipboardDetail {
             id: row.get(0)?,
@@ -203,7 +211,7 @@ impl ClipboardRepo {
 
         conn.execute(
             "INSERT INTO clipboard_history (content, content_type, source_app, timestamp, preview, content_hash, tags, is_pinned, use_count, rich_content, is_sensitive, html_content)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, '[]', 0, 1, ?7, ?8, ?9)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, 1, ?8, ?9, ?10)",
             params![
                 final_content,
                 request.content_type,
@@ -211,6 +219,7 @@ impl ClipboardRepo {
                 now_timestamp(),
                 final_preview,
                 hash,
+                if sensitive == 1 { r#"["sensitive"]"# } else { "[]" },
                 rich,
                 sensitive,
                 final_html,
