@@ -427,7 +427,6 @@
 [data-style="mica"] .url-browser-address, [data-style="acrylic"] .url-browser-address { background: var(--g-url-address); border: 1px solid var(--g-card-border); }
 [data-style="mica"] .url-browser-btn:hover, [data-style="acrylic"] .url-browser-btn:hover { background: var(--g-tb-btn-hover); }
 
-[data-style="mica"] .detail-actions button.danger:hover, [data-style="acrylic"] .detail-actions button.danger:hover { background: rgba(255,59,48,0.12); }
 [data-style="mica"] .empty-state svg, [data-style="acrylic"] .empty-state svg { opacity: var(--g-empty-opacity); }
 [data-style="mica"]:not(.dark) .win-btn.accent, [data-style="acrylic"]:not(.dark) .win-btn.accent { color: var(--accent); }
 [data-style="mica"]:not(.dark) .toast, [data-style="acrylic"]:not(.dark) .toast { color: #fff; }

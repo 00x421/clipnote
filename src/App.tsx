@@ -297,7 +297,6 @@ function AppContent() {
             virtuosoRef={virtuosoRef}
             onSelect={handleSelect}
             onContextMenu={handleContextMenu}
-            privacyProtection={state.settings.privacy_protection}
             maskOptions={{ prefixVisible: state.settings.privacy_prefix_visible, suffixVisible: state.settings.privacy_suffix_visible, maskEmailDomain: state.settings.privacy_mask_email_domain }}
             onUpdateTags={actions.updateTags}
             onCopy={actions.copyItem}
@@ -414,7 +413,6 @@ function AppContent() {
           onDelete={handleDeleteClipboard}
           onCollapse={collapseToPill}
           onExitSnap={exitSnap}
-          privacyProtection={state.settings.privacy_protection}
           maskOptions={{ prefixVisible: state.settings.privacy_prefix_visible, suffixVisible: state.settings.privacy_suffix_visible, maskEmailDomain: state.settings.privacy_mask_email_domain }}
         />
       </div>
@@ -514,7 +512,6 @@ function AppContent() {
             onClose={() => setSelectedIds(new Set())}
             onDelete={handleDeleteClipboard}
             onTogglePin={actions.togglePin}
-            privacyProtection={state.settings.privacy_protection}
             onUpdateTags={actions.updateTags}
           />
         )}

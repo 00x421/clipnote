@@ -235,6 +235,48 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
         conn.execute("INSERT INTO schema_migrations (version) VALUES (8)", [])?;
     }
 
+    // Migration 9: Backfill "sensitive" tag for entries flagged is_sensitive
+    if current_version < 9 {
+        // Ensure table exists (defensive: migration 3 should have created it)
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS entry_tags (
+                entry_id INTEGER NOT NULL,
+                tag TEXT NOT NULL,
+                PRIMARY KEY (entry_id, tag)
+            );
+            CREATE INDEX IF NOT EXISTS idx_entry_tags_tag ON entry_tags (tag);
+            CREATE INDEX IF NOT EXISTS idx_entry_tags_entry ON entry_tags (entry_id);",
+        )?;
+
+        // Fix tags column for sensitive entries with empty tags
+        conn.execute(
+            "UPDATE clipboard_history SET tags = '[\"sensitive\"]' WHERE is_sensitive = 1 AND tags = '[]'",
+            [],
+        )?;
+
+        conn.execute("BEGIN", [])?;
+        let backfill = (|| -> Result<()> {
+            let mut stmt = conn.prepare(
+                "SELECT id FROM clipboard_history WHERE is_sensitive = 1"
+            )?;
+            let rows = stmt.query_map([], |row| row.get::<_, i64>(0))?;
+            for row in rows {
+                let id: i64 = row?;
+                conn.execute(
+                    "INSERT OR IGNORE INTO entry_tags (entry_id, tag) VALUES (?1, 'sensitive')",
+                    params![id],
+                )?;
+            }
+            Ok(())
+        })();
+        if let Err(err) = backfill {
+            let _ = conn.execute("ROLLBACK", []);
+            return Err(err);
+        }
+        conn.execute("COMMIT", [])?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (9)", [])?;
+    }
+
     Ok(())
 }
 

@@ -56,7 +56,6 @@ interface SnapPanelProps {
   onDelete: (id: number) => void;
   onCollapse: () => void;
   onExitSnap: () => void;
-  privacyProtection?: boolean;
   maskOptions?: MaskOptions;
 }
 
@@ -68,7 +67,6 @@ export default function SnapPanel({
   onDelete,
   onCollapse,
   onExitSnap,
-  privacyProtection,
   maskOptions,
 }: SnapPanelProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -210,7 +208,6 @@ export default function SnapPanel({
                   onPaste={onPaste}
                   onTogglePin={onTogglePin}
                   onDelete={onDelete}
-                  privacyProtection={privacyProtection}
                   maskOptions={maskOptions}
                 />
               );
@@ -238,7 +235,6 @@ function SnapClipCard({
   onPaste,
   onTogglePin,
   onDelete,
-  privacyProtection,
   maskOptions,
 }: {
   item: ClipboardEntry;
@@ -248,7 +244,6 @@ function SnapClipCard({
   onPaste: (id: number) => void;
   onTogglePin: (id: number, pinned: boolean) => void;
   onDelete: (id: number) => void;
-  privacyProtection?: boolean;
   maskOptions?: MaskOptions;
 }) {
   const imageSrc = useImageSrc(item.content_type === 'image' ? item.content : null);
@@ -260,7 +255,7 @@ function SnapClipCard({
   const isColor = item.content_type === 'color';
   const charCount = item.content.length;
   const isSensitive = item.is_sensitive || isSensitiveEntry(item.tags);
-  const shouldMask = privacyProtection && isSensitive;
+  const shouldMask = isSensitive;
 
   const [showRich, setShowRich] = useState(false);
   const [showUrlPreview, setShowUrlPreview] = useState(false);

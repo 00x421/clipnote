@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
-import { Monitor } from 'lucide-react';
+
+const SYSTEM_ICON = '/system-icon.png';
 import { getAppIconPath } from '../hooks/useApi';
 
 const cache = new Map<string, string | null>();
@@ -38,7 +39,7 @@ export default function AppIcon({ app, size = 20 }: { app: string; size?: number
 
   if (failed || !iconSrc) {
     if (app === 'System') {
-      return <Monitor size={size} style={{ flexShrink: 0, color: '#6366f1' }} />;
+      return <img src={SYSTEM_ICON} alt="System" width={size} height={size} style={{ borderRadius: 2, flexShrink: 0, objectFit: 'contain' }} />;
     }
     return (
       <span
