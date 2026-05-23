@@ -94,11 +94,16 @@ pub fn run() {
                 .expect("failed to register ctrl+backquote shortcut");
             builder
                 .with_handler(|app, shortcut, event| {
-                    if event.state == ShortcutState::Pressed
-                        && shortcut.matches(Modifiers::CONTROL, Code::Backquote)
-                    {
-                        let _ = app.emit("snap-toggle", ());
+                    if event.state != ShortcutState::Pressed {
+                        return;
                     }
+                    // Snap toggle: always ctrl+backquote
+                    if shortcut.matches(Modifiers::CONTROL, Code::Backquote) {
+                        let _ = app.emit("snap-toggle", ());
+                        return;
+                    }
+                    // Window toggle: user-configured hotkey
+                    commands::hotkey::check_window_shortcut(shortcut, app);
                 })
                 .build()
         })
@@ -175,6 +180,9 @@ pub fn run() {
             commands::snap::snap_collapse,
             commands::snap::snap_restore,
             commands::snap::get_screen_info,
+            // Hotkey commands
+            commands::hotkey::register_hotkey,
+            commands::hotkey::test_hotkey_available,
         ])
         .setup(|app| {
             info!("ClipNote setup...");
@@ -186,6 +194,9 @@ pub fn run() {
             services::clipboard_listener::start_listener(app_handle.clone());
 
             services::tray::create_tray(app)?;
+
+            // Register saved hotkey
+            commands::hotkey::init_hotkey(app.handle());
 
             // Run sensitive alignment in background
             services::sensitive_align::spawn_sensitive_alignment(app_handle);

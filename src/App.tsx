@@ -25,7 +25,6 @@ const appWindow = getCurrentWindow();
 function AppContent() {
   const { state, dispatch } = useAppState();
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
-  const [showSettings, setShowSettings] = useState(false);
   const [contentTypeFilter, setContentTypeFilter] = useState('');
   const [toastText, setToastText] = useState('');
   const [toastVisible, setToastVisible] = useState(false);
@@ -33,11 +32,26 @@ function AppContent() {
   const [windowPinned, setWindowPinned] = useState(false);
   const [snapPinned, setSnapPinned] = useState(false);
   const [detail, setDetail] = useState<ClipboardDetail | null>(null);
+  const [shown, setShown] = useState(false);
   const detailLoadingRef = useRef<number | null>(null);
 
   const selectedId = selectedIds.size === 1 ? [...selectedIds][0] : undefined;
 
   useThemeApply(state.settings.theme, state.settings.style, state.settings.surface_opacity);
+
+  useEffect(() => {
+    if (shown) return;
+    let cancelled = false;
+    requestAnimationFrame(() => {
+      if (cancelled) return;
+      requestAnimationFrame(() => {
+        if (cancelled) return;
+        appWindow.show();
+        setShown(true);
+      });
+    });
+    return () => { cancelled = true; };
+  }, [shown]);
 
   const setHistory = useCallback((items: ClipboardEntry[]) => {
     dispatch({ type: 'SET_CLIPBOARD_HISTORY', payload: items });
@@ -116,7 +130,10 @@ function AppContent() {
         return next;
       });
     } else {
-      setSelectedIds(new Set([id]));
+      setSelectedIds(prev => {
+        if (prev.size === 1 && prev.has(id)) return new Set<number>();
+        return new Set([id]);
+      });
     }
   }, []);
 
@@ -313,6 +330,7 @@ function AppContent() {
     onDelete: handleDeleteClipboard,
     onDeleteSelected: handleDeleteSelected,
     onSelectAll: useCallback(() => setSelectedIds(new Set(filteredHistory.map(e => e.id))), [filteredHistory]),
+    onClearSelection: useCallback(() => setSelectedIds(new Set()), []),
     onFocusSearch: () => searchInputRef.current?.focus(),
     windowPinned,
     enabled: state.activeTab === 'history',
@@ -350,6 +368,12 @@ function AppContent() {
              }}
              onTogglePin={handleTogglePin}
              onDelete={handleDeleteClipboard}
+             onOpen={async (id) => {
+               try {
+                 const d = await api.getClipboardDetail(id);
+                 await api.openContent(d.content, d.content_type);
+               } catch {}
+             }}
              onDoubleClick={async (id) => {
                try {
                  const d = await api.getClipboardDetail(id);
@@ -420,6 +444,14 @@ function AppContent() {
         );
       case 'tags':
         return <TagManager entries={state.clipboardHistory} onCopy={() => showToast('已复制到剪贴板')} />;
+      case 'settings':
+        return (
+          <SettingsPanel
+            settings={state.settings}
+            onUpdateSetting={handleUpdateSetting}
+            onEnterSnap={enterSnap}
+          />
+        );
       default:
         return null;
     }
@@ -434,6 +466,8 @@ function AppContent() {
     : contentTypeFilter === 'color' ? '颜色'
     : contentTypeFilter === 'code' ? '代码'
     : contentTypeFilter === 'file' ? '文件'
+    : contentTypeFilter === 'email' ? '邮箱'
+    : contentTypeFilter === 'phone' ? '电话'
     : contentTypeFilter === 'other' ? '其他'
     : '全部';
 
@@ -483,8 +517,8 @@ function AppContent() {
             <ClipboardListIcon size={16} />
           </div>
           <div className="tb-title">
-            <span>{filterLabel}</span>
-            <strong>{filteredHistory.length} 条记录</strong>
+            <span>{state.activeTab === 'settings' ? '设置' : filterLabel}</span>
+            {state.activeTab === 'history' && <strong>{filteredHistory.length} 条记录</strong>}
           </div>
         </div>
         <div className="tb-center" />
@@ -492,7 +526,7 @@ function AppContent() {
           <button className={`tb-btn ${windowPinned ? 'active' : ''}`} title={windowPinned ? '取消置顶' : '置顶窗口'} onClick={togglePinWindow}>
             <MapPin size={10} />
           </button>
-          <button className="tb-btn" title="设置" onClick={() => setShowSettings(true)}>
+          <button className={`tb-btn ${state.activeTab === 'settings' ? 'active' : ''}`} title="设置" onClick={() => dispatch({ type: 'SET_TAB', payload: state.activeTab === 'settings' ? 'history' : 'settings' })}>
             <Settings size={10} />
           </button>
           <button className="tb-btn" title="最小化" onClick={() => appWindow.minimize()}>
@@ -510,13 +544,15 @@ function AppContent() {
       {/* Main Three-Column Layout */}
       <div className="main-body">
         <Sidebar
-          onSettingsClick={() => setShowSettings(true)}
           contentTypeFilter={contentTypeFilter}
           onContentTypeChange={setContentTypeFilter}
         />
 
-        <div className="content-pane">
-          <div className="content-header">
+        <div className="content-pane" onClick={(e) => {
+          if ((e.target as HTMLElement).closest('.clip-item, .content-header, .search-box, button')) return;
+          setSelectedIds(new Set());
+        }}>
+          {state.activeTab === 'history' && <div className="content-header">
             <div className="search-box">
               <Search size={14} />
               <input
@@ -531,7 +567,7 @@ function AppContent() {
               <Trash2 size={14} />
               {selectedIds.size > 1 && <span className="del-count">{selectedIds.size}</span>}
             </button>
-          </div>
+          </div>}
 
           {state.isLoading ? (
             <div className="loading-skeleton">
@@ -550,9 +586,10 @@ function AppContent() {
           )}
         </div>
 
-        {state.activeTab === 'history' && (
+        {state.activeTab === 'history' && detail && (
           <DetailPanel
             item={detail}
+            onClose={() => setSelectedIds(new Set())}
             onDelete={handleDeleteClipboard}
             onTogglePin={handleTogglePin}
             privacyProtection={state.settings.privacy_protection}
@@ -611,14 +648,6 @@ function AppContent() {
           </div>
         </>
       )}
-
-      <SettingsPanel
-        settings={state.settings}
-        isOpen={showSettings}
-        onClose={() => setShowSettings(false)}
-        onUpdateSetting={handleUpdateSetting}
-        onEnterSnap={enterSnap}
-      />
 
       <div className={`toast ${toastVisible ? 'show' : ''}`}>
         <Check size={14} />

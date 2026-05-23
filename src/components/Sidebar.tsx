@@ -1,16 +1,17 @@
-import { ClipboardList, Pin, Type, Link2, Image, Video, Music, Palette, Code2, File, MoreHorizontal, FileCode, Folder, Tag, Settings } from 'lucide-react';
+import { ClipboardList, Pin, Type, Link2, Image, Video, Music, Palette, Code2, File, MoreHorizontal, FileCode, Folder, Tag, Settings, Mail, Phone, ChevronDown } from 'lucide-react';
 import { useAppState } from '../store/AppContext';
 import type { TabType, ClipboardEntry } from '../types';
+import { useState } from 'react';
 import AppIcon from './AppIcon';
 
 interface SidebarProps {
-  onSettingsClick: () => void;
   contentTypeFilter: string;
   onContentTypeChange: (type: string) => void;
 }
 
 function countByType(entries: ClipboardEntry[], type: string): number {
   if (!type) return entries.length;
+  if (type === 'text') return entries.filter(e => e.content_type === 'text' || e.content_type === 'rich_text').length;
   return entries.filter(e => e.content_type === type).length;
 }
 
@@ -30,15 +31,20 @@ function collectApps(entries: ClipboardEntry[]): { app: string; count: number }[
     .slice(0, 8);
 }
 
-const typeItems: { key: string; label: string; icon: React.ReactNode }[] = [
+const commonTypes: { key: string; label: string; icon: React.ReactNode }[] = [
   { key: 'text', label: '文本', icon: <Type size={16} /> },
   { key: 'url', label: '链接', icon: <Link2 size={16} /> },
   { key: 'image', label: '图片', icon: <Image size={16} /> },
+  { key: 'code', label: '代码', icon: <Code2 size={16} /> },
+  { key: 'file', label: '文件', icon: <File size={16} /> },
+];
+
+const rareTypes: { key: string; label: string; icon: React.ReactNode }[] = [
   { key: 'video', label: '视频', icon: <Video size={16} /> },
   { key: 'audio', label: '音频', icon: <Music size={16} /> },
   { key: 'color', label: '颜色', icon: <Palette size={16} /> },
-  { key: 'code', label: '代码', icon: <Code2 size={16} /> },
-  { key: 'file', label: '文件', icon: <File size={16} /> },
+  { key: 'email', label: '邮箱', icon: <Mail size={16} /> },
+  { key: 'phone', label: '电话', icon: <Phone size={16} /> },
   { key: 'other', label: '其他', icon: <MoreHorizontal size={16} /> },
 ];
 
@@ -48,10 +54,11 @@ const pageItems: { id: TabType; label: string; icon: React.ReactNode }[] = [
   { id: 'tags', label: '标签管理', icon: <Tag size={16} /> },
 ];
 
-export default function Sidebar({ onSettingsClick, contentTypeFilter, onContentTypeChange }: SidebarProps) {
+export default function Sidebar({ contentTypeFilter, onContentTypeChange }: SidebarProps) {
   const { state, dispatch } = useAppState();
   const { clipboardHistory } = state;
   const apps = collectApps(clipboardHistory);
+  const [moreTypes, setMoreTypes] = useState(false);
 
   const clearAppFilter = () => dispatch({ type: 'SET_SOURCE_APP_FILTER', payload: '' });
 
@@ -78,7 +85,22 @@ export default function Sidebar({ onSettingsClick, contentTypeFilter, onContentT
         <div className="sb-divider" />
 
         <div className="sb-label">类型</div>
-        {typeItems.map(item => (
+        {commonTypes.map(item => (
+          <div
+            key={item.key}
+            className={`sb-item ${state.activeTab === 'history' && contentTypeFilter === item.key ? 'active' : ''}`}
+            onClick={() => { dispatch({ type: 'SET_TAB', payload: 'history' }); onContentTypeChange(item.key); clearAppFilter(); }}
+          >
+            {item.icon}
+            <span className="lbl">{item.label}</span>
+            <span className="cnt">{countByType(clipboardHistory, item.key)}</span>
+          </div>
+        ))}
+        <div className="sb-toggle" onClick={() => setMoreTypes(!moreTypes)}>
+          <ChevronDown size={12} style={{ transform: moreTypes ? 'rotate(0)' : 'rotate(-90deg)', transition: 'transform 0.1s' }} />
+          <span>{moreTypes ? '收起' : '更多类型'}</span>
+        </div>
+        {moreTypes && rareTypes.map(item => (
           <div
             key={item.key}
             className={`sb-item ${state.activeTab === 'history' && contentTypeFilter === item.key ? 'active' : ''}`}
@@ -135,7 +157,7 @@ export default function Sidebar({ onSettingsClick, contentTypeFilter, onContentT
       </div>
 
       <div style={{ padding: '4px 0', borderTop: '1px solid var(--border)' }}>
-        <div className="sb-item" onClick={onSettingsClick}>
+        <div className={`sb-item ${state.activeTab === 'settings' ? 'active' : ''}`} onClick={() => dispatch({ type: 'SET_TAB', payload: 'settings' })}>
           <Settings size={16} />
           <span className="lbl">设置</span>
         </div>

@@ -85,5 +85,5 @@ export interface Settings {
   sequential_mode: boolean;
 }
 
-export type TabType = 'history' | 'snippets' | 'files' | 'tags';
+export type TabType = 'history' | 'snippets' | 'files' | 'tags' | 'settings';
 export type WindowMode = 'normal' | 'snap' | 'pill';

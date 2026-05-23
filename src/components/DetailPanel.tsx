@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { Link2, Image, Video, Music, Palette, Code2, File, Mail, Phone, MoreHorizontal, Type, Eye, ClipboardCopy, Check, Pin, Trash2, ExternalLink, Monitor, WrapText } from 'lucide-react';
+import { Link2, Image, Video, Music, Palette, Code2, File, Mail, Phone, MoreHorizontal, Type, Eye, ClipboardCopy, Check, Pin, Trash2, ExternalLink, Monitor, WrapText, X } from 'lucide-react';
 import type { ClipboardDetail } from '../types';
 import AppIcon from './AppIcon';
 import UrlPreview from './UrlPreview';
@@ -53,6 +53,7 @@ hljs.registerLanguage('md', markdown);
 
 interface DetailPanelProps {
   item: ClipboardDetail | null;
+  onClose?: () => void;
   onDelete: (id: number) => void;
   onTogglePin: (id: number, pinned: boolean) => void;
   onUpdateTags?: (id: number, tags: string[]) => void;
@@ -155,7 +156,7 @@ function CodeBlock({ content }: { content: string }) {
   );
 }
 
-export default function DetailPanel({ item, onDelete, onTogglePin, onUpdateTags, privacyProtection }: DetailPanelProps) {
+export default function DetailPanel({ item, onClose, onDelete, onTogglePin, onUpdateTags, privacyProtection }: DetailPanelProps) {
   const [revealed, setRevealed] = useState(false);
   const [webPreview, setWebPreview] = useState(false);
 
@@ -181,16 +182,7 @@ export default function DetailPanel({ item, onDelete, onTogglePin, onUpdateTags,
     onUpdateTags?.(item.id, newTags);
   };
   if (!item) {
-    return (
-      <div className="detail-pane">
-        <div className="detail-body" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <div className="empty-state">
-            <ClipboardCopy size={48} strokeWidth={1.2} />
-            <p>选择一条记录查看详情</p>
-          </div>
-        </div>
-      </div>
-    );
+    return <div className="detail-pane collapsed" />;
   }
 
   const isImage = item.content_type === 'image' || isImagePath(item.content);
@@ -204,6 +196,9 @@ export default function DetailPanel({ item, onDelete, onTogglePin, onUpdateTags,
           <span>{getTypeLabel(item.content_type)}</span>
         </div>
         <div className="detail-actions">
+          <button title="关闭" onClick={onClose}>
+            <X size={14} />
+          </button>
           {item.content_type === 'url' && (
             <button
               className={webPreview ? 'active' : ''}
@@ -296,24 +291,24 @@ export default function DetailPanel({ item, onDelete, onTogglePin, onUpdateTags,
 
         <div className="meta-tbl">
           <div className="meta-row">
-            <div className="meta-key">类型</div>
-            <div className="meta-val">{getTypeLabel(item.content_type)}</div>
-          </div>
-          <div className="meta-row">
-            <div className="meta-key">来源应用</div>
+            <div className="meta-key">来源</div>
             <div className="meta-val">
               <AppIcon app={item.source_app} size={14} />
               {item.source_app || '未知'}
             </div>
           </div>
           <div className="meta-row">
-            <div className="meta-key">创建时间</div>
+            <div className="meta-key">时间</div>
             <div className="meta-val">{formatFullTime(item.timestamp)}</div>
+          </div>
+          <div className="meta-row">
+            <div className="meta-key">使用</div>
+            <div className="meta-val">{item.use_count} 次</div>
           </div>
           {!isImage && item.content_type !== 'url' && item.content_type !== 'email' && item.content_type !== 'phone' && (
             <>
               <div className="meta-row">
-                <div className="meta-key">字符数</div>
+                <div className="meta-key">字符</div>
                 <div className="meta-val">{item.content.length}</div>
               </div>
               <div className="meta-row">
@@ -322,25 +317,12 @@ export default function DetailPanel({ item, onDelete, onTogglePin, onUpdateTags,
               </div>
             </>
           )}
-          {item.content_type === 'url' && (
-            <div className="meta-row">
-              <div className="meta-key">域名</div>
-              <div className="meta-val">{(() => {
-                try { return new URL(item.content).hostname; }
-                catch { return item.content; }
-              })()}</div>
-            </div>
-          )}
           {isImage && !item.content.startsWith('data:') && (
             <div className="meta-row">
-              <div className="meta-key">文件路径</div>
+              <div className="meta-key">路径</div>
               <div className="meta-val" style={{ fontSize: 10, wordBreak: 'break-all' }}>{item.content}</div>
             </div>
           )}
-          <div className="meta-row">
-            <div className="meta-key">使用次数</div>
-            <div className="meta-val">{item.use_count}</div>
-          </div>
         </div>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
