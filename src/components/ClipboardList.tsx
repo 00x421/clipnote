@@ -27,18 +27,7 @@ type ListItem =
   | { type: 'header'; label: string }
   | { type: 'item'; data: ClipboardEntry };
 
-function formatTime(ts: number): string {
-  const diff = Date.now() - ts;
-  const min = Math.floor(diff / 60000);
-  const hr = Math.floor(diff / 3600000);
-  const day = Math.floor(diff / 86400000);
-  if (min < 1) return '刚刚';
-  if (min < 60) return `${min}分钟前`;
-  if (hr < 24) return `${hr}小时前`;
-  if (day < 7) return `${day}天前`;
-  const d = new Date(ts);
-  return `${d.getMonth() + 1}/${d.getDate()}`;
-}
+import { formatTime } from '../utils/format';
 
 function getAppShort(app: string): string {
   return (app || '未知').substring(0, 10);
@@ -179,21 +168,21 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
               </div>
               <div className="clip-acts">
                 {privacyProtection && (entry.is_sensitive || isSensitiveEntry(entry.tags)) && (
-                  <button className="act-btn" title={revealedIds.has(entry.id) ? '隐藏' : '显示'} onClick={e => { e.stopPropagation(); toggleReveal(entry.id); }}>
+                  <button className="icon-btn" title={revealedIds.has(entry.id) ? '隐藏' : '显示'} onClick={e => { e.stopPropagation(); toggleReveal(entry.id); }}>
                     {revealedIds.has(entry.id) ? <EyeOff size={12} /> : <Eye size={12} />}
                   </button>
                 )}
                 {selectedIds.size <= 1 && <>
-                  <button className="act-btn" title="打开" onClick={e => { e.stopPropagation(); onOpen?.(entry.id); }}>
+                  <button className="icon-btn" title="打开" onClick={e => { e.stopPropagation(); onOpen?.(entry.id); }}>
                     <ExternalLink size={12} />
                   </button>
-                  <button className="act-btn" title="复制" onClick={e => { e.stopPropagation(); onCopy?.(entry.id); }}>
+                  <button className="icon-btn" title="复制" onClick={e => { e.stopPropagation(); onCopy?.(entry.id); }}>
                     <ClipboardCopy size={12} />
                   </button>
-                  <button className={`act-btn pin-btn ${entry.is_pinned ? 'active' : ''}`} title={entry.is_pinned ? '取消置顶' : '置顶'} onClick={e => { e.stopPropagation(); onTogglePin?.(entry.id, !entry.is_pinned); }}>
+                  <button className={`icon-btn pin-btn ${entry.is_pinned ? 'active' : ''}`} title={entry.is_pinned ? '取消置顶' : '置顶'} onClick={e => { e.stopPropagation(); onTogglePin?.(entry.id, !entry.is_pinned); }}>
                     <Star size={12} />
                   </button>
-                  <button className="act-btn" title="删除" onClick={e => { e.stopPropagation(); onDelete?.(entry.id); }}>
+                  <button className="icon-btn" title="删除" onClick={e => { e.stopPropagation(); onDelete?.(entry.id); }}>
                     <Trash2 size={12} />
                   </button>
                 </>}

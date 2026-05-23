@@ -60,16 +60,7 @@ interface DetailPanelProps {
   privacyProtection?: boolean;
 }
 
-function formatFullTime(ts: number): string {
-  const d = new Date(ts);
-  return d.toLocaleString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
+import { formatFullTime } from '../utils/format';
 
 function getTypeLabel(type: string): string {
   switch (type) {

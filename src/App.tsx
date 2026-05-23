@@ -18,6 +18,8 @@ import { useHistoryFetch } from './hooks/useHistoryFetch';
 import { useSearch } from './hooks/useSearch';
 import { useKeyboardNavigation } from './hooks/useKeyboardNavigation';
 import { useSnapShortcut } from './hooks/useSnapShortcut';
+import { useToast } from './hooks/useToast';
+import { useClipboardActions } from './hooks/useClipboardActions';
 import type { ClipboardDetail, ClipboardEntry } from './types';
 
 const appWindow = getCurrentWindow();
@@ -26,12 +28,10 @@ function AppContent() {
   const { state, dispatch } = useAppState();
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [contentTypeFilter, setContentTypeFilter] = useState('');
-  const [toastText, setToastText] = useState('');
-  const [toastVisible, setToastVisible] = useState(false);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; itemId: number } | null>(null);
   const [windowPinned, setWindowPinned] = useState(false);
-  const [snapPinned, setSnapPinned] = useState(false);
   const [detail, setDetail] = useState<ClipboardDetail | null>(null);
+  const { text: toastText, visible: toastVisible, show: showToast } = useToast();
   const [shown, setShown] = useState(false);
   const detailLoadingRef = useRef<number | null>(null);
 
@@ -72,12 +72,6 @@ function AppContent() {
     setWindowPinned(next);
     await api.setWindowPinned(next);
   }, [windowPinned]);
-
-  const showToast = useCallback((text: string) => {
-    setToastText(text);
-    setToastVisible(true);
-    setTimeout(() => setToastVisible(false), 1800);
-  }, []);
 
   useEffect(() => {
     const loadData = async () => {
@@ -176,25 +170,7 @@ function AppContent() {
     return () => window.removeEventListener('keydown', handler);
   }, [windowMode, collapseToPill]);
 
-  const snapCopy = useCallback(async (id: number) => {
-    try {
-      const d = await api.getClipboardDetail(id);
-      if (d.content_type === 'image') await api.setClipboardImage(d.content);
-      else await api.setClipboardContent(d.content);
-      api.incrementUseCount(id).catch(() => {});
-      showToast('已复制');
-      api.playSound().catch(() => {});
-    } catch {}
-  }, [showToast]);
-
-  const snapPaste = useCallback(async (id: number) => {
-    try {
-      const d = await api.getClipboardDetail(id);
-      await api.pasteContent(d.content, d.content_type, false);
-      api.incrementUseCount(id).catch(() => {});
-      api.playSound().catch(() => {});
-    } catch {}
-  }, []);
+  const actions = useClipboardActions({ dispatch, showToast, windowPinned });
 
   useEffect(() => {
     if (!selectedId) {
@@ -214,8 +190,7 @@ function AppContent() {
   const handleDeleteClipboard = async (id: number) => {
     const list = filteredHistory;
     const idx = list.findIndex(e => e.id === id);
-    await api.deleteClipboard(id);
-    dispatch({ type: 'DELETE_CLIPBOARD_ENTRY', payload: id });
+    await actions.deleteItem(id);
     setDetail(null);
     setSelectedIds(prev => {
       const next = new Set(prev);
@@ -233,20 +208,10 @@ function AppContent() {
   const handleDeleteSelected = useCallback(async () => {
     const ids = [...selectedIds];
     if (ids.length === 0) return;
-    await Promise.all(ids.map(id => api.deleteClipboard(id)));
-    dispatch({ type: 'DELETE_CLIPBOARD_ENTRIES', payload: ids });
+    await actions.deleteSelected(ids);
     setSelectedIds(new Set());
     setDetail(null);
-    showToast(`已删除 ${ids.length} 条记录`);
-  }, [selectedIds, dispatch, showToast]);
-
-  const handleTogglePin = async (id: number, pinned: boolean) => {
-    await api.togglePin(id, pinned);
-    dispatch({
-      type: 'SET_CLIPBOARD_HISTORY',
-      payload: state.clipboardHistory.map(e => e.id === id ? { ...e, is_pinned: pinned } : e),
-    });
-  };
+  }, [selectedIds, actions]);
 
   const handleUpdateSetting = async (key: string, value: string) => {
     await api.setSetting(key, value);
@@ -306,27 +271,8 @@ function AppContent() {
     items: filteredHistory,
     onSelect: (id) => handleSelect(id),
     selectedIds,
-    onCopy: async (id) => {
-      try {
-        const d = await api.getClipboardDetail(id);
-        if (d.content_type === 'image') {
-          await api.setClipboardImage(d.content);
-        } else {
-          await api.setClipboardContent(d.content);
-        }
-        api.incrementUseCount(id).catch(() => {});
-        showToast('已复制');
-        api.playSound().catch(() => {});
-      } catch {}
-    },
-    onPaste: async (id) => {
-      try {
-        const d = await api.getClipboardDetail(id);
-        await api.pasteContent(d.content, d.content_type, windowPinned);
-        api.incrementUseCount(id).catch(() => {});
-        api.playSound().catch(() => {});
-      } catch {}
-    },
+    onCopy: actions.copyItem,
+    onPaste: actions.pasteItem,
     onDelete: handleDeleteClipboard,
     onDeleteSelected: handleDeleteSelected,
     onSelectAll: useCallback(() => setSelectedIds(new Set(filteredHistory.map(e => e.id))), [filteredHistory]),
@@ -349,39 +295,12 @@ function AppContent() {
             onContextMenu={handleContextMenu}
             privacyProtection={state.settings.privacy_protection}
             maskOptions={{ prefixVisible: state.settings.privacy_prefix_visible, suffixVisible: state.settings.privacy_suffix_visible, maskEmailDomain: state.settings.privacy_mask_email_domain }}
-            onUpdateTags={async (id, tags) => {
-              await api.updateTags(id, tags);
-              dispatch({ type: 'SET_CLIPBOARD_HISTORY', payload: await api.getHistory(100, 0) });
-            }}
-            onCopy={async (id) => {
-              try {
-                const d = await api.getClipboardDetail(id);
-                if (d.content_type === 'image') {
-                  await api.setClipboardImage(d.content);
-                } else {
-                  await api.setClipboardContent(d.content);
-                }
-                 api.incrementUseCount(id).catch(() => {});
-                 showToast('已复制');
-                 api.playSound().catch(() => {});
-               } catch {}
-             }}
-             onTogglePin={handleTogglePin}
-             onDelete={handleDeleteClipboard}
-             onOpen={async (id) => {
-               try {
-                 const d = await api.getClipboardDetail(id);
-                 await api.openContent(d.content, d.content_type);
-               } catch {}
-             }}
-             onDoubleClick={async (id) => {
-               try {
-                 const d = await api.getClipboardDetail(id);
-                 await api.pasteContent(d.content, d.content_type, windowPinned);
-                 api.incrementUseCount(id).catch(() => {});
-                 api.playSound().catch(() => {});
-               } catch {}
-            }}
+            onUpdateTags={actions.updateTags}
+            onCopy={actions.copyItem}
+            onTogglePin={actions.togglePin}
+            onDelete={handleDeleteClipboard}
+            onOpen={actions.openItem}
+            onDoubleClick={actions.pasteItem}
             endReached={hasActiveFilter ? undefined : loadMore}
           />
         );
@@ -485,14 +404,12 @@ function AppContent() {
       <div className="snap-root">
         <SnapPanel
           items={state.clipboardHistory}
-          onCopy={snapCopy}
-          onPaste={snapPaste}
-          onTogglePin={handleTogglePin}
+          onCopy={actions.snapCopy}
+          onPaste={actions.snapPaste}
+          onTogglePin={actions.togglePin}
           onDelete={handleDeleteClipboard}
           onCollapse={collapseToPill}
           onExitSnap={exitSnap}
-          snapPinned={snapPinned}
-          onToggleSnapPin={() => setSnapPinned(p => !p)}
           privacyProtection={state.settings.privacy_protection}
           maskOptions={{ prefixVisible: state.settings.privacy_prefix_visible, suffixVisible: state.settings.privacy_suffix_visible, maskEmailDomain: state.settings.privacy_mask_email_domain }}
         />
@@ -558,7 +475,7 @@ function AppContent() {
               <input
                 type="text"
                 ref={searchInputRef}
-                placeholder="搜索剪贴板历史..."
+                placeholder="搜索剪贴板..."
                 value={state.searchQuery}
                 onChange={e => dispatch({ type: 'SET_SEARCH_QUERY', payload: e.target.value })}
               />
@@ -571,13 +488,14 @@ function AppContent() {
 
           {state.isLoading ? (
             <div className="loading-skeleton">
-              {Array.from({ length: 8 }).map((_, i) => (
-                <div key={i} className="skeleton-item" style={{ animationDelay: `${i * 0.06}s` }}>
-                  <div className="skeleton-thumb" />
-                  <div className="skeleton-lines">
-                    <div className="skeleton-line" style={{ width: '60%' }} />
-                    <div className="skeleton-line short" style={{ width: '40%' }} />
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="skeleton-item skeleton-pulse" style={{ animationDelay: `${i * 0.08}s` }}>
+                  <div className="skeleton-meta">
+                    <div className="skeleton-meta-dot" />
+                    <div className="skeleton-meta-line" />
                   </div>
+                  <div className="skeleton-preview" style={{ width: `${75 + (i % 3) * 10}%` }} />
+                  <div className="skeleton-preview" />
                 </div>
               ))}
             </div>
@@ -591,12 +509,9 @@ function AppContent() {
             item={detail}
             onClose={() => setSelectedIds(new Set())}
             onDelete={handleDeleteClipboard}
-            onTogglePin={handleTogglePin}
+            onTogglePin={actions.togglePin}
             privacyProtection={state.settings.privacy_protection}
-            onUpdateTags={async (id, tags) => {
-              await api.updateTags(id, tags);
-              dispatch({ type: 'SET_CLIPBOARD_HISTORY', payload: await api.getHistory(100, 0) });
-            }}
+            onUpdateTags={actions.updateTags}
           />
         )}
       </div>
@@ -608,29 +523,18 @@ function AppContent() {
           <div className="ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }}>
             {selectedIds.size <= 1 && <>
               <div className="ctx-item" onClick={async () => {
-                try {
-                  const d = await api.getClipboardDetail(ctxMenu.itemId);
-                  if (d.content_type === 'image') {
-                    await api.setClipboardImage(d.content);
-                  } else {
-                    await api.setClipboardContent(d.content);
-                  }
-                  showToast('已复制');
-                  api.playSound().catch(() => {});
-                } catch {}
+                await actions.copyItem(ctxMenu.itemId);
                 closeContextMenu();
               }}>
                 <ClipboardCopy size={14} className="ctx-icon" /> <span>复制</span>
-                <span className="ck">C</span>
               </div>
               <div className="ctx-div" />
               <div className="ctx-item" onClick={() => {
-                handleTogglePin(ctxMenu.itemId, !isPinned);
+                actions.togglePin(ctxMenu.itemId, !isPinned);
                 showToast(isPinned ? '已取消置顶' : '已置顶');
                 closeContextMenu();
               }}>
                 <Pin size={14} className="ctx-icon" /> <span>{isPinned ? '取消置顶' : '置顶'}</span>
-                <span className="ck">T</span>
               </div>
               <div className="ctx-div" />
             </>}
@@ -643,7 +547,6 @@ function AppContent() {
               closeContextMenu();
             }}>
               <Trash2 size={14} className="ctx-icon" /> <span>{selectedIds.size > 1 ? `删除 ${selectedIds.size} 条` : '删除'}</span>
-              <span className="ck">D</span>
             </div>
           </div>
         </>

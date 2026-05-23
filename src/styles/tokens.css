@@ -1,0 +1,69 @@
+@import "tailwindcss";
+
+/* ====== Design System (tiez-inspired) ====== */
+:root {
+  --accent: #2f6fed;
+  --accent-rgb: 47, 111, 237;
+  --accent-hover: #245dce;
+  --accent-light: rgba(47, 111, 237, 0.10);
+  --accent-sub: rgba(47, 111, 237, 0.08);
+  --bg: #edf2f8;
+  --surface: rgba(255, 255, 255, 0.82);
+  --surface-hover: rgba(255, 255, 255, 0.92);
+  --surface-active: #e8ecf2;
+  --surface-selected: rgba(47, 111, 237, 0.12);
+  --text: #182235;
+  --text-2: #5c6c86;
+  --text-3: #8591a7;
+  --border: rgba(24, 34, 53, 0.10);
+  --border-s: rgba(24, 34, 53, 0.16);
+  --red: #e5484d;
+  --green: #30a46c;
+  --radius: 14px;
+  --radius-sm: 10px;
+  --radius-pill: 9999px;
+  --sidebar-w: 160px;
+  --detail-w: 340px;
+  --font: 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, 'Microsoft YaHei', sans-serif;
+  --font-mono: 'Cascadia Code', 'Consolas', monospace;
+  --shadow-xs: 0 2px 8px rgba(15, 23, 42, 0.06);
+  --shadow-sm: 0 4px 16px rgba(15, 23, 42, 0.08);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.10);
+  --code-bg: #f6f8fa;
+  --code-header-bg: #eef1f5;
+  --code-text: #24292f;
+  --code-text-muted: #656d76;
+  --code-btn-bg: rgba(0,0,0,0.04);
+  --code-btn-hover-bg: rgba(0,0,0,0.08);
+  --code-scrollbar: rgba(0,0,0,0.12);
+}
+
+.dark {
+  --accent: #5b9aff;
+  --accent-rgb: 91, 154, 255;
+  --accent-hover: #4488f0;
+  --accent-light: rgba(91, 154, 255, 0.14);
+  --accent-sub: rgba(91, 154, 255, 0.08);
+  --bg: #0f1117;
+  --surface: rgba(30, 33, 43, 0.88);
+  --surface-hover: rgba(40, 44, 58, 0.92);
+  --surface-active: #333848;
+  --surface-selected: rgba(91, 154, 255, 0.16);
+  --text: #e8ecf2;
+  --text-2: #8b95a8;
+  --text-3: #5c6478;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-s: rgba(255, 255, 255, 0.14);
+  --red: #ff6369;
+  --green: #46c98a;
+  --shadow-xs: 0 2px 8px rgba(0, 0, 0, 0.2);
+  --shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.3);
+  --code-bg: #0d1117;
+  --code-header-bg: #161b22;
+  --code-text: #e6edf3;
+  --code-text-muted: #8b949e;
+  --code-btn-bg: rgba(255,255,255,0.08);
+  --code-btn-hover-bg: rgba(255,255,255,0.15);
+  --code-scrollbar: rgba(255,255,255,0.15);
+}
