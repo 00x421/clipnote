@@ -11,6 +11,7 @@ interface UseKeyboardNavigationOptions {
   onDelete: (id: number) => void;
   onDeleteSelected?: () => void;
   onSelectAll?: () => void;
+  onClearSelection?: () => void;
   onFocusSearch: () => void;
   windowPinned: boolean;
   enabled: boolean;
@@ -27,6 +28,7 @@ export function useKeyboardNavigation({
   onDelete,
   onDeleteSelected,
   onSelectAll,
+  onClearSelection,
   onFocusSearch,
   windowPinned,
   enabled,
@@ -35,12 +37,12 @@ export function useKeyboardNavigation({
   const [focusedIndex, setFocusedIndex] = useState(-1);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const itemsRef = useRef(items);
-  const callbacksRef = useRef({ onSelect, onCopy, onPaste, onDelete, onDeleteSelected, onSelectAll, onFocusSearch, windowPinned });
+  const callbacksRef = useRef({ onSelect, onCopy, onPaste, onDelete, onDeleteSelected, onSelectAll, onClearSelection, onFocusSearch, windowPinned });
   const enabledRef = useRef(enabled);
   const selectedIdsRef = useRef(selectedIds);
 
   itemsRef.current = items;
-  callbacksRef.current = { onSelect, onCopy, onPaste, onDelete, onDeleteSelected, onSelectAll, onFocusSearch, windowPinned };
+  callbacksRef.current = { onSelect, onCopy, onPaste, onDelete, onDeleteSelected, onSelectAll, onClearSelection, onFocusSearch, windowPinned };
   enabledRef.current = enabled;
   selectedIdsRef.current = selectedIds;
 
@@ -167,7 +169,12 @@ export function useKeyboardNavigation({
         }
         case 'Escape': {
           e.preventDefault();
-          appWindow.hide();
+          const sIds = selectedIdsRef.current;
+          if (sIds && sIds.size > 0) {
+            cb.onClearSelection?.();
+          } else {
+            appWindow.hide();
+          }
           break;
         }
         case 'f': {

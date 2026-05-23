@@ -199,3 +199,12 @@ export async function snapRestore(): Promise<void> {
 export async function getScreenInfo(): Promise<{ width: number; height: number }> {
   return invoke('get_screen_info');
 }
+
+// 快捷键
+export async function registerHotkey(hotkey: string): Promise<void> {
+  return invoke('register_hotkey', { hotkey });
+}
+
+export async function testHotkeyAvailable(hotkey: string): Promise<boolean> {
+  return invoke('test_hotkey_available', { hotkey });
+}

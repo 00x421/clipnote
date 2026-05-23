@@ -1,11 +1,9 @@
 import { useState, useMemo, type RefObject } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
-import { Image, Link2, Video, Music, Palette, Code2, File, Mail, Phone, FileText, MoreHorizontal, Pin, Eye, EyeOff, ClipboardCopy, Star, Trash2, ClipboardList as ClipboardListIcon } from 'lucide-react';
+import { Pin, Eye, EyeOff, ClipboardCopy, Star, Trash2, ExternalLink, ClipboardList as ClipboardListIcon } from 'lucide-react';
 import type { ClipboardEntry } from '../types';
-import AppIcon from './AppIcon';
-import { useImageSrc } from '../hooks/useImageCache';
 import { isSensitiveEntry, formatSensitivePreview, type MaskOptions } from '../utils/privacyMask';
-import RichTextThumbnail from './RichTextThumbnail';
+import AppIcon from './AppIcon';
 
 interface ClipboardListProps {
   items: ClipboardEntry[];
@@ -18,6 +16,7 @@ interface ClipboardListProps {
   onCopy?: (id: number) => void;
   onTogglePin?: (id: number, pinned: boolean) => void;
   onDelete?: (id: number) => void;
+  onOpen?: (id: number) => void;
   onDoubleClick?: (id: number) => void;
   endReached?: () => void;
   privacyProtection?: boolean;
@@ -39,57 +38,6 @@ function formatTime(ts: number): string {
   if (day < 7) return `${day}天前`;
   const d = new Date(ts);
   return `${d.getMonth() + 1}/${d.getDate()}`;
-}
-
-function TypeThumb({ item }: { item: ClipboardEntry }) {
-  const imageSrc = useImageSrc(item.content_type === 'image' ? item.content : null);
-
-  if (item.content_type === 'image' && imageSrc) {
-    return <img src={imageSrc} alt="" style={{ width: 28, height: 28, objectFit: 'cover', borderRadius: 4 }} />;
-  }
-
-  if (item.content_type === 'url' && item.favicon_url) {
-    return (
-      <img
-        src={item.favicon_url}
-        alt=""
-        style={{ width: 16, height: 16, objectFit: 'contain', borderRadius: 2 }}
-        onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
-      />
-    );
-  }
-
-  if (item.content_type === 'color') {
-    return (
-      <span style={{
-        display: 'inline-block',
-        width: 20, height: 20,
-        borderRadius: '50%',
-        background: item.content || item.preview,
-        border: '2px solid var(--border)',
-      }} />
-    );
-  }
-
-  if (item.content_type === 'rich_text' && item.html_content) {
-    return <RichTextThumbnail html={item.html_content} />;
-  }
-
-  const icons: Record<string, React.ReactNode> = {
-    image: <Image size={16} />,
-    url: <Link2 size={16} />,
-    video: <Video size={16} />,
-    audio: <Music size={16} />,
-    color: <Palette size={16} />,
-    code: <Code2 size={16} />,
-    file: <File size={16} />,
-    email: <Mail size={16} />,
-    phone: <Phone size={16} />,
-    rich_text: <FileText size={16} />,
-    other: <MoreHorizontal size={16} />,
-  };
-
-  return <>{icons[item.content_type] || <FileText size={16} />}</>;
 }
 
 function getAppShort(app: string): string {
@@ -139,7 +87,7 @@ function TagRow({ item, onUpdateTags }: { item: ClipboardEntry; onUpdateTags?: (
   );
 }
 
-export default function ClipboardList({ items, selectedIds, focusedIndex, virtuosoRef, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onDoubleClick, endReached, privacyProtection, maskOptions }: ClipboardListProps) {
+export default function ClipboardList({ items, selectedIds, focusedIndex, virtuosoRef, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onOpen, onDoubleClick, endReached, privacyProtection, maskOptions }: ClipboardListProps) {
   const [revealedIds, setRevealedIds] = useState<Set<number>>(new Set());
 
   const toggleReveal = (id: number) => {
@@ -182,8 +130,9 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
   if (items.length === 0) {
     return (
       <div className="empty-state">
-        <ClipboardListIcon size={48} strokeWidth={1.2} />
-        <p>没有找到匹配的记录</p>
+        <ClipboardListIcon size={36} strokeWidth={1.2} />
+        <p>没有匹配的记录</p>
+        <span className="empty-sub">试试其他筛选条件</span>
       </div>
     );
   }
@@ -220,45 +169,42 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
             onDoubleClick={() => onDoubleClick?.(entry.id)}
             onContextMenu={e => onContextMenu?.(e, entry.id)}
           >
-            <div className="thumb"><TypeThumb item={entry} /></div>
-            <div className="info">
-              <div className="clip-top">
-                <span className="clip-name">
-                  {privacyProtection && (entry.is_sensitive || isSensitiveEntry(entry.tags)) && !revealedIds.has(entry.id)
-                    ? formatSensitivePreview(entry.preview, entry.content_type, maskOptions)
-                    : (entry.content_type === 'url' && entry.link_title) || entry.preview}
-                </span>
-                {selectedIds.size <= 1 && <div className="clip-acts">
-                  <button className="act-btn" title="复制" onClick={e => { e.stopPropagation(); onCopy?.(entry.id); }}>
-                    <ClipboardCopy size={14} />
+            <div className="clip-meta-bar">
+              <div className="clip-meta-left">
+                {entry.is_pinned && <Pin size={10} className="pin-indicator" />}
+                <AppIcon app={entry.source_app} size={13} />
+                <span className="clip-source">{getAppShort(entry.source_app)}</span>
+                <span className="clip-dot">·</span>
+                <span className="clip-time">{formatTime(entry.timestamp)}</span>
+              </div>
+              <div className="clip-acts">
+                {privacyProtection && (entry.is_sensitive || isSensitiveEntry(entry.tags)) && (
+                  <button className="act-btn" title={revealedIds.has(entry.id) ? '隐藏' : '显示'} onClick={e => { e.stopPropagation(); toggleReveal(entry.id); }}>
+                    {revealedIds.has(entry.id) ? <EyeOff size={12} /> : <Eye size={12} />}
                   </button>
-                  <button className={`act-btn ${entry.is_pinned ? 'active' : ''}`} title={entry.is_pinned ? '取消置顶' : '置顶'} onClick={e => { e.stopPropagation(); onTogglePin?.(entry.id, !entry.is_pinned); }}>
-                    <Star size={14} />
+                )}
+                {selectedIds.size <= 1 && <>
+                  <button className="act-btn" title="打开" onClick={e => { e.stopPropagation(); onOpen?.(entry.id); }}>
+                    <ExternalLink size={12} />
+                  </button>
+                  <button className="act-btn" title="复制" onClick={e => { e.stopPropagation(); onCopy?.(entry.id); }}>
+                    <ClipboardCopy size={12} />
+                  </button>
+                  <button className={`act-btn pin-btn ${entry.is_pinned ? 'active' : ''}`} title={entry.is_pinned ? '取消置顶' : '置顶'} onClick={e => { e.stopPropagation(); onTogglePin?.(entry.id, !entry.is_pinned); }}>
+                    <Star size={12} />
                   </button>
                   <button className="act-btn" title="删除" onClick={e => { e.stopPropagation(); onDelete?.(entry.id); }}>
-                    <Trash2 size={14} />
+                    <Trash2 size={12} />
                   </button>
-                </div>}
+                </>}
               </div>
-              <div className="clip-meta">
-                <AppIcon app={entry.source_app} size={10} />
-                <span>{getAppShort(entry.source_app)}</span>
-                <span>·</span>
-                <span>{formatTime(entry.timestamp)}</span>
-                {entry.is_pinned && <span className="pin-badge"><Pin size={10} /></span>}
-                {privacyProtection && (entry.is_sensitive || isSensitiveEntry(entry.tags)) && (
-                  <span
-                    className="reveal-btn"
-                    style={{ cursor: 'pointer', fontSize: 10, opacity: 0.6, marginLeft: 4 }}
-                    onClick={e => { e.stopPropagation(); toggleReveal(entry.id); }}
-                    title={revealedIds.has(entry.id) ? '隐藏' : '显示'}
-                  >
-                    {revealedIds.has(entry.id) ? <EyeOff size={10} /> : <Eye size={10} />}
-                  </span>
-                )}
-              </div>
-              <TagRow item={entry} onUpdateTags={onUpdateTags} />
             </div>
+            <div className="clip-preview">
+              {privacyProtection && (entry.is_sensitive || isSensitiveEntry(entry.tags)) && !revealedIds.has(entry.id)
+                ? formatSensitivePreview(entry.preview, entry.content_type, maskOptions)
+                : (entry.content_type === 'url' && entry.link_title) || entry.preview}
+            </div>
+            <TagRow item={entry} onUpdateTags={onUpdateTags} />
           </div>
         );
       }}

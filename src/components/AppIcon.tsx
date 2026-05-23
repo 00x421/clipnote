@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
+import { Monitor } from 'lucide-react';
 import { getAppIconPath } from '../hooks/useApi';
 
 const cache = new Map<string, string | null>();
@@ -10,9 +11,13 @@ function getAppColor(app: string): string {
     'Code': '#007acc', 'WeChat': '#07c160', 'explorer': '#dcb67a',
     'WindowsTerminal': '#4ec9b0', 'cmd': '#4ec9b0', 'Telegram': '#29b6f6',
     'Discord': '#5865f2', 'notepad': '#6b7280', 'EXCEL': '#217346',
-    'WINWORD': '#2b579a', 'POWERPNT': '#d24726',
+    'WINWORD': '#2b579a', 'POWERPNT': '#d24726', 'System': '#6366f1',
   };
-  return colors[app] || '#999';
+  if (colors[app]) return colors[app];
+  let hash = 0;
+  for (let i = 0; i < app.length; i++) hash = app.charCodeAt(i) + ((hash << 5) - hash);
+  const hue = ((hash % 360) + 360) % 360;
+  return `hsl(${hue}, 55%, 50%)`;
 }
 
 export default function AppIcon({ app, size = 20 }: { app: string; size?: number }) {
@@ -32,14 +37,21 @@ export default function AppIcon({ app, size = 20 }: { app: string; size?: number
   }, [app]);
 
   if (failed || !iconSrc) {
+    if (app === 'System') {
+      return <Monitor size={size} style={{ flexShrink: 0, color: '#6366f1' }} />;
+    }
     return (
       <span
         style={{
-          width: size, height: size, borderRadius: 3,
+          width: size, height: size, borderRadius: '50%',
           background: getAppColor(app), flexShrink: 0,
-          display: 'inline-block',
+          display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+          color: '#fff', fontWeight: 600, fontSize: size * 0.55,
+          lineHeight: '1', fontFamily: 'var(--font)',
         }}
-      />
+      >
+        {app.charAt(0).toUpperCase()}
+      </span>
     );
   }
 
