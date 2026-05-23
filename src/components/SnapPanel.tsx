@@ -22,18 +22,7 @@ import UrlPreview from './UrlPreview';
 import { isSensitiveEntry, formatSensitivePreview, type MaskOptions } from '../utils/privacyMask';
 import * as api from '../hooks/useApi';
 
-function formatTime(ts: number): string {
-  const diff = Date.now() - ts;
-  const min = Math.floor(diff / 60000);
-  const hr = Math.floor(diff / 3600000);
-  const day = Math.floor(diff / 86400000);
-  if (min < 1) return '刚刚';
-  if (min < 60) return `${min}分钟前`;
-  if (hr < 24) return `${hr}小时前`;
-  if (day < 7) return `${day}天前`;
-  const d = new Date(ts);
-  return `${d.getMonth() + 1}/${d.getDate()}`;
-}
+import { formatTime } from '../utils/format';
 
 const TYPE_LABELS: Record<string, string> = {
   text: '文本',
@@ -67,8 +56,6 @@ interface SnapPanelProps {
   onDelete: (id: number) => void;
   onCollapse: () => void;
   onExitSnap: () => void;
-  snapPinned: boolean;
-  onToggleSnapPin: () => void;
   privacyProtection?: boolean;
   maskOptions?: MaskOptions;
 }
@@ -81,14 +68,13 @@ export default function SnapPanel({
   onDelete,
   onCollapse,
   onExitSnap,
-  snapPinned,
-  onToggleSnapPin,
   privacyProtection,
   maskOptions,
 }: SnapPanelProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState('all');
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [snapPinned, setSnapPinned] = useState(false);
   const autoHideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const filteredItems = useMemo(() => {
@@ -158,7 +144,7 @@ export default function SnapPanel({
         <div className="snap-controls">
           <button
             className={`snap-ctrl-btn${snapPinned ? ' active' : ''}`}
-            onClick={onToggleSnapPin}
+            onClick={() => setSnapPinned(p => !p)}
             title={snapPinned ? '取消固定' : '固定面板'}
           >
             <Pin size={14} fill={snapPinned ? 'currentColor' : 'none'} />

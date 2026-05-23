@@ -189,9 +189,11 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
             <div className="setting-label">全局快捷键</div>
             <div className="setting-sublabel">呼出窗口的快捷键</div>
           </div>
-          <HotkeyRecorder hotkey={settings.hotkey} onUpdateSetting={onUpdateSetting} onError={setHotkeyError} />
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
+            <HotkeyRecorder hotkey={settings.hotkey} onUpdateSetting={onUpdateSetting} onError={setHotkeyError} />
+            {hotkeyError && <div className="hotkey-error">{hotkeyError}</div>}
+          </div>
         </div>
-        {hotkeyError && <div className="hotkey-error">{hotkeyError}</div>}
         <div className="setting-row">
           <div>
             <div className="setting-label">贴靠模式</div>

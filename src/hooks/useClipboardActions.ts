@@ -1,0 +1,90 @@
+import { useCallback } from 'react';
+import type { ClipboardEntry } from '../types';
+import * as api from './useApi';
+
+interface UseClipboardActionsParams {
+  dispatch: React.Dispatch<any>;
+  showToast: (msg: string) => void;
+  windowPinned: boolean;
+}
+
+export function useClipboardActions({ dispatch, showToast, windowPinned }: UseClipboardActionsParams) {
+  const copyItem = useCallback(async (id: number) => {
+    try {
+      const d = await api.getClipboardDetail(id);
+      if (d.content_type === 'image') {
+        await api.setClipboardImage(d.content);
+      } else {
+        await api.setClipboardContent(d.content);
+      }
+      api.incrementUseCount(id).catch(() => {});
+      showToast('已复制');
+      api.playSound().catch(() => {});
+    } catch {}
+  }, [showToast]);
+
+  const pasteItem = useCallback(async (id: number) => {
+    try {
+      const d = await api.getClipboardDetail(id);
+      await api.pasteContent(d.content, d.content_type, windowPinned);
+      api.incrementUseCount(id).catch(() => {});
+      api.playSound().catch(() => {});
+    } catch {}
+  }, [windowPinned]);
+
+  const openItem = useCallback(async (id: number) => {
+    try {
+      const d = await api.getClipboardDetail(id);
+      await api.openContent(d.content, d.content_type);
+    } catch {}
+  }, []);
+
+  const togglePin = useCallback(async (id: number, pinned: boolean) => {
+    await api.togglePin(id, pinned);
+    const entries: ClipboardEntry[] = await api.getHistory(100, 0);
+    dispatch({
+      type: 'SET_CLIPBOARD_HISTORY',
+      payload: entries,
+    });
+  }, [dispatch]);
+
+  const updateTags = useCallback(async (id: number, tags: string[]) => {
+    await api.updateTags(id, tags);
+    const entries: ClipboardEntry[] = await api.getHistory(100, 0);
+    dispatch({ type: 'SET_CLIPBOARD_HISTORY', payload: entries });
+  }, [dispatch]);
+
+  const snapCopy = useCallback(async (id: number) => {
+    try {
+      const d = await api.getClipboardDetail(id);
+      if (d.content_type === 'image') await api.setClipboardImage(d.content);
+      else await api.setClipboardContent(d.content);
+      api.incrementUseCount(id).catch(() => {});
+      showToast('已复制');
+      api.playSound().catch(() => {});
+    } catch {}
+  }, [showToast]);
+
+  const snapPaste = useCallback(async (id: number) => {
+    try {
+      const d = await api.getClipboardDetail(id);
+      await api.pasteContent(d.content, d.content_type, false);
+      api.incrementUseCount(id).catch(() => {});
+      api.playSound().catch(() => {});
+    } catch {}
+  }, []);
+
+  const deleteItem = useCallback(async (id: number) => {
+    await api.deleteClipboard(id);
+    dispatch({ type: 'DELETE_CLIPBOARD_ENTRY', payload: id });
+  }, [dispatch]);
+
+  const deleteSelected = useCallback(async (ids: number[]) => {
+    if (ids.length === 0) return;
+    await Promise.all(ids.map(id => api.deleteClipboard(id)));
+    dispatch({ type: 'DELETE_CLIPBOARD_ENTRIES', payload: ids });
+    showToast(`已删除 ${ids.length} 条记录`);
+  }, [dispatch, showToast]);
+
+  return { copyItem, pasteItem, openItem, togglePin, updateTags, snapCopy, snapPaste, deleteItem, deleteSelected };
+}
