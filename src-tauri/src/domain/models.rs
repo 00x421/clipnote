@@ -38,6 +38,8 @@ pub struct ClipboardEntry {
     pub link_title: String,
     #[serde(default)]
     pub favicon_url: String,
+    #[serde(default)]
+    pub created_at: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -65,6 +67,8 @@ pub struct ClipboardDetail {
     pub link_title: String,
     #[serde(default)]
     pub favicon_url: String,
+    #[serde(default)]
+    pub created_at: i64,
 }
 
 #[derive(Debug, Deserialize)]

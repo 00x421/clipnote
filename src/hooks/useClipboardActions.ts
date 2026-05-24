@@ -8,6 +8,16 @@ interface UseClipboardActionsParams {
   windowPinned: boolean;
 }
 
+function bumpUseCount(historyRef: React.MutableRefObject<ClipboardEntry[]>, dispatch: React.Dispatch<any>, id: number) {
+  const entry = historyRef.current.find(e => e.id === id);
+  if (entry) {
+    dispatch({
+      type: 'UPDATE_CLIPBOARD_ENTRY',
+      payload: { ...entry, use_count: entry.use_count + 1 },
+    });
+  }
+}
+
 export function useClipboardActions({ dispatch, showToast, windowPinned }: UseClipboardActionsParams) {
   const historyRef = useRef<ClipboardEntry[]>([]);
 
@@ -20,19 +30,21 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
         await api.setClipboardContent(d.content);
       }
       api.incrementUseCount(id).catch(() => {});
+      bumpUseCount(historyRef, dispatch, id);
       showToast('已复制');
       api.playSound().catch(() => {});
     } catch {}
-  }, [showToast]);
+  }, [showToast, dispatch]);
 
   const pasteItem = useCallback(async (id: number) => {
     try {
       const d = await api.getClipboardDetail(id);
       await api.pasteContent(d.content, d.content_type, windowPinned);
       api.incrementUseCount(id).catch(() => {});
+      bumpUseCount(historyRef, dispatch, id);
       api.playSound().catch(() => {});
     } catch {}
-  }, [windowPinned]);
+  }, [windowPinned, dispatch]);
 
   const openItem = useCallback(async (id: number) => {
     try {
@@ -63,19 +75,21 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
       if (d.content_type === 'image') await api.setClipboardImage(d.content);
       else await api.setClipboardContent(d.content);
       api.incrementUseCount(id).catch(() => {});
+      bumpUseCount(historyRef, dispatch, id);
       showToast('已复制');
       api.playSound().catch(() => {});
     } catch {}
-  }, [showToast]);
+  }, [showToast, dispatch]);
 
   const snapPaste = useCallback(async (id: number) => {
     try {
       const d = await api.getClipboardDetail(id);
       await api.pasteContent(d.content, d.content_type, false);
       api.incrementUseCount(id).catch(() => {});
+      bumpUseCount(historyRef, dispatch, id);
       api.playSound().catch(() => {});
     } catch {}
-  }, []);
+  }, [dispatch]);
 
   const deleteItem = useCallback(async (id: number) => {
     await api.deleteClipboard(id);

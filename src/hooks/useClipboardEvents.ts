@@ -10,11 +10,10 @@ interface UseClipboardEventsOptions {
 
 export function useClipboardEvents({ onNewEntry, onLinkMetadataUpdated }: UseClipboardEventsOptions) {
   useEffect(() => {
-    const unlisten = listen<{ content: string; content_type: string; source_app: string; preview: string }>(
+    const unlisten = listen<{ id: number; content: string; content_type: string; source_app: string; preview: string }>(
       'clipboard-change', async (event) => {
         try {
-          const id = await api.addClipboard(event.payload.content, event.payload.content_type, event.payload.source_app, event.payload.preview);
-          const entry = await api.getClipboardDetail(id);
+          const entry = await api.getClipboardDetail(event.payload.id);
           onNewEntry({
             id: entry.id,
             content: entry.content,

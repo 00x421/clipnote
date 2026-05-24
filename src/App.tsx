@@ -4,7 +4,6 @@ import { MapPin, Settings, Minus, Square, X, ClipboardCopy, Pin, Trash2, Check, 
 import { AppProvider, useAppState } from './store/AppContext';
 import Sidebar from './components/Sidebar';
 import ClipboardList from './components/ClipboardList';
-import DetailPanel from './components/DetailPanel';
 import SnippetList from './components/SnippetList';
 import FileList from './components/FileList';
 import TagManager from './components/TagManager';
@@ -20,7 +19,7 @@ import { useKeyboardNavigation } from './hooks/useKeyboardNavigation';
 import { useSnapShortcut } from './hooks/useSnapShortcut';
 import { useToast } from './hooks/useToast';
 import { useClipboardActions } from './hooks/useClipboardActions';
-import type { ClipboardDetail, ClipboardEntry } from './types';
+import type { ClipboardEntry } from './types';
 
 const appWindow = getCurrentWindow();
 
@@ -30,12 +29,8 @@ function AppContent() {
   const [contentTypeFilter, setContentTypeFilter] = useState('');
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; itemId: number } | null>(null);
   const [windowPinned, setWindowPinned] = useState(false);
-  const [detail, setDetail] = useState<ClipboardDetail | null>(null);
   const { text: toastText, visible: toastVisible, show: showToast } = useToast();
   const [shown, setShown] = useState(false);
-  const detailLoadingRef = useRef<number | null>(null);
-
-  const selectedId = selectedIds.size === 1 ? [...selectedIds][0] : undefined;
 
   useThemeApply(state.settings.theme, state.settings.style, state.settings.surface_opacity);
 
@@ -176,26 +171,10 @@ function AppContent() {
     actions.syncHistory(state.clipboardHistory);
   }, [state.clipboardHistory, actions]);
 
-  useEffect(() => {
-    if (!selectedId) {
-      setDetail(null);
-      return;
-    }
-    let cancelled = false;
-    detailLoadingRef.current = selectedId;
-    api.getClipboardDetail(selectedId).then(d => {
-      if (!cancelled && detailLoadingRef.current === selectedId) {
-        setDetail(d);
-      }
-    }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [selectedId]);
-
   const handleDeleteClipboard = async (id: number) => {
     const list = filteredHistory;
     const idx = list.findIndex(e => e.id === id);
     await actions.deleteItem(id);
-    setDetail(null);
     setSelectedIds(prev => {
       const next = new Set(prev);
       next.delete(id);
@@ -214,7 +193,6 @@ function AppContent() {
     if (ids.length === 0) return;
     await actions.deleteSelected(ids);
     setSelectedIds(new Set());
-    setDetail(null);
   }, [selectedIds, actions]);
 
   const handleUpdateSetting = async (key: string, value: string) => {
@@ -487,16 +465,6 @@ function AppContent() {
             renderContent()
           )}
         </div>
-
-        {state.activeTab === 'history' && detail && (
-          <DetailPanel
-            item={detail}
-            onClose={() => setSelectedIds(new Set())}
-            onDelete={handleDeleteClipboard}
-            onTogglePin={actions.togglePin}
-            onUpdateTags={actions.updateTags}
-          />
-        )}
       </div>
 
       {/* Context Menu */}

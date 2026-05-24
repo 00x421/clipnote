@@ -9,12 +9,6 @@ export async function getClipboardDetail(id: number): Promise<ClipboardDetail> {
   return invoke('get_clipboard_detail', { id });
 }
 
-export async function addClipboard(content: string, contentType: string, sourceApp: string, preview: string): Promise<number> {
-  return invoke('add_clipboard', {
-    request: { content, content_type: contentType, source_app: sourceApp, preview }
-  });
-}
-
 export async function deleteClipboard(id: number): Promise<void> {
   return invoke('delete_clipboard', { id });
 }

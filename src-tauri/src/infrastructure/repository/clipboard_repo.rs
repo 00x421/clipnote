@@ -67,6 +67,7 @@ impl ClipboardRepo {
             html_content,
             link_title: row.get(13).unwrap_or_default(),
             favicon_url: row.get(14).unwrap_or_default(),
+            created_at: row.get(15).unwrap_or_else(|_| row.get::<_, i64>(4).unwrap_or(0)),
         })
     }
 
@@ -104,6 +105,7 @@ impl ClipboardRepo {
             html_content,
             link_title: row.get(13).unwrap_or_default(),
             favicon_url: row.get(14).unwrap_or_default(),
+            created_at: row.get(15).unwrap_or_else(|_| row.get::<_, i64>(4).unwrap_or(0)),
         })
     }
 
@@ -142,7 +144,7 @@ impl ClipboardRepo {
         };
 
         let query = format!(
-            "SELECT id, content, content_type, source_app, timestamp, preview, content_hash, tags, is_pinned, use_count, rich_content, is_sensitive, html_content, link_title, favicon_url
+            "SELECT id, content, content_type, source_app, timestamp, preview, content_hash, tags, is_pinned, use_count, rich_content, is_sensitive, html_content, link_title, favicon_url, created_at
              FROM clipboard_history
              {} ORDER BY is_pinned DESC, timestamp DESC
              LIMIT ?{} OFFSET ?{}",
@@ -210,8 +212,8 @@ impl ClipboardRepo {
         let sensitive = if request.is_sensitive.unwrap_or(false) { 1 } else { 0 };
 
         conn.execute(
-            "INSERT INTO clipboard_history (content, content_type, source_app, timestamp, preview, content_hash, tags, is_pinned, use_count, rich_content, is_sensitive, html_content)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, 1, ?8, ?9, ?10)",
+            "INSERT INTO clipboard_history (content, content_type, source_app, timestamp, preview, content_hash, tags, is_pinned, use_count, rich_content, is_sensitive, html_content, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, 1, ?8, ?9, ?10, ?4)",
             params![
                 final_content,
                 request.content_type,
@@ -427,8 +429,8 @@ impl ClipboardRepo {
     pub fn increment_use_count(&self, id: i64) -> Result<(), String> {
         let conn = self.db.lock().map_err(|e| e.to_string())?;
         conn.execute(
-            "UPDATE clipboard_history SET use_count = use_count + 1 WHERE id = ?1",
-            params![id],
+            "UPDATE clipboard_history SET use_count = use_count + 1, timestamp = ?1 WHERE id = ?2",
+            params![now_timestamp(), id],
         )
         .map_err(|e| e.to_string())?;
         Ok(())
@@ -437,7 +439,7 @@ impl ClipboardRepo {
     pub fn get_clipboard_detail(&self, id: i64) -> Result<ClipboardDetail, String> {
         let conn = self.db.lock().map_err(|e| e.to_string())?;
         let result = conn.query_row(
-            "SELECT id, content, content_type, source_app, timestamp, preview, content_hash, tags, is_pinned, use_count, rich_content, is_sensitive, html_content, link_title, favicon_url
+            "SELECT id, content, content_type, source_app, timestamp, preview, content_hash, tags, is_pinned, use_count, rich_content, is_sensitive, html_content, link_title, favicon_url, created_at
              FROM clipboard_history WHERE id = ?1",
             params![id],
             |row| self.row_to_detail(row),

@@ -1,6 +1,5 @@
 use crate::AppState;
-use crate::domain::models::{ClipboardEntry, ClipboardDetail, AddClipboardRequest};
-use tauri::Emitter;
+use crate::domain::models::{ClipboardEntry, ClipboardDetail};
 
 #[tauri::command]
 pub fn get_history(
@@ -18,30 +17,6 @@ pub fn get_history(
         source_app.as_deref(),
         pinned_only.unwrap_or(false),
     )
-}
-
-#[tauri::command]
-pub fn add_clipboard(
-    state: tauri::State<AppState>,
-    app_handle: tauri::AppHandle,
-    request: AddClipboardRequest,
-) -> Result<i64, String> {
-    let id = state.clipboard_repo.add_clipboard(&request)?;
-
-    // Background fetch link metadata for URL entries
-    if request.content_type == "url" && !request.content.is_empty() {
-        let db = state.db.clone();
-        let url = request.content.clone();
-        let app = app_handle.clone();
-        let entry_id = id;
-        tauri::async_runtime::spawn(async move {
-            crate::commands::url_preview::fetch_and_store_metadata(entry_id, url, db).await;
-            // Notify frontend that metadata is ready
-            let _ = app.emit("link-metadata-updated", entry_id);
-        });
-    }
-
-    Ok(id)
 }
 
 #[tauri::command]

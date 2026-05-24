@@ -1,5 +1,5 @@
 use log::error;
-use tauri::{Manager, AppHandle};
+use tauri::{Manager, AppHandle, Emitter};
 
 use crate::AppState;
 use crate::domain::models::AddClipboardRequest;
@@ -34,6 +34,18 @@ pub fn persist(app: &AppHandle, validated: &ValidatedContent) -> Option<Persiste
 
     match state.clipboard_repo.add_clipboard(&request) {
         Ok(id) => {
+            // Background fetch link metadata for URL entries
+            if validated.content_type == "url" && !validated.content.is_empty() {
+                let db = state.db.clone();
+                let url = validated.content.clone();
+                let entry_id = id;
+                let app_handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    crate::commands::url_preview::fetch_and_store_metadata(entry_id, url, db).await;
+                    let _ = app_handle.emit("link-metadata-updated", entry_id);
+                });
+            }
+
             Some(PersistedContent {
                 id,
                 content: validated.content.clone(),

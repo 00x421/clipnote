@@ -15,6 +15,7 @@ export interface ClipboardEntry {
   html_content?: string;
   link_title?: string;
   favicon_url?: string;
+  created_at?: number;
 }
 
 export interface ClipboardDetail {
@@ -34,6 +35,7 @@ export interface ClipboardDetail {
   html_content?: string;
   link_title?: string;
   favicon_url?: string;
+  created_at?: number;
 }
 
 export interface SnippetGroup {
