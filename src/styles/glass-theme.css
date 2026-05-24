@@ -90,20 +90,20 @@
    ================================================================= */
 [data-style="mica"].dark,
 [data-style="acrylic"].dark {
-  --accent: #5b9aff; --accent-rgb: 91, 154, 255; --accent-hover: #4488f0;
-  --accent-light: rgba(10,132,255,0.15); --accent-sub: rgba(10,132,255,0.08);
+  --accent: #8899b4; --accent-rgb: 136, 153, 180; --accent-hover: #8899b4;
+  --accent-light: rgba(136,153,180,0.15); --accent-sub: rgba(136,153,180,0.08);
   --bg: #1e1e1e;
   --surface-hover: rgba(255,255,255,0.1); --surface-active: rgba(255,255,255,0.14);
-  --surface-selected: rgba(10,132,255,0.15);
+  --surface-selected: rgba(136,153,180,0.15);
   --text: rgba(255,255,255,0.92); --text-2: rgba(255,255,255,0.55); --text-3: rgba(255,255,255,0.3);
-  --red: #ff453a; --green: #30d158;
+  --red: #e06058; --green: #6db87e;
   --code-text: #e6edf3; --code-text-muted: #8b949e;
   --g-text-label: rgba(255,255,255,0.3);
   --g-divider: rgba(255,255,255,0.06);
   --g-border-rule: rgba(255,255,255,0.06);
   --g-overlay-bg: rgba(0,0,0,0.35);
   --g-empty-opacity: 0.3;
-  --g-item-selected-bg: rgba(10,132,255,0.10);
+  --g-item-selected-bg: rgba(var(--accent-rgb),0.10);
   --g-toggle-off: rgba(255,255,255,0.08);
 }
 
@@ -123,16 +123,16 @@
   --g-panel-border: rgba(255,255,255,0.05);
   --g-panel-shadow: 0 4px 12px rgba(0,0,0,0.08);
   --g-input-bg: rgba(255,255,255,0.08); --g-input-border: rgba(255,255,255,0.06);
-  --g-input-focus-shadow: 0 0 0 2px rgba(10,132,255,0.06);
+  --g-input-focus-shadow: 0 0 0 2px rgba(var(--accent-rgb),0.06);
   --g-button-bg: rgba(255,255,255,0.04); --g-button-border: rgba(255,255,255,0.06);
   --g-button-shadow: 0 2px 8px rgba(0,0,0,0.10);
   --g-button-hover-bg: rgba(255,255,255,0.08); --g-button-hover-shadow: 0 6px 16px rgba(0,0,0,0.14);
   --g-card-bg: rgba(255,255,255,0.02); --g-card-border: rgba(255,255,255,0.03);
   --g-card-hover-bg: rgba(255,255,255,0.04); --g-card-hover-shadow: 0 4px 12px rgba(0,0,0,0.12);
-  --g-card-selected-bg: rgba(10,132,255,0.06); --g-card-selected-border: rgba(10,132,255,0.12);
-  --g-card-selected-shadow: 0 8px 20px rgba(10,132,255,0.12);
+  --g-card-selected-bg: rgba(var(--accent-rgb),0.06); --g-card-selected-border: rgba(var(--accent-rgb),0.12);
+  --g-card-selected-shadow: 0 8px 20px rgba(var(--accent-rgb),0.12);
   --g-search-bg: rgba(255,255,255,0.03); --g-search-border: rgba(255,255,255,0.04);
-  --g-search-focus-shadow: 0 0 0 2px rgba(10,132,255,0.06);
+  --g-search-focus-shadow: 0 0 0 2px rgba(var(--accent-rgb),0.06);
   --g-tag-bg: rgba(var(--accent-rgb),0.10); --g-tag-shadow: none;
   --g-ctx-bg: rgba(32,32,32,0.96); --g-ctx-border: rgba(255,255,255,0.06);
   --g-ctx-shadow: 0 8px 24px rgba(0,0,0,0.4);
@@ -177,16 +177,16 @@
   --g-panel-border: rgba(255,255,255,0.14);
   --g-panel-shadow: 0 12px 32px rgba(0,0,0,0.25);
   --g-input-bg: rgba(255,255,255,0.10); --g-input-border: rgba(255,255,255,0.18);
-  --g-input-focus-shadow: 0 0 0 3px rgba(10,132,255,0.16);
+  --g-input-focus-shadow: 0 0 0 3px rgba(var(--accent-rgb),0.16);
   --g-button-bg: rgba(255,255,255,0.08); --g-button-border: rgba(255,255,255,0.16);
   --g-button-shadow: 0 6px 18px rgba(0,0,0,0.30);
   --g-button-hover-bg: rgba(255,255,255,0.16); --g-button-hover-shadow: 0 12px 28px rgba(0,0,0,0.35);
   --g-card-bg: rgba(255,255,255,0.06); --g-card-border: rgba(255,255,255,0.12);
   --g-card-hover-bg: rgba(255,255,255,0.10); --g-card-hover-shadow: 0 12px 32px rgba(0,0,0,0.30);
-  --g-card-selected-bg: rgba(10,132,255,0.12); --g-card-selected-border: rgba(10,132,255,0.28);
-  --g-card-selected-shadow: 0 16px 36px rgba(10,132,255,0.22);
+  --g-card-selected-bg: rgba(var(--accent-rgb),0.12); --g-card-selected-border: rgba(var(--accent-rgb),0.28);
+  --g-card-selected-shadow: 0 16px 36px rgba(var(--accent-rgb),0.22);
   --g-search-bg: rgba(255,255,255,0.06); --g-search-border: rgba(255,255,255,0.14);
-  --g-search-focus-shadow: 0 0 0 3px rgba(10,132,255,0.16);
+  --g-search-focus-shadow: 0 0 0 3px rgba(var(--accent-rgb),0.16);
   --g-tag-bg: rgba(var(--accent-rgb),0.18); --g-tag-shadow: 0 0 12px rgba(var(--accent-rgb),0.20);
   --g-ctx-bg: rgba(28,28,40,0.65); --g-ctx-border: rgba(255,255,255,0.14);
   --g-ctx-shadow: 0 12px 40px rgba(0,0,0,0.55);
@@ -213,8 +213,8 @@
 [data-style="acrylic"].dark #root::before {
   content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
   background:
-    radial-gradient(140% 120% at 0% 0%, rgba(91,154,255,0.08) 0%, rgba(255,255,255,0.02) 55%, transparent 100%),
-    radial-gradient(100% 100% at 100% 100%, rgba(168,85,247,0.05) 0%, transparent 60%),
+    radial-gradient(140% 120% at 0% 0%, rgba(136,153,180,0.08) 0%, rgba(255,255,255,0.02) 55%, transparent 100%),
+    radial-gradient(100% 100% at 100% 100%, rgba(var(--accent-rgb),0.05) 0%, transparent 60%),
     linear-gradient(160deg, rgba(255,255,255,0.05) 0%, rgba(255,255,255,0.01) 100%);
 }
 /* Acrylic dark: SVG noise texture */
@@ -239,16 +239,16 @@
   --g-panel-bg: rgba(255,255,255,0.58); --g-panel-border: rgba(128,128,128,0.10);
   --g-panel-shadow: 0 4px 12px rgba(15,23,42,0.03);
   --g-input-bg: rgba(255,255,255,0.80); --g-input-border: rgba(128,128,128,0.12);
-  --g-input-focus-shadow: 0 0 0 2px rgba(0,122,255,0.04);
+  --g-input-focus-shadow: 0 0 0 2px rgba(var(--accent-rgb),0.04);
   --g-button-bg: rgba(255,255,255,0.72); --g-button-border: rgba(0,0,0,0.04);
   --g-button-shadow: 0 2px 8px rgba(15,23,42,0.04);
   --g-button-hover-bg: rgba(255,255,255,0.90); --g-button-hover-shadow: 0 6px 16px rgba(15,23,42,0.06);
   --g-card-bg: rgba(255,255,255,0.55); --g-card-border: rgba(0,0,0,0.02);
   --g-card-hover-bg: rgba(255,255,255,0.70); --g-card-hover-shadow: 0 4px 14px rgba(15,23,42,0.06);
-  --g-card-selected-bg: rgba(0,122,255,0.05); --g-card-selected-border: rgba(0,122,255,0.10);
-  --g-card-selected-shadow: 0 8px 20px rgba(0,122,255,0.12);
+  --g-card-selected-bg: rgba(var(--accent-rgb),0.05); --g-card-selected-border: rgba(var(--accent-rgb),0.10);
+  --g-card-selected-shadow: 0 8px 20px rgba(var(--accent-rgb),0.12);
   --g-search-bg: rgba(255,255,255,0.58); --g-search-border: rgba(0,0,0,0.04);
-  --g-search-focus-shadow: 0 0 0 2px rgba(0,122,255,0.04);
+  --g-search-focus-shadow: 0 0 0 2px rgba(var(--accent-rgb),0.04);
   --g-tag-bg: rgba(var(--accent-rgb),0.07); --g-tag-shadow: none;
   --g-ctx-bg: rgba(252,252,252,0.96); --g-ctx-border: rgba(0,0,0,0.04);
   --g-ctx-shadow: 0 6px 24px rgba(0,0,0,0.08);
@@ -256,7 +256,7 @@
   --g-modal-shadow: 0 16px 48px rgba(0,0,0,0.08);
   --g-toast-bg: rgba(40,40,40,0.92); --g-toast-shadow: 0 4px 14px rgba(0,0,0,0.10);
   --g-tb-btn-hover: rgba(0,0,0,0.02);
-  --g-item-hover-bg: rgba(255,255,255,0.50); --g-item-selected-bg: rgba(0,122,255,0.05);
+  --g-item-hover-bg: rgba(255,255,255,0.50); --g-item-selected-bg: rgba(var(--accent-rgb),0.05);
   --g-item-thumb-bg: rgba(255,255,255,0.55); --g-item-thumb-border: rgba(0,0,0,0.03);
   --g-prev-bg: rgba(255,255,255,0.72); --g-prev-border: rgba(0,0,0,0.03);
   --g-act-btn-bg: rgba(255,255,255,0.65); --g-act-btn-shadow: none;
@@ -292,16 +292,16 @@
   --g-panel-bg: rgba(255,255,255,0.22); --g-panel-border: rgba(255,255,255,0.40);
   --g-panel-shadow: 0 12px 32px rgba(15,23,42,0.10);
   --g-input-bg: rgba(255,255,255,0.42); --g-input-border: rgba(255,255,255,0.35);
-  --g-input-focus-shadow: 0 0 0 3px rgba(0,122,255,0.10);
+  --g-input-focus-shadow: 0 0 0 3px rgba(var(--accent-rgb),0.10);
   --g-button-bg: rgba(255,255,255,0.50); --g-button-border: rgba(255,255,255,0.35);
   --g-button-shadow: 0 6px 16px rgba(15,23,42,0.08);
   --g-button-hover-bg: rgba(255,255,255,0.72); --g-button-hover-shadow: 0 12px 28px rgba(15,23,42,0.14);
   --g-card-bg: rgba(255,255,255,0.40); --g-card-border: rgba(255,255,255,0.35);
   --g-card-hover-bg: rgba(255,255,255,0.58); --g-card-hover-shadow: 0 12px 32px rgba(15,23,42,0.14);
-  --g-card-selected-bg: rgba(0,122,255,0.10); --g-card-selected-border: rgba(0,122,255,0.22);
-  --g-card-selected-shadow: 0 16px 36px rgba(0,122,255,0.20);
+  --g-card-selected-bg: rgba(var(--accent-rgb),0.10); --g-card-selected-border: rgba(var(--accent-rgb),0.22);
+  --g-card-selected-shadow: 0 16px 36px rgba(var(--accent-rgb),0.20);
   --g-search-bg: rgba(255,255,255,0.45); --g-search-border: rgba(255,255,255,0.35);
-  --g-search-focus-shadow: 0 0 0 3px rgba(0,122,255,0.10);
+  --g-search-focus-shadow: 0 0 0 3px rgba(var(--accent-rgb),0.10);
   --g-tag-bg: rgba(var(--accent-rgb),0.12); --g-tag-shadow: 0 1px 8px rgba(0,0,0,0.06);
   --g-ctx-bg: rgba(252,252,252,0.70); --g-ctx-border: rgba(255,255,255,0.35);
   --g-ctx-shadow: 0 12px 40px rgba(0,0,0,0.14);
@@ -309,7 +309,7 @@
   --g-modal-shadow: 0 28px 80px rgba(0,0,0,0.14);
   --g-toast-bg: rgba(40,40,40,0.85); --g-toast-shadow: 0 6px 24px rgba(0,0,0,0.18);
   --g-tb-btn-hover: rgba(0,0,0,0.05);
-  --g-item-hover-bg: rgba(255,255,255,0.45); --g-item-selected-bg: rgba(0,122,255,0.10);
+  --g-item-hover-bg: rgba(255,255,255,0.45); --g-item-selected-bg: rgba(var(--accent-rgb),0.10);
   --g-item-thumb-bg: rgba(255,255,255,0.48); --g-item-thumb-border: rgba(0,0,0,0.08);
   --g-prev-bg: rgba(255,255,255,0.50); --g-prev-border: rgba(0,0,0,0.08);
   --g-act-btn-bg: rgba(255,255,255,0.52); --g-act-btn-shadow: 0 1px 4px rgba(0,0,0,0.06);
@@ -321,15 +321,15 @@
   content: ""; position: absolute; inset: -1px; pointer-events: none; z-index: 0;
   border-radius: calc(10px + 1px); opacity: 0.5;
   background-image:
-    radial-gradient(120% 120% at 8% 8%, rgba(255,255,255,0.42) 0%, rgba(255,255,255,0.10) 52%, rgba(200,215,240,0.05) 100%),
-    linear-gradient(160deg, rgba(170,190,220,0.18) 0%, rgba(210,220,236,0.08) 45%, rgba(180,195,215,0.16) 100%);
+    radial-gradient(120% 120% at 8% 8%, rgba(255,255,255,0.42) 0%, rgba(255,255,255,0.10) 52%, rgba(200,205,215,0.05) 100%),
+    linear-gradient(160deg, rgba(170,180,200,0.18) 0%, rgba(210,215,225,0.08) 45%, rgba(180,188,205,0.16) 100%);
 }
 /* Acrylic light: gradient on #root */
 [data-style="acrylic"]:not(.dark) #root::before {
   content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
   background:
-    radial-gradient(140% 110% at 0% 0%, rgba(0,122,255,0.06) 0%, rgba(255,255,255,0.03) 60%, transparent 100%),
-    radial-gradient(100% 100% at 100% 100%, rgba(168,85,247,0.04) 0%, transparent 60%),
+    radial-gradient(140% 110% at 0% 0%, rgba(var(--accent-rgb),0.06) 0%, rgba(255,255,255,0.03) 60%, transparent 100%),
+    radial-gradient(100% 100% at 100% 100%, rgba(var(--accent-rgb),0.04) 0%, transparent 60%),
     linear-gradient(145deg, rgba(255,255,255,0.16) 0%, rgba(255,255,255,0.03) 100%);
 }
 /* Acrylic light: SVG noise */
@@ -346,13 +346,13 @@
 /* Light theme shared color overrides */
 [data-style="mica"]:not(.dark),
 [data-style="acrylic"]:not(.dark) {
-  --accent: #007aff; --accent-hover: #0066d6;
-  --accent-light: rgba(0,122,255,0.1); --accent-sub: rgba(0,122,255,0.05);
+  --accent: #546178; --accent-hover: #546178;
+  --accent-light: rgba(84,97,120,0.1); --accent-sub: rgba(84,97,120,0.05);
   --bg: #f5f5f5;
   --surface-hover: rgba(255,255,255,0.85); --surface-active: rgba(255,255,255,0.92);
-  --surface-selected: rgba(0,122,255,0.1);
+  --surface-selected: rgba(var(--accent-rgb),0.1);
   --text: #1d1d1f; --text-2: #6e6e73; --text-3: #aeaeb2;
-  --red: #ff3b30; --green: #34c759;
+  --red: #c4504a; --green: #4a8c5c;
   --code-text: #1d1d1f; --code-text-muted: #6e6e73;
 }
 

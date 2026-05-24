@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { ClipboardList as ClipboardListIcon, MapPin, Settings, Minus, Square, X, ClipboardCopy, Pin, Trash2, Check, Search } from 'lucide-react';
+import { MapPin, Settings, Minus, Square, X, ClipboardCopy, Pin, Trash2, Check, Search } from 'lucide-react';
 import { AppProvider, useAppState } from './store/AppContext';
 import Sidebar from './components/Sidebar';
 import ClipboardList from './components/ClipboardList';
@@ -379,20 +379,6 @@ function AppContent() {
     }
   };
 
-  const filterLabel = contentTypeFilter === 'pinned' ? '置顶'
-    : contentTypeFilter === 'text' ? '文本'
-    : contentTypeFilter === 'url' ? '链接'
-    : contentTypeFilter === 'image' ? '图片'
-    : contentTypeFilter === 'video' ? '视频'
-    : contentTypeFilter === 'audio' ? '音频'
-    : contentTypeFilter === 'color' ? '颜色'
-    : contentTypeFilter === 'code' ? '代码'
-    : contentTypeFilter === 'file' ? '文件'
-    : contentTypeFilter === 'email' ? '邮箱'
-    : contentTypeFilter === 'phone' ? '电话'
-    : contentTypeFilter === 'other' ? '其他'
-    : '全部';
-
   // Snap mode renders (must be after handleDeleteClipboard/handleTogglePin)
   if (windowMode === 'pill') {
     return (
@@ -432,12 +418,8 @@ function AppContent() {
         appWindow.toggleMaximize();
       }}>
         <div className="tb-left">
-          <div className="tb-icon">
-            <ClipboardListIcon size={16} />
-          </div>
           <div className="tb-title">
-            <span>{state.activeTab === 'settings' ? '设置' : filterLabel}</span>
-            {state.activeTab === 'history' && <strong>{filteredHistory.length} 条记录</strong>}
+            <span>ClipNote 剪记</span>
           </div>
         </div>
         <div className="tb-center" />

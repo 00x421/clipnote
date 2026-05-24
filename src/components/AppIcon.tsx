@@ -47,7 +47,7 @@ export default function AppIcon({ app, size = 20 }: { app: string; size?: number
           width: size, height: size, borderRadius: '50%',
           background: getAppColor(app), flexShrink: 0,
           display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-          color: '#fff', fontWeight: 600, fontSize: size * 0.55,
+          color: '#fff', fontWeight: 400, fontSize: size * 0.55,
           lineHeight: '1', fontFamily: 'var(--font)',
         }}
       >

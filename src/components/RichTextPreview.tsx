@@ -15,10 +15,10 @@ div, p, span, li, td, th, blockquote { white-space: normal !important; overflow-
 table { border-collapse: collapse; width: 100% !important; }
 td, th { border: 1px solid #ddd; padding: 4px 8px; }
 img { max-width: 100% !important; height: auto !important; }
-a { color: #2f6fed; }
-blockquote { border-left: 3px solid #ddd; margin: 8px 0; padding-left: 12px; color: #666; }
-pre { background: #f5f5f5; padding: 8px; border-radius: 4px; white-space: pre-wrap !important; word-break: break-all !important; overflow-wrap: break-word !important; }
-code { background: #f5f5f5; padding: 1px 4px; border-radius: 3px; font-size: 12px; word-break: break-all !important; }
+a { color: #546178; }
+blockquote { border-left: 3px solid #ccc; margin: 8px 0; padding-left: 12px; color: #666; }
+pre { background: #f0f1f3; padding: 8px; border-radius: 4px; white-space: pre-wrap !important; word-break: break-all !important; overflow-wrap: break-word !important; }
+code { background: #f0f1f3; padding: 1px 4px; border-radius: 3px; font-size: 12px; word-break: break-all !important; }
 `;
 
 export default function RichTextPreview({ html }: RichTextPreviewProps) {
