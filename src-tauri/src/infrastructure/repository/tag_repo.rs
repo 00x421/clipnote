@@ -250,7 +250,7 @@ impl TagRepo {
         let mut stmt = conn.prepare(
             "SELECT ch.id, ch.content, ch.content_type, ch.source_app, ch.timestamp, ch.preview,
                     ch.content_hash, ch.tags, ch.is_pinned, ch.use_count, ch.rich_content,
-                    ch.is_sensitive, ch.html_content, ch.link_title, ch.favicon_url
+                    ch.is_sensitive, ch.html_content, ch.link_title, ch.favicon_url, ch.created_at
              FROM clipboard_history ch
              INNER JOIN entry_tags et ON ch.id = et.entry_id
              WHERE et.tag = ?
@@ -284,6 +284,7 @@ impl TagRepo {
                     html_content,
                     link_title: row.get(13).unwrap_or_default(),
                     favicon_url: row.get(14).unwrap_or_default(),
+                    created_at: row.get(15).unwrap_or_else(|_| row.get::<_, i64>(4).unwrap_or(0)),
                 })
             })
             .map_err(|e| e.to_string())?;

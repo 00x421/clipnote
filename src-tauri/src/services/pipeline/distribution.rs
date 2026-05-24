@@ -6,6 +6,7 @@ use super::persistence::PersistedContent;
 /// Distribute the persisted entry: emit event to frontend.
 pub fn distribute(app: &AppHandle, persisted: &PersistedContent) {
     let payload = serde_json::json!({
+        "id": persisted.id,
         "content": persisted.content,
         "content_type": persisted.content_type,
         "source_app": persisted.source_app,

@@ -277,6 +277,21 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
         conn.execute("INSERT INTO schema_migrations (version) VALUES (9)", [])?;
     }
 
+    // Migration 10: Add created_at column for first-copy tracking
+    if current_version < 10 {
+        if !has_column(conn, "clipboard_history", "created_at")? {
+            conn.execute(
+                "ALTER TABLE clipboard_history ADD COLUMN created_at INTEGER",
+                [],
+            )?;
+        }
+        conn.execute(
+            "UPDATE clipboard_history SET created_at = timestamp WHERE created_at IS NULL",
+            [],
+        )?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (10)", [])?;
+    }
+
     Ok(())
 }
 

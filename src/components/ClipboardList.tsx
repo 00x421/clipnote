@@ -1,10 +1,16 @@
-import { useState, useMemo, type RefObject } from 'react';
+import { useState, useMemo, useEffect, type RefObject } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
-import { Pin, Eye, EyeOff, ClipboardCopy, Star, Trash2, ExternalLink, ClipboardList as ClipboardListIcon } from 'lucide-react';
-import type { ClipboardEntry } from '../types';
+import { Pin, Eye, EyeOff, ClipboardCopy, Star, Trash2, ExternalLink, ClipboardList as ClipboardListIcon, Mail, Phone, ChevronDown, Braces, FileText, Camera, Check } from 'lucide-react';
+import type { ClipboardEntry, ClipboardDetail } from '../types';
 import { isSensitiveEntry, formatSensitivePreview, type MaskOptions } from '../utils/privacyMask';
 import { useImageSrc } from '../hooks/useImageCache';
+import { formatTime, formatFullTime } from '../utils/format';
+import * as api from '../hooks/useApi';
 import AppIcon from './AppIcon';
+import CodeBlock, { detectLanguage } from './CodeBlock';
+import { copyContentAsImage } from '../utils/copyAsImage';
+import UrlPreview from './UrlPreview';
+import RichTextPreview from './RichTextPreview';
 
 interface ClipboardListProps {
   items: ClipboardEntry[];
@@ -27,10 +33,32 @@ type ListItem =
   | { type: 'header'; label: string }
   | { type: 'item'; data: ClipboardEntry };
 
-import { formatTime } from '../utils/format';
-
 function getAppShort(app: string): string {
   return (app || '未知').substring(0, 10);
+}
+
+function isImagePath(content: string): boolean {
+  return /\.(png|jpg|jpeg|bmp|webp|gif|svg|tiff?)$/i.test(content);
+}
+
+function getTypeLabel(type: string): string {
+  switch (type) {
+    case 'url': return '链接';
+    case 'image': return '图片';
+    case 'code': return '代码';
+    case 'rich_text': return '富文本';
+    case 'color': return '颜色';
+    case 'email': return '邮箱';
+    case 'phone': return '电话';
+    case 'file': return '文件';
+    default: return '文本';
+  }
+}
+
+function formatByteSize(bytes: number): string {
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 }
 
 function ClipPreview({ entry, masked, maskOptions }: { entry: ClipboardEntry; masked: boolean; maskOptions?: MaskOptions }) {
@@ -100,8 +128,177 @@ function TagRow({ item, onUpdateTags }: { item: ClipboardEntry; onUpdateTags?: (
   );
 }
 
+function ExpandedContent({ entry, detail, masked, maskOptions, onImageLoad, formatted }: {
+  entry: ClipboardEntry;
+  detail: ClipboardDetail | null;
+  masked: boolean;
+  maskOptions?: MaskOptions;
+  onImageLoad?: (w: number, h: number) => void;
+  formatted?: boolean;
+}) {
+  const isImage = entry.content_type === 'image' || isImagePath(entry.content);
+  const imageSrc = useImageSrc(isImage && !entry.content.startsWith('data:') ? entry.content : null);
+
+  let content = detail?.content ?? entry.content;
+  const htmlContent = detail?.html_content ?? entry.html_content;
+  const linkTitle = detail?.link_title ?? entry.link_title;
+  const faviconUrl = detail?.favicon_url ?? entry.favicon_url;
+
+  if (formatted && entry.content_type === 'code') {
+    try { content = JSON.stringify(JSON.parse(content), null, 2); } catch {}
+  }
+
+  const imgSrc = entry.content.startsWith('data:') ? entry.content : (imageSrc || entry.content);
+
+  const handleImgLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
+    const img = e.currentTarget;
+    onImageLoad?.(img.naturalWidth, img.naturalHeight);
+  };
+
+  if (masked) {
+    if (isImage) {
+      return (
+        <div className="expanded-image" style={{ filter: 'blur(8px)' }}>
+          <img src={imgSrc} alt="" onLoad={handleImgLoad} />
+        </div>
+      );
+    }
+    return (
+      <div className="expanded-sensitive">
+        {formatSensitivePreview(entry.preview, entry.content_type, maskOptions)}
+        <span className="expanded-sensitive-chars">({content.length})</span>
+      </div>
+    );
+  }
+
+  if (entry.content_type === 'url') {
+    return <UrlPreview url={content} linkTitle={linkTitle} faviconUrl={faviconUrl} />;
+  }
+  if (isImage) {
+    return (
+      <div className="expanded-image">
+        <img src={imgSrc} alt="" onLoad={handleImgLoad} />
+      </div>
+    );
+  }
+  if (entry.content_type === 'color') {
+    return (
+      <div style={{ textAlign: 'center' }}>
+        <div style={{ width: '100%', height: 60, borderRadius: 'var(--radius)', background: content, border: '1px solid var(--border)', marginBottom: 8 }} />
+        <div className="prev-box" style={{ textAlign: 'center', fontFamily: 'var(--font-mono)', fontSize: 13 }}>{content}</div>
+      </div>
+    );
+  }
+  if (entry.content_type === 'email') {
+    return (
+      <div className="prev-box" style={{ textAlign: 'center' }}>
+        <a href={`mailto:${content}`} style={{ fontSize: 16, color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <Mail size={16} /> {content}
+        </a>
+      </div>
+    );
+  }
+  if (entry.content_type === 'phone') {
+    return (
+      <div className="prev-box" style={{ textAlign: 'center' }}>
+        <a href={`tel:${content}`} style={{ fontSize: 16, color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <Phone size={16} /> {content}
+        </a>
+      </div>
+    );
+  }
+  if (entry.content_type === 'code') {
+    return <CodeBlock content={content} />;
+  }
+  if (entry.content_type === 'rich_text' && htmlContent) {
+    return <RichTextPreview html={htmlContent} />;
+  }
+  return <div className="prev-box">{content}</div>;
+}
+
+function isJsonContent(content: string): boolean {
+  try { JSON.parse(content); return true; } catch { return false; }
+}
+
+function QuickActions({ entry, content, formatted, onToggleFormat, onCopyAsText }: {
+  entry: ClipboardEntry;
+  content: string;
+  formatted: boolean;
+  onToggleFormat: () => void;
+  onCopyAsText: () => void;
+}) {
+  const [captured, setCaptured] = useState(false);
+  const actions: { icon: React.ReactNode; label: string; onClick: () => void }[] = [];
+
+  if (entry.content_type === 'code' && isJsonContent(content)) {
+    actions.push({
+      icon: <Braces size={11} />,
+      label: formatted ? 'Raw' : 'Format',
+      onClick: onToggleFormat,
+    });
+  }
+
+  if (entry.content_type === 'rich_text') {
+    actions.push({
+      icon: <FileText size={11} />,
+      label: 'Copy as Text',
+      onClick: onCopyAsText,
+    });
+  }
+
+  const canCopyAsImage = !['url', 'image', 'color', 'email', 'phone', 'rich_text'].includes(entry.content_type);
+  if (canCopyAsImage) {
+    actions.push({
+      icon: captured ? <Check size={11} /> : <Camera size={11} />,
+      label: 'Copy as Image',
+      onClick: async () => {
+        let imgContent = content;
+        if (formatted && entry.content_type === 'code') {
+          try { imgContent = JSON.stringify(JSON.parse(content), null, 2); } catch {}
+        }
+        const ok = await copyContentAsImage(imgContent, entry.content_type);
+        if (ok) {
+          setCaptured(true);
+          setTimeout(() => setCaptured(false), 1500);
+        }
+      },
+    });
+  }
+
+  if (actions.length === 0) return null;
+
+  return (
+    <div className="expanded-actions" onClick={e => e.stopPropagation()}>
+      {actions.map(a => (
+        <button key={a.label} className="expanded-action-btn" onClick={a.onClick}>
+          {a.icon} {a.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export default function ClipboardList({ items, selectedIds, focusedIndex, virtuosoRef, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onOpen, onDoubleClick, endReached, maskOptions }: ClipboardListProps) {
   const [revealedIds, setRevealedIds] = useState<Set<number>>(new Set());
+  const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [expandedDetail, setExpandedDetail] = useState<ClipboardDetail | null>(null);
+  const [imageDims, setImageDims] = useState<{ w: number; h: number } | null>(null);
+  const [formatted, setFormatted] = useState(false);
+
+  useEffect(() => {
+    if (expandedId === null) { setExpandedDetail(null); setImageDims(null); setFormatted(false); return; }
+    let cancelled = false;
+    api.getClipboardDetail(expandedId).then(d => {
+      if (!cancelled) setExpandedDetail(d);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [expandedId]);
+
+  useEffect(() => {
+    if (expandedId !== null && !items.some(i => i.id === expandedId)) {
+      setExpandedId(null);
+    }
+  }, [items, expandedId]);
 
   const toggleReveal = (id: number) => {
     setRevealedIds(prev => {
@@ -160,9 +357,11 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
           return <div className="group-hd">{item.label}</div>;
         }
         const entry = item.data;
+        const isExpanded = expandedId === entry.id;
+        const isMasked = !!((entry.is_sensitive || isSensitiveEntry(entry.tags)) && !revealedIds.has(entry.id));
+
         const isFocused = focusedIndex !== undefined && focusedIndex >= 0
           ? (() => {
-              // Find the item's position in the flat items array
               let pos = 0;
               for (const li of listItems) {
                 if (li.type === 'item') {
@@ -173,10 +372,25 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
               return pos === focusedIndex;
             })()
           : false;
+
+        const isImage = entry.content_type === 'image' || isImagePath(entry.content);
+        const content = isExpanded ? (expandedDetail?.content ?? entry.content) : entry.content;
+        const isTextLike = !isImage && entry.content_type !== 'url' && entry.content_type !== 'email' && entry.content_type !== 'phone';
+        const createdAt = entry.created_at || 0;
+
+        const handleCopyAsText = () => {
+          const html = expandedDetail?.html_content ?? entry.html_content;
+          if (html) {
+            const div = document.createElement('div');
+            div.innerHTML = html;
+            navigator.clipboard.writeText(div.textContent || '');
+          }
+        };
+
         return (
           <div
-            className={`clip-item ${selectedIds.has(entry.id) ? 'selected' : ''} ${isFocused ? 'keyboard-focused' : ''} ${entry.is_pinned ? 'pinned' : ''}`}
-            draggable
+            className={`clip-item ${selectedIds.has(entry.id) ? 'selected' : ''} ${isFocused ? 'keyboard-focused' : ''} ${entry.is_pinned ? 'pinned' : ''} ${isExpanded ? 'expanded' : ''}`}
+            draggable={!isExpanded}
             onDragStart={e => handleDragStart(e, entry)}
             onClick={(e) => onSelect(entry.id, e)}
             onDoubleClick={() => onDoubleClick?.(entry.id)}
@@ -191,6 +405,9 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
                 <span className="clip-time">{formatTime(entry.timestamp)}</span>
               </div>
               <div className="clip-acts">
+                <button className={`icon-btn expand-btn${isExpanded ? ' active' : ''}`} title={isExpanded ? '收起' : '展开'} onClick={e => { e.stopPropagation(); setExpandedId(prev => prev === entry.id ? null : entry.id); }}>
+                  <ChevronDown size={12} style={{ transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s ease' }} />
+                </button>
                 {(entry.is_sensitive || isSensitiveEntry(entry.tags)) && (
                   <button className="icon-btn" title={revealedIds.has(entry.id) ? '隐藏' : '显示'} onClick={e => { e.stopPropagation(); toggleReveal(entry.id); }}>
                     {revealedIds.has(entry.id) ? <EyeOff size={12} /> : <Eye size={12} />}
@@ -212,13 +429,63 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
                 </>}
               </div>
             </div>
-            <div className="clip-preview">
-              <ClipPreview
-                entry={entry}
-                masked={!!((entry.is_sensitive || isSensitiveEntry(entry.tags)) && !revealedIds.has(entry.id))}
-                maskOptions={maskOptions}
-              />
-            </div>
+
+            {isExpanded ? (
+              <div className="expanded-section">
+                <div className="expanded-content">
+                  <ExpandedContent
+                    entry={entry}
+                    detail={expandedDetail}
+                    masked={isMasked}
+                    maskOptions={maskOptions}
+                    onImageLoad={(w, h) => setImageDims({ w, h })}
+                    formatted={formatted}
+                  />
+                </div>
+                <QuickActions
+                  entry={entry}
+                  content={expandedDetail?.content ?? entry.content}
+                  formatted={formatted}
+                  onToggleFormat={() => setFormatted(f => !f)}
+                  onCopyAsText={handleCopyAsText}
+                />
+                <div className="expanded-meta">
+                  <span className="expanded-type-pill">{getTypeLabel(entry.content_type)}</span>
+                  {entry.content_type === 'code' && (() => {
+                    const lang = detectLanguage(content);
+                    if (!lang) return null;
+                    return <>
+                      <span className="expanded-meta-dot">·</span>
+                      <span className="expanded-meta-item expanded-meta-lang">{lang}</span>
+                    </>;
+                  })()}
+                  {isImage && imageDims && <>
+                    <span className="expanded-meta-dot">·</span>
+                    <span className="expanded-meta-item">{imageDims.w} × {imageDims.h}</span>
+                  </>}
+                  {isTextLike && content.includes('\n') && <>
+                    <span className="expanded-meta-dot">·</span>
+                    <span className="expanded-meta-item">{content.split('\n').length} 行</span>
+                  </>}
+                  {isTextLike && <>
+                    <span className="expanded-meta-dot">·</span>
+                    <span className="expanded-meta-item">{formatByteSize(new Blob([content]).size)}</span>
+                  </>}
+                  <span className="expanded-meta-dot">·</span>
+                  <span className="expanded-meta-item">{formatFullTime(createdAt || entry.timestamp)}</span>
+                  <span className="expanded-meta-dot">·</span>
+                  <span className="expanded-meta-item">{entry.use_count} 次</span>
+                </div>
+              </div>
+            ) : (
+              <div className="clip-preview">
+                <ClipPreview
+                  entry={entry}
+                  masked={isMasked}
+                  maskOptions={maskOptions}
+                />
+              </div>
+            )}
             <TagRow item={entry} onUpdateTags={onUpdateTags} />
           </div>
         );

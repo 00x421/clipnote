@@ -120,7 +120,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             // Clipboard commands
             commands::clipboard::get_history,
-            commands::clipboard::add_clipboard,
             commands::clipboard::delete_clipboard,
             commands::clipboard::clear_history,
             commands::clipboard::toggle_pin,
