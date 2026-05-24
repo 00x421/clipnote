@@ -25,6 +25,7 @@ pub struct AppState {
 fn setup_logging() {
     env_logger::Builder::new()
         .filter_level(LevelFilter::Info)
+        .parse_default_env()
         .format_timestamp_millis()
         .init();
     info!("ClipNote starting...");

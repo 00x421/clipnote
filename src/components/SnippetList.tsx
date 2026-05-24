@@ -147,7 +147,7 @@ export default function SnippetList({ groups, snippets, onCreateGroup, onDeleteG
             filteredSnippets.map(snippet => (
               <div key={snippet.id} className="clip-card" style={{ marginBottom: 6 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <span style={{ fontWeight: 500, fontSize: 13 }}>{snippet.title || '无标题'}</span>
+                  <span style={{ fontWeight: 400, fontSize: 13 }}>{snippet.title || '无标题'}</span>
                   <div style={{ display: 'flex', gap: 4, opacity: 0, transition: 'opacity 0.12s' }}
                     className="snippet-actions-target">
                     <button className="clip-act-btn" title="复制" onClick={() => handleCopy(snippet.content)}>

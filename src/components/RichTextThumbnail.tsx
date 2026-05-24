@@ -24,8 +24,8 @@ export default function RichTextThumbnail({ html }: RichTextThumbnailProps) {
         width: 28,
         height: 28,
         fontSize: 10,
-        fontWeight: 700,
-        color: 'var(--accent, #2f6fed)',
+        fontWeight: 400,
+        color: 'var(--accent)',
         background: 'var(--surface-hover)',
         borderRadius: 4,
       }}>

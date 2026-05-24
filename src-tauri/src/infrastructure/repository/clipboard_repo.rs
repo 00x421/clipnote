@@ -199,8 +199,8 @@ impl ClipboardRepo {
 
         if let Some(id) = existing {
             conn.execute(
-                "UPDATE clipboard_history SET timestamp = ?1, use_count = use_count + 1 WHERE id = ?2",
-                params![now_timestamp(), id],
+                "UPDATE clipboard_history SET timestamp = ?1, source_app = ?2, use_count = use_count + 1 WHERE id = ?3",
+                params![now_timestamp(), request.source_app, id],
             )
             .map_err(|e| e.to_string())?;
             return Ok(id);
