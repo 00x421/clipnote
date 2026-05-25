@@ -33,7 +33,10 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
       bumpUseCount(historyRef, dispatch, id);
       showToast('已复制');
       api.playSound().catch(() => {});
-    } catch {}
+    } catch (e) {
+      console.error('复制失败:', e);
+      showToast('复制失败');
+    }
   }, [showToast, dispatch]);
 
   const pasteItem = useCallback(async (id: number) => {
@@ -43,15 +46,21 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
       api.incrementUseCount(id).catch(() => {});
       bumpUseCount(historyRef, dispatch, id);
       api.playSound().catch(() => {});
-    } catch {}
-  }, [windowPinned, dispatch]);
+    } catch (e) {
+      console.error('粘贴失败:', e);
+      showToast('粘贴失败');
+    }
+  }, [windowPinned, dispatch, showToast]);
 
   const openItem = useCallback(async (id: number) => {
     try {
       const d = await api.getClipboardDetail(id);
       await api.openContent(d.content, d.content_type);
-    } catch {}
-  }, []);
+    } catch (e) {
+      console.error('打开失败:', e);
+      showToast('打开失败');
+    }
+  }, [showToast]);
 
   const togglePin = useCallback(async (id: number, pinned: boolean) => {
     await api.togglePin(id, pinned);
@@ -78,7 +87,10 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
       bumpUseCount(historyRef, dispatch, id);
       showToast('已复制');
       api.playSound().catch(() => {});
-    } catch {}
+    } catch (e) {
+      console.error('复制失败:', e);
+      showToast('复制失败');
+    }
   }, [showToast, dispatch]);
 
   const snapPaste = useCallback(async (id: number) => {
@@ -88,8 +100,11 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
       api.incrementUseCount(id).catch(() => {});
       bumpUseCount(historyRef, dispatch, id);
       api.playSound().catch(() => {});
-    } catch {}
-  }, [dispatch]);
+    } catch (e) {
+      console.error('粘贴失败:', e);
+      showToast('粘贴失败');
+    }
+  }, [dispatch, showToast]);
 
   const deleteItem = useCallback(async (id: number) => {
     await api.deleteClipboard(id);

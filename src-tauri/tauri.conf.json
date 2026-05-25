@@ -28,7 +28,7 @@
       }
     ],
     "security": {
-      "csp": null,
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: https: http: data: blob:; connect-src 'self' https: http:; font-src 'self'",
       "assetProtocol": {
         "enable": true,
         "scope": ["**"]

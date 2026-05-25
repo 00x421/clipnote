@@ -43,7 +43,7 @@ export default function CodeBlock({ content }: { content: string }) {
     let cancelled = false;
     highlightCode(content, lang).then(result => {
       if (!cancelled) setHtml(result);
-    }).catch(() => {});
+    }).catch((e) => { console.error('Shiki highlight failed:', e); });
     return () => { cancelled = true; };
   }, [content, lang]);
 

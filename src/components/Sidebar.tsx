@@ -1,7 +1,7 @@
 import { Layers, Bookmark, AlignLeft, Link2, ImageIcon, Film, Music, Palette, Code2, File, MoreHorizontal, FileCode, Folder, Tag, Settings, Mail, Phone, ChevronDown } from 'lucide-react';
 import { useAppState } from '../store/AppContext';
 import type { TabType, ClipboardEntry } from '../types';
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import AppIcon from './AppIcon';
 
 interface SidebarProps {
@@ -58,7 +58,7 @@ const pageItems: { id: TabType; label: string; icon: React.ReactNode }[] = [
 export default function Sidebar({ collapsed, contentTypeFilter, onContentTypeChange }: SidebarProps) {
   const { state, dispatch } = useAppState();
   const { clipboardHistory } = state;
-  const apps = collectApps(clipboardHistory);
+  const apps = useMemo(() => collectApps(clipboardHistory), [clipboardHistory]);
   const [moreTypes, setMoreTypes] = useState(false);
 
   const clearAppFilter = () => dispatch({ type: 'SET_SOURCE_APP_FILTER', payload: '' });

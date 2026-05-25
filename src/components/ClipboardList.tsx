@@ -314,13 +314,14 @@ interface ClipItemProps {
   onToggleReveal: () => void;
   onImageLoad: (w: number, h: number) => void;
   onToggleFormat: () => void;
+  onPrefetch: () => void;
 }
 
 const ClipItem = memo(function ClipItem({
   entry, isExpanded, isSelected, isFocused, isMasked, isRevealed, showActions,
   expandedDetail, formatted, imageDims, maskOptions,
   onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onOpen, onDoubleClick,
-  onToggleExpand, onToggleReveal, onImageLoad, onToggleFormat,
+  onToggleExpand, onToggleReveal, onImageLoad, onToggleFormat, onPrefetch,
 }: ClipItemProps) {
   const [expandOpen, setExpandOpen] = useState(false);
 
@@ -360,6 +361,7 @@ const ClipItem = memo(function ClipItem({
       onClick={(e) => onSelect(entry.id, e)}
       onDoubleClick={() => onDoubleClick?.(entry.id)}
       onContextMenu={e => onContextMenu?.(e, entry.id)}
+      onMouseEnter={onPrefetch}
     >
       <div className="clip-meta-bar">
         <div className="clip-meta-left">
@@ -399,14 +401,22 @@ const ClipItem = memo(function ClipItem({
         <div className={`expanded-section${expandOpen ? ' open' : ''}`}>
           <div className="expanded-inner">
             <div className="expanded-content" key={expandedDetail ? 'loaded' : 'loading'}>
-              <ExpandedContent
-                entry={entry}
-                detail={expandedDetail}
-                masked={isMasked && !isRevealed}
-                maskOptions={maskOptions}
-                onImageLoad={onImageLoad}
-                formatted={formatted}
-              />
+              {expandedDetail ? (
+                <ExpandedContent
+                  entry={entry}
+                  detail={expandedDetail}
+                  masked={isMasked && !isRevealed}
+                  maskOptions={maskOptions}
+                  onImageLoad={onImageLoad}
+                  formatted={formatted}
+                />
+              ) : (
+                <div className="expanded-skeleton">
+                  <div className="skeleton-line" style={{ width: '60%' }} />
+                  <div className="skeleton-line" style={{ width: '80%' }} />
+                  <div className="skeleton-line" style={{ width: '40%' }} />
+                </div>
+              )}
             </div>
             <div className="expanded-meta">
             <span className="expanded-type-pill">{getTypeLabel(entry.content_type)}</span>
@@ -466,17 +476,36 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
   const [imageDims, setImageDims] = useState<{ w: number; h: number } | null>(null);
   const [formatted, setFormatted] = useState(false);
 
+  const detailCache = useMemo(() => new Map<number, ClipboardEntry>(), []);
+
+  const prefetchDetail = useCallback((id: number) => {
+    if (detailCache.has(id)) return;
+    api.getClipboardDetail(id).then(d => {
+      if (detailCache.size > 10) {
+        const firstKey = detailCache.keys().next().value;
+        if (firstKey !== undefined) detailCache.delete(firstKey);
+      }
+      detailCache.set(id, d);
+    }).catch(() => {});
+  }, [detailCache]);
+
   useEffect(() => {
     if (expandedId === null) { setExpandedDetail(null); setImageDims(null); setFormatted(false); return; }
     setExpandedDetail(null);
     setImageDims(null);
     setFormatted(false);
+    const cached = detailCache.get(expandedId);
+    if (cached) {
+      setExpandedDetail(cached);
+      detailCache.delete(expandedId);
+      return;
+    }
     let cancelled = false;
     api.getClipboardDetail(expandedId).then(d => {
       if (!cancelled) setExpandedDetail(d);
-    }).catch(() => {});
+    }).catch(e => console.error('加载详情失败:', e));
     return () => { cancelled = true; };
-  }, [expandedId]);
+  }, [expandedId, detailCache]);
 
   useEffect(() => {
     if (expandedId !== null && !items.some(i => i.id === expandedId)) {
@@ -554,6 +583,7 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
             onToggleReveal={() => toggleReveal(entry.id)}
             onImageLoad={(w, h) => setImageDims({ w, h })}
             onToggleFormat={() => setFormatted(f => !f)}
+            onPrefetch={() => prefetchDetail(entry.id)}
           />
         );
       }}

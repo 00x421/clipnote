@@ -6,13 +6,10 @@ import type { ClipboardEntry } from '../types';
 interface TagManagerProps {
   entries: ClipboardEntry[];
   onCopy?: () => void;
+  onError?: (msg: string) => void;
 }
 
-function tagDotColor(): string {
-  return 'var(--accent)';
-}
-
-export default function TagManager({ entries, onCopy }: TagManagerProps) {
+export default function TagManager({ entries, onCopy, onError }: TagManagerProps) {
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
 
   const tagMap = useMemo(() => {
@@ -31,42 +28,42 @@ export default function TagManager({ entries, onCopy }: TagManagerProps) {
       await setClipboardContent(d.content);
       incrementUseCount(id).catch(() => {});
       onCopy?.();
-    } catch {}
+    } catch (e) {
+      console.error('TagManager copy failed:', e);
+      onError?.('复制失败');
+    }
   };
 
   if (tagMap.length === 0) {
     return (
-      <div className="empty-state" style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <div className="empty-state tag-empty-center">
         <Tag size={36} strokeWidth={1.2} />
-        <p style={{ fontSize: 14 }}>暂无标签</p>
+        <p className="tag-empty-title">暂无标签</p>
         <span className="empty-sub">在剪贴板条目中添加标签后会自动出现在这里</span>
       </div>
     );
   }
 
   return (
-    <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
-      <div style={{ width: 160, borderRight: '1px solid var(--mica-border)', background: 'var(--mica-layer)', display: 'flex', flexDirection: 'column' }}>
-        <div style={{ padding: '8px 8px 4px', fontSize: 11, color: 'var(--text-3)', textAlign: 'center' }}>
-          {tagMap.length} 个标签
-        </div>
-        <div style={{ flex: 1, overflowY: 'auto' }}>
+    <div className="tag-manager">
+      <div className="tag-sidebar">
+        <div className="tag-sidebar-count">{tagMap.length} 个标签</div>
+        <div className="tag-sidebar-list">
           {tagMap.map(([tag, count]) => (
             <div
               key={tag}
-              className={`nav-item ${selectedTag === tag ? 'active' : ''}`}
-              style={{ fontSize: 13, gap: 8 }}
+              className={`tag-sidebar-item${selectedTag === tag ? ' active' : ''}`}
               onClick={() => setSelectedTag(selectedTag === tag ? null : tag)}
             >
-              <span style={{ width: 8, height: 8, borderRadius: '50%', background: tagDotColor(), flexShrink: 0 }} />
-              <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tag}</span>
-              <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{count}</span>
+              <span className="tag-dot" />
+              <span className="tag-label">{tag}</span>
+              <span className="tag-count">{count}</span>
             </div>
           ))}
         </div>
       </div>
 
-      <div style={{ flex: 1, overflowY: 'auto', padding: '8px 16px' }}>
+      <div className="tag-content">
         {!selectedTag ? (
           <div className="empty-state">
             <Tag size={36} strokeWidth={1.2} />
@@ -79,25 +76,21 @@ export default function TagManager({ entries, onCopy }: TagManagerProps) {
           </div>
         ) : (
           filtered.map(entry => (
-            <div key={entry.id} className="clip-card" style={{ marginBottom: 6 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span style={{ fontSize: 12, color: 'var(--text-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
-                  {entry.preview}
-                </span>
-                <div style={{ display: 'flex', gap: 4, opacity: 0, transition: 'opacity 0.12s' }} className="snippet-actions-target">
+            <div key={entry.id} className="clip-card tag-entry">
+              <div className="tag-entry-row">
+                <span className="tag-entry-preview">{entry.preview}</span>
+                <div className="tag-entry-actions snippet-actions-target">
                   <button className="clip-act-btn" title="复制" onClick={() => handleCopy(entry.id)}>
                     <Copy size={14} />
                   </button>
                 </div>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
-                <span style={{ fontSize: 11, color: 'var(--text-3)' }}>
+              <div className="tag-entry-meta">
+                <span className="tag-entry-time">
                   {new Date(entry.timestamp).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
                 </span>
                 {entry.tags.map(t => (
-                  <span key={t} className="detail-tag">
-                    {t}
-                  </span>
+                  <span key={t} className="detail-tag">{t}</span>
                 ))}
               </div>
             </div>
