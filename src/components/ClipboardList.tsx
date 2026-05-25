@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, type RefObject } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
-import { Pin, Eye, EyeOff, ClipboardCopy, Bookmark, Trash2, ExternalLink, Inbox, Mail, Phone, ChevronDown, Braces, FileText, Camera, Check } from 'lucide-react';
+import { Pin, Eye, EyeOff, ClipboardCopy, Bookmark, Trash2, ExternalLink, Inbox, Mail, Phone, ChevronDown, Braces, FileText, Camera, Check, Clipboard } from 'lucide-react';
 import type { ClipboardEntry, ClipboardDetail } from '../types';
 import { isSensitiveEntry, formatSensitivePreview, type MaskOptions } from '../utils/privacyMask';
 import { useImageSrc } from '../hooks/useImageCache';
@@ -220,14 +220,16 @@ function isJsonContent(content: string): boolean {
   try { JSON.parse(content); return true; } catch { return false; }
 }
 
-function QuickActions({ entry, content, formatted, onToggleFormat, onCopyAsText }: {
+function QuickActions({ entry, content, formatted, onToggleFormat, onCopyAsText, onCopyPath }: {
   entry: ClipboardEntry;
   content: string;
   formatted: boolean;
   onToggleFormat: () => void;
   onCopyAsText: () => void;
+  onCopyPath?: () => void;
 }) {
   const [captured, setCaptured] = useState(false);
+  const [pathCopied, setPathCopied] = useState(false);
   const actions: { icon: React.ReactNode; label: string; onClick: () => void }[] = [];
 
   if (entry.content_type === 'code' && isJsonContent(content)) {
@@ -243,6 +245,18 @@ function QuickActions({ entry, content, formatted, onToggleFormat, onCopyAsText 
       icon: <FileText size={11} />,
       label: 'Copy as Text',
       onClick: onCopyAsText,
+    });
+  }
+
+  if (onCopyPath) {
+    actions.push({
+      icon: pathCopied ? <Check size={11} /> : <Clipboard size={11} />,
+      label: pathCopied ? 'Copied' : 'Copy Path',
+      onClick: () => {
+        onCopyPath();
+        setPathCopied(true);
+        setTimeout(() => setPathCopied(false), 1500);
+      },
     });
   }
 
@@ -442,13 +456,6 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
                     formatted={formatted}
                   />
                 </div>
-                <QuickActions
-                  entry={entry}
-                  content={expandedDetail?.content ?? entry.content}
-                  formatted={formatted}
-                  onToggleFormat={() => setFormatted(f => !f)}
-                  onCopyAsText={handleCopyAsText}
-                />
                 <div className="expanded-meta">
                   <span className="expanded-type-pill">{getTypeLabel(entry.content_type)}</span>
                   {entry.content_type === 'code' && (() => {
@@ -475,6 +482,14 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
                   <span className="expanded-meta-item">{formatFullTime(createdAt || entry.timestamp)}</span>
                   <span className="expanded-meta-dot">·</span>
                   <span className="expanded-meta-item">{entry.use_count} 次</span>
+                  <QuickActions
+                    entry={entry}
+                    content={expandedDetail?.content ?? entry.content}
+                    formatted={formatted}
+                    onToggleFormat={() => setFormatted(f => !f)}
+                    onCopyAsText={handleCopyAsText}
+                    {...(isImage && content && !content.startsWith('data:') ? { onCopyPath: () => { navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([content], { type: 'text/plain' }) })]); } } : {})}
+                  />
                 </div>
               </div>
             ) : (

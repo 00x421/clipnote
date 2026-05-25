@@ -227,7 +227,8 @@
 .expanded-actions {
   display: flex;
   gap: 6px;
-  padding: 4px 0 0;
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 .expanded-action-btn {
