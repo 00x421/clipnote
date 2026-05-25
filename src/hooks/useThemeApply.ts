@@ -8,15 +8,15 @@ async function probeEffects(): Promise<'mica' | 'acrylic' | 'blur' | 'none'> {
     await win.setEffects({ effects: [Effect.Mica], color: [0, 0, 0, 0] });
     // If it succeeded without error, Mica is supported
     return 'mica';
-  } catch {}
+  } catch { /* Mica not supported */ }
   try {
     await win.setEffects({ effects: [Effect.Acrylic], color: [0, 0, 0, 0] });
     return 'acrylic';
-  } catch {}
+  } catch { /* Acrylic not supported */ }
   try {
     await win.setEffects({ effects: [Effect.Blur], color: [0, 0, 0, 0] });
     return 'blur';
-  } catch {}
+  } catch { /* Blur not supported */ }
   return 'none';
 }
 
@@ -44,7 +44,7 @@ export function useThemeApply(theme: string, style: string, surfaceOpacity: numb
       }
 
       if (supportedEffect === 'none') {
-        try { await win.setEffects({ effects: [] }); } catch {}
+        try { await win.setEffects({ effects: [] }); } catch { /* no effects supported */ }
         return;
       }
 
@@ -60,7 +60,7 @@ export function useThemeApply(theme: string, style: string, surfaceOpacity: numb
 
       try {
         await win.setEffects({ effects: [effect], color: [0, 0, 0, 0] });
-      } catch {}
+      } catch { /* effect apply failed */ }
     })();
   }, [theme, style, surfaceOpacity]);
 

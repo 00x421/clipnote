@@ -95,6 +95,7 @@ impl SettingsRepo {
     }
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<(), String> {
+        validate_setting(key, value)?;
         let conn = self.db.lock().map_err(|e| e.to_string())?;
         conn.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
@@ -103,4 +104,68 @@ impl SettingsRepo {
         .map_err(|e| e.to_string())?;
         Ok(())
     }
+}
+
+const VALID_KEYS: &[&str] = &[
+    "theme",
+    "hotkey",
+    "autostart",
+    "retention_days",
+    "max_history",
+    "deduplicate",
+    "style",
+    "surface_opacity",
+    "privacy_protection",
+    "privacy_prefix_visible",
+    "privacy_suffix_visible",
+    "privacy_mask_email_domain",
+    "sequential_mode",
+];
+
+fn validate_setting(key: &str, value: &str) -> Result<(), String> {
+    if !VALID_KEYS.contains(&key) {
+        return Err(format!("Unknown setting key: {}", key));
+    }
+    match key {
+        "theme" if !["system", "light", "dark"].contains(&value) => {
+            return Err("theme must be system, light, or dark".into());
+        }
+        "style" if !["mica", "acrylic"].contains(&value) => {
+            return Err("style must be mica or acrylic".into());
+        }
+        "retention_days" => {
+            let v: i32 = value.parse().map_err(|_| "retention_days must be a number")?;
+            if v < 1 || v > 365 {
+                return Err("retention_days must be between 1 and 365".into());
+            }
+        }
+        "max_history" => {
+            let v: i32 = value.parse().map_err(|_| "max_history must be a number")?;
+            if v < 100 || v > 10000 {
+                return Err("max_history must be between 100 and 10000".into());
+            }
+        }
+        "surface_opacity" => {
+            let v: i32 = value.parse().map_err(|_| "surface_opacity must be a number")?;
+            if v < 20 || v > 200 {
+                return Err("surface_opacity must be between 20 and 200".into());
+            }
+        }
+        "privacy_prefix_visible" | "privacy_suffix_visible" => {
+            let v: i32 = value
+                .parse()
+                .map_err(|_| format!("{} must be a number", key))?;
+            if v < 1 || v > 20 {
+                return Err(format!("{} must be between 1 and 20", key));
+            }
+        }
+        "autostart" | "deduplicate" | "privacy_protection" | "privacy_mask_email_domain"
+        | "sequential_mode" => {
+            if value != "true" && value != "false" {
+                return Err(format!("{} must be true or false", key));
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }

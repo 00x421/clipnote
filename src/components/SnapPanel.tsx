@@ -20,6 +20,7 @@ import { useImageSrc } from '../hooks/useImageCache';
 import AppIcon from './AppIcon';
 import UrlPreview from './UrlPreview';
 import { isSensitiveEntry, formatSensitivePreview, type MaskOptions } from '../utils/privacyMask';
+import { sanitizeHtml } from '../utils/repairHtml';
 import * as api from '../hooks/useApi';
 
 import { formatTime } from '../utils/format';
@@ -269,12 +270,12 @@ function SnapClipCard({
 
   const handleOpen = useCallback(() => {
     if (isUrl) {
-      api.openContent(item.content, 'url').catch(() => {});
+      api.openContent(item.content, 'url').catch(e => console.error('打开链接失败:', e));
     } else if (isFile) {
       const path = item.content.split('\n')[0].trim();
-      api.openContent(path, 'file').catch(() => {});
+      api.openContent(path, 'file').catch(e => console.error('打开文件失败:', e));
     } else {
-      api.openContent(item.content, item.content_type).catch(() => {});
+      api.openContent(item.content, item.content_type).catch(e => console.error('打开内容失败:', e));
     }
   }, [item.content, item.content_type, isUrl, isFile]);
 
@@ -305,7 +306,7 @@ function SnapClipCard({
       return (
         <div className="snap-card-content-toggle">
           {showRich && item.html_content ? (
-            <div className="snap-card-rich" dangerouslySetInnerHTML={{ __html: item.html_content }} />
+            <div className="snap-card-rich" dangerouslySetInnerHTML={{ __html: sanitizeHtml(item.html_content) }} />
           ) : (
             <div className="snap-card-text">{displayText}</div>
           )}

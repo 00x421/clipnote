@@ -1,7 +1,6 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { Pin, Settings, Minus, Maximize2, X, ClipboardCopy, Lock, Unlock, Trash2, Check, Search, Menu } from 'lucide-react';
+import { Pin, Settings, Minus, Maximize2, X, ClipboardCopy, Lock, Unlock, Trash2, Check, Search, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { AppProvider, useAppState } from './store/AppContext';
 import Sidebar from './components/Sidebar';
 import ClipboardList from './components/ClipboardList';
@@ -49,7 +48,7 @@ function AppContent() {
         const w = size.width / factor;
         setTitleCompact(w <= 600);
         if (w <= 520) setSidebarCollapsed(true);
-      } catch {}
+      } catch (e) { console.warn('Failed to get window size:', e); }
     };
     initSize();
     const unlisten = appWindow.onResized(({ payload: size }) => {
@@ -136,7 +135,7 @@ function AppContent() {
       if (updated) {
         dispatch({ type: 'UPDATE_CLIPBOARD_ENTRY', payload: updated });
       }
-    } catch {}
+    } catch (e) { console.warn('Failed to refresh link metadata:', e); }
   }, [dispatch]);
 
   useClipboardEvents({ onNewEntry: handleNewEntry, onLinkMetadataUpdated: handleLinkMetadataUpdated });
@@ -276,10 +275,23 @@ function AppContent() {
     if (!selectedIds.has(itemId)) {
       setSelectedIds(new Set([itemId]));
     }
-    setCtxMenu({ x: e.clientX, y: e.clientY, itemId });
+    const menuWidth = 230;
+    const menuHeight = 200;
+    let x = e.clientX;
+    let y = e.clientY;
+    if (x + menuWidth > window.innerWidth) x = window.innerWidth - menuWidth - 8;
+    if (y + menuHeight > window.innerHeight) y = window.innerHeight - menuHeight - 8;
+    setCtxMenu({ x, y, itemId });
   };
 
   const closeContextMenu = () => setCtxMenu(null);
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') closeContextMenu(); };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [ctxMenu]);
 
   const isPinned = ctxMenu ? (state.clipboardHistory.find(e => e.id === ctxMenu.itemId)?.is_pinned ?? false) : false;
 
@@ -379,7 +391,7 @@ function AppContent() {
           />
         );
       case 'tags':
-        return <TagManager entries={state.clipboardHistory} onCopy={() => showToast('已复制到剪贴板')} />;
+        return <TagManager entries={state.clipboardHistory} onCopy={() => showToast('已复制到剪贴板')} onError={showToast} />;
       case 'settings':
         return (
           <SettingsPanel
@@ -420,7 +432,7 @@ function AppContent() {
   }
 
   return (
-    <div className="app-window">
+    <div className={`app-window${windowPinned ? ' pinned' : ''}`}>
       {/* Titlebar */}
       <div className="titlebar" onMouseDown={e => {
         if ((e.target as HTMLElement).closest('.tb-right')) return;
@@ -438,8 +450,8 @@ function AppContent() {
         </div>
         <div className="tb-center" />
         <div className="tb-right">
-          <button className={`tb-btn ${sidebarCollapsed ? 'active' : ''}`} title="切换侧边栏" onClick={() => { sidebarManualRef.current = true; setSidebarCollapsed(prev => !prev); }}>
-            <Menu size={10} />
+          <button className={`tb-btn ${sidebarCollapsed ? '' : 'active'}`} title={sidebarCollapsed ? '显示侧边栏' : '隐藏侧边栏'} onClick={() => { sidebarManualRef.current = true; setSidebarCollapsed(prev => !prev); }}>
+            {sidebarCollapsed ? <PanelLeftOpen size={10} /> : <PanelLeftClose size={10} />}
           </button>
           <button className={`tb-btn ${windowPinned ? 'active' : ''}`} title={windowPinned ? '取消置顶' : '置顶窗口'} onClick={togglePinWindow}>
             {windowPinned ? <Lock size={10} /> : <Unlock size={10} />}
@@ -470,7 +482,7 @@ function AppContent() {
         <div className="content-pane" onClick={(e) => {
           if ((e.target as HTMLElement).closest('.clip-item, .content-header, .search-box, button')) return;
           setSelectedIds(new Set());
-        }}>
+        }} onScroll={() => { if (ctxMenu) closeContextMenu(); }}>
           {state.activeTab === 'history' && <div className="content-header">
             <div className="search-box">
               <Search size={14} />
@@ -502,18 +514,9 @@ function AppContent() {
               ))}
             </div>
           ) : (
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={state.activeTab}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.18, ease: [0.25, 0.1, 0.25, 1] }}
-                style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden' }}
-              >
-                {renderContent()}
-              </motion.div>
-            </AnimatePresence>
+            <div className="tab-content" key={state.activeTab}>
+              {renderContent()}
+            </div>
           )}
         </div>
       </div>
