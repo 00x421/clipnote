@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { VirtuosoHandle } from 'react-virtuoso';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { ClipboardEntry } from '../types';
+import { getVirtuosoIndex } from '../utils/groupEntries';
 
 interface UseKeyboardNavigationOptions {
   items: ClipboardEntry[];
@@ -55,34 +56,7 @@ export function useKeyboardNavigation({
   }, []);
 
   const getItemVirtuosoIndex = useCallback((itemIndex: number): number => {
-    const items_ = itemsRef.current;
-    const pinned = items_.filter(i => i.is_pinned);
-    const unpinned = items_.filter(i => !i.is_pinned);
-    const now = Date.now();
-    const today = unpinned.filter(i => now - i.timestamp < 86400000);
-    const older = unpinned.filter(i => now - i.timestamp >= 86400000);
-
-    let offset = 0;
-    let remaining = itemIndex;
-
-    if (pinned.length > 0) {
-      if (remaining < pinned.length) {
-        return offset + 1 + remaining;
-      }
-      offset += 1 + pinned.length;
-      remaining -= pinned.length;
-    }
-    if (today.length > 0) {
-      if (remaining < today.length) {
-        return offset + 1 + remaining;
-      }
-      offset += 1 + today.length;
-      remaining -= today.length;
-    }
-    if (older.length > 0) {
-      return offset + 1 + remaining;
-    }
-    return offset;
+    return getVirtuosoIndex(itemsRef.current, itemIndex);
   }, []);
 
   const scrollToItem = useCallback((itemIndex: number) => {

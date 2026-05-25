@@ -18,25 +18,7 @@ export interface ClipboardEntry {
   created_at?: number;
 }
 
-export interface ClipboardDetail {
-  id: number;
-  content: string;
-  content_type: string;
-  source_app: string;
-  timestamp: number;
-  preview: string;
-  content_hash: number;
-  tags: string[];
-  is_pinned: boolean;
-  use_count: number;
-  is_external?: boolean;
-  is_sensitive?: boolean;
-  rich_content?: string;
-  html_content?: string;
-  link_title?: string;
-  favicon_url?: string;
-  created_at?: number;
-}
+export type ClipboardDetail = ClipboardEntry;
 
 export interface SnippetGroup {
   id: number;
