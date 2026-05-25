@@ -5,6 +5,7 @@ import { useState } from 'react';
 import AppIcon from './AppIcon';
 
 interface SidebarProps {
+  collapsed?: boolean;
   contentTypeFilter: string;
   onContentTypeChange: (type: string) => void;
 }
@@ -54,7 +55,7 @@ const pageItems: { id: TabType; label: string; icon: React.ReactNode }[] = [
   { id: 'tags', label: '标签管理', icon: <Tag size={16} /> },
 ];
 
-export default function Sidebar({ contentTypeFilter, onContentTypeChange }: SidebarProps) {
+export default function Sidebar({ collapsed, contentTypeFilter, onContentTypeChange }: SidebarProps) {
   const { state, dispatch } = useAppState();
   const { clipboardHistory } = state;
   const apps = collectApps(clipboardHistory);
@@ -63,7 +64,7 @@ export default function Sidebar({ contentTypeFilter, onContentTypeChange }: Side
   const clearAppFilter = () => dispatch({ type: 'SET_SOURCE_APP_FILTER', payload: '' });
 
   return (
-    <div className="sidebar">
+    <div className={`sidebar${collapsed ? ' collapsed' : ''}`}>
       <div className="sidebar-scroll">
         <div
           className={`sb-item ${state.activeTab === 'history' && contentTypeFilter === '' && state.sourceAppFilter === '' ? 'active' : ''}`}

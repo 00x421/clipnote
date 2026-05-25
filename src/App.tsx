@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { Pin, Settings, Minus, Maximize2, X, ClipboardCopy, Lock, Unlock, Trash2, Check, Search } from 'lucide-react';
+import { Pin, Settings, Minus, Maximize2, X, ClipboardCopy, Lock, Unlock, Trash2, Check, Search, Menu } from 'lucide-react';
 import { AppProvider, useAppState } from './store/AppContext';
 import Sidebar from './components/Sidebar';
 import ClipboardList from './components/ClipboardList';
@@ -9,6 +9,7 @@ import SnippetList from './components/SnippetList';
 import FileList from './components/FileList';
 import TagManager from './components/TagManager';
 import SettingsPanel from './components/SettingsPanel';
+import ErrorBoundary from './components/ErrorBoundary';
 import SnapPanel from './components/SnapPanel';
 import SnapPill from './components/SnapPill';
 import * as api from './hooks/useApi';
@@ -30,10 +31,39 @@ function AppContent() {
   const [contentTypeFilter, setContentTypeFilter] = useState('');
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; itemId: number } | null>(null);
   const [windowPinned, setWindowPinned] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const sidebarManualRef = useRef(false);
+  const [titleCompact, setTitleCompact] = useState(false);
   const { text: toastText, visible: toastVisible, show: showToast } = useToast();
   const [shown, setShown] = useState(false);
+  const settingsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSettingsRef = useRef<Record<string, string>>({});
 
   useThemeApply(state.settings.theme, state.settings.style, state.settings.surface_opacity);
+
+  useEffect(() => {
+    const initSize = async () => {
+      try {
+        const factor = await appWindow.scaleFactor();
+        const size = await appWindow.outerSize();
+        const w = size.width / factor;
+        setTitleCompact(w <= 600);
+        if (w <= 520) setSidebarCollapsed(true);
+      } catch {}
+    };
+    initSize();
+    const unlisten = appWindow.onResized(({ payload: size }) => {
+      const w = size.width;
+      if (w <= 520) {
+        if (!sidebarManualRef.current) setSidebarCollapsed(true);
+      } else {
+        sidebarManualRef.current = false;
+        setSidebarCollapsed(false);
+      }
+      setTitleCompact(w <= 600);
+    });
+    return () => { unlisten.then(fn => fn()); };
+  }, []);
 
   useEffect(() => {
     if (shown) return;
@@ -196,10 +226,15 @@ function AppContent() {
     setSelectedIds(new Set());
   }, [selectedIds, actions]);
 
-  const handleUpdateSetting = async (key: string, value: string) => {
-    await api.setSetting(key, value);
-    const settings = await api.getSettings();
-    dispatch({ type: 'SET_SETTINGS', payload: settings });
+  const handleUpdateSetting = (key: string, value: string) => {
+    dispatch({ type: 'SET_SETTING', payload: { key, value } });
+    pendingSettingsRef.current[key] = value;
+    if (settingsTimerRef.current) clearTimeout(settingsTimerRef.current);
+    settingsTimerRef.current = setTimeout(() => {
+      const pending = { ...pendingSettingsRef.current };
+      pendingSettingsRef.current = {};
+      Object.entries(pending).forEach(([k, v]) => api.setSetting(k, v));
+    }, 200);
   };
 
   const hasActiveFilter = !!(state.searchQuery.trim() || contentTypeFilter || state.sourceAppFilter);
@@ -398,11 +433,14 @@ function AppContent() {
       }}>
         <div className="tb-left">
           <div className="tb-title">
-            <span>ClipNote 剪记</span>
+            <span>{titleCompact ? 'ClipNote' : 'ClipNote 剪记'}</span>
           </div>
         </div>
         <div className="tb-center" />
         <div className="tb-right">
+          <button className={`tb-btn ${sidebarCollapsed ? 'active' : ''}`} title="切换侧边栏" onClick={() => { sidebarManualRef.current = true; setSidebarCollapsed(prev => !prev); }}>
+            <Menu size={10} />
+          </button>
           <button className={`tb-btn ${windowPinned ? 'active' : ''}`} title={windowPinned ? '取消置顶' : '置顶窗口'} onClick={togglePinWindow}>
             {windowPinned ? <Lock size={10} /> : <Unlock size={10} />}
           </button>
@@ -424,6 +462,7 @@ function AppContent() {
       {/* Main Three-Column Layout */}
       <div className="main-body">
         <Sidebar
+          collapsed={sidebarCollapsed}
           contentTypeFilter={contentTypeFilter}
           onContentTypeChange={setContentTypeFilter}
         />
@@ -463,13 +502,13 @@ function AppContent() {
               ))}
             </div>
           ) : (
-            <AnimatePresence>
+            <AnimatePresence mode="wait">
               <motion.div
                 key={state.activeTab}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.12, ease: [0.16, 1, 0.3, 1] }}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.18, ease: [0.25, 0.1, 0.25, 1] }}
                 style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden' }}
               >
                 {renderContent()}
@@ -526,7 +565,9 @@ function AppContent() {
 export default function App() {
   return (
     <AppProvider>
-      <AppContent />
+      <ErrorBoundary>
+        <AppContent />
+      </ErrorBoundary>
     </AppProvider>
   );
 }

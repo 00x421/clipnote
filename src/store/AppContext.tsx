@@ -31,7 +31,8 @@ type AppAction =
   | { type: 'SET_SOURCE_APP_FILTER'; payload: string }
   | { type: 'SET_LOADING'; payload: boolean }
   | { type: 'UPDATE_CLIPBOARD_ENTRY'; payload: ClipboardEntry }
-  | { type: 'SET_WINDOW_MODE'; payload: WindowMode };
+  | { type: 'SET_WINDOW_MODE'; payload: WindowMode }
+  | { type: 'SET_SETTING'; payload: { key: string; value: string } };
 
 const initialState: AppState = {
   activeTab: 'history',
@@ -114,6 +115,8 @@ function appReducer(state: AppState, action: AppAction): AppState {
       };
     case 'SET_WINDOW_MODE':
       return { ...state, windowMode: action.payload };
+    case 'SET_SETTING':
+      return { ...state, settings: { ...state.settings, [action.payload.key]: action.payload.value } };
     default:
       return state;
   }
