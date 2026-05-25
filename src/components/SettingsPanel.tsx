@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
 import { Sun, Moon, Monitor, Sparkles, Gem, ChevronDown, Palette, Settings, ClipboardList, Shield, RotateCw, Power, Keyboard, Copy, Timer, Hash, ListOrdered, ShieldCheck, Eye, Mail } from 'lucide-react';
 import type { Settings as SettingsType } from '../types';
 import * as api from '../hooks/useApi';
@@ -21,20 +20,11 @@ function SettingsGroup({ title, icon, defaultOpen, children }: { title: string; 
         </span>
         <ChevronDown size={14} style={{ transform: open ? 'rotate(0)' : 'rotate(-90deg)', transition: 'transform 0.15s var(--ease-out, ease)' }} />
       </div>
-      <AnimatePresence initial={false}>
-        {open && (
-          <motion.div
-            className="settings-group-body"
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            style={{ overflow: 'hidden' }}
-          >
-            <div className="settings-group-card">{children}</div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <div className={`settings-group-collapse${open ? ' open' : ''}`}>
+        <div className="settings-group-body">
+          <div className="settings-group-card">{children}</div>
+        </div>
+      </div>
     </div>
   );
 }
