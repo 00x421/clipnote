@@ -27,7 +27,7 @@ export function useThemeApply(theme: string, style: string, surfaceOpacity: numb
     const root = document.documentElement;
     const normalizedStyle = style === 'acrylic' ? 'acrylic' : 'mica';
     root.setAttribute('data-style', normalizedStyle);
-    const scale = Math.min(2, Math.max(0, surfaceOpacity / 50));
+    const scale = Math.min(2, Math.max(1, surfaceOpacity / 50));
     root.style.setProperty('--surface-opacity-scale', scale.toString());
     if (theme === 'dark') root.classList.add('dark');
     else if (theme === 'light') root.classList.remove('dark');

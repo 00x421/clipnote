@@ -112,13 +112,13 @@
   gap: 8px;
   padding: 6px 14px;
   cursor: pointer;
-  transition: background 0.18s ease, color 0.18s ease;
+  transition: background 0.15s var(--ease-out, ease), color 0.15s var(--ease-out, ease), transform 0.15s var(--ease-out, ease);
   position: relative;
   font-size: 13px;
   border-radius: var(--radius-sm);
   margin: 0 6px;
 }
-.sb-item:hover { background: var(--surface-hover); }
+.sb-item:hover { background: var(--surface-hover); transform: translateY(-1px); }
 .sb-item.active { background: rgba(var(--accent-rgb), 0.08); }
 .sb-item.active .lbl { color: var(--accent); }
 .sb-item svg { width: 16px; height: 16px; color: var(--text-2); flex-shrink: 0; }
