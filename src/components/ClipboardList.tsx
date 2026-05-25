@@ -432,7 +432,7 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
 
             {isExpanded ? (
               <div className="expanded-section">
-                <div className="expanded-content">
+                <div className="expanded-content" key={expandedDetail ? 'loaded' : 'loading'}>
                   <ExpandedContent
                     entry={entry}
                     detail={expandedDetail}
