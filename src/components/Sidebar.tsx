@@ -1,4 +1,4 @@
-import { ClipboardList, Pin, Type, Link2, Image, Video, Music, Palette, Code2, File, MoreHorizontal, FileCode, Folder, Tag, Settings, Mail, Phone, ChevronDown } from 'lucide-react';
+import { Layers, Bookmark, AlignLeft, Link2, ImageIcon, Film, Music, Palette, Code2, File, MoreHorizontal, FileCode, Folder, Tag, Settings, Mail, Phone, ChevronDown } from 'lucide-react';
 import { useAppState } from '../store/AppContext';
 import type { TabType, ClipboardEntry } from '../types';
 import { useState } from 'react';
@@ -32,15 +32,15 @@ function collectApps(entries: ClipboardEntry[]): { app: string; count: number }[
 }
 
 const commonTypes: { key: string; label: string; icon: React.ReactNode }[] = [
-  { key: 'text', label: '文本', icon: <Type size={16} /> },
+  { key: 'text', label: '文本', icon: <AlignLeft size={16} /> },
   { key: 'url', label: '链接', icon: <Link2 size={16} /> },
-  { key: 'image', label: '图片', icon: <Image size={16} /> },
+  { key: 'image', label: '图片', icon: <ImageIcon size={16} /> },
   { key: 'code', label: '代码', icon: <Code2 size={16} /> },
   { key: 'file', label: '文件', icon: <File size={16} /> },
 ];
 
 const rareTypes: { key: string; label: string; icon: React.ReactNode }[] = [
-  { key: 'video', label: '视频', icon: <Video size={16} /> },
+  { key: 'video', label: '视频', icon: <Film size={16} /> },
   { key: 'audio', label: '音频', icon: <Music size={16} /> },
   { key: 'color', label: '颜色', icon: <Palette size={16} /> },
   { key: 'email', label: '邮箱', icon: <Mail size={16} /> },
@@ -69,7 +69,7 @@ export default function Sidebar({ contentTypeFilter, onContentTypeChange }: Side
           className={`sb-item ${state.activeTab === 'history' && contentTypeFilter === '' && state.sourceAppFilter === '' ? 'active' : ''}`}
           onClick={() => { dispatch({ type: 'SET_TAB', payload: 'history' }); onContentTypeChange(''); clearAppFilter(); }}
         >
-          <ClipboardList size={16} />
+          <Layers size={16} />
           <span className="lbl">全部</span>
           <span className="cnt">{clipboardHistory.length}</span>
         </div>
@@ -77,7 +77,7 @@ export default function Sidebar({ contentTypeFilter, onContentTypeChange }: Side
           className={`sb-item ${state.activeTab === 'history' && contentTypeFilter === 'pinned' ? 'active' : ''}`}
           onClick={() => { dispatch({ type: 'SET_TAB', payload: 'history' }); onContentTypeChange('pinned'); clearAppFilter(); }}
         >
-          <Pin size={16} />
+          <Bookmark size={16} />
           <span className="lbl">置顶</span>
           <span className="cnt">{countPinned(clipboardHistory)}</span>
         </div>

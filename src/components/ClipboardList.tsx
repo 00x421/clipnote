@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, type RefObject } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
-import { Pin, Eye, EyeOff, ClipboardCopy, Star, Trash2, ExternalLink, ClipboardList as ClipboardListIcon, Mail, Phone, ChevronDown, Braces, FileText, Camera, Check } from 'lucide-react';
+import { Pin, Eye, EyeOff, ClipboardCopy, Bookmark, Trash2, ExternalLink, Inbox, Mail, Phone, ChevronDown, Braces, FileText, Camera, Check } from 'lucide-react';
 import type { ClipboardEntry, ClipboardDetail } from '../types';
 import { isSensitiveEntry, formatSensitivePreview, type MaskOptions } from '../utils/privacyMask';
 import { useImageSrc } from '../hooks/useImageCache';
@@ -340,7 +340,7 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
   if (items.length === 0) {
     return (
       <div className="empty-state">
-        <ClipboardListIcon size={36} strokeWidth={1.2} />
+        <Inbox size={36} strokeWidth={1.2} />
         <p>没有匹配的记录</p>
         <span className="empty-sub">试试其他筛选条件</span>
       </div>
@@ -421,7 +421,7 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
                     <ClipboardCopy size={12} />
                   </button>
                   <button className={`icon-btn pin-btn ${entry.is_pinned ? 'active' : ''}`} title={entry.is_pinned ? '取消置顶' : '置顶'} onClick={e => { e.stopPropagation(); onTogglePin?.(entry.id, !entry.is_pinned); }}>
-                    <Star size={12} />
+                    <Bookmark size={12} />
                   </button>
                   <button className="icon-btn" title="删除" onClick={e => { e.stopPropagation(); onDelete?.(entry.id); }}>
                     <Trash2 size={12} />

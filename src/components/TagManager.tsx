@@ -37,9 +37,9 @@ export default function TagManager({ entries, onCopy }: TagManagerProps) {
   if (tagMap.length === 0) {
     return (
       <div className="empty-state" style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <Tag size={48} />
+        <Tag size={36} strokeWidth={1.2} />
         <p style={{ fontSize: 14 }}>暂无标签</p>
-        <p style={{ fontSize: 12 }}>在详情面板给剪贴内容添加标签</p>
+        <span className="empty-sub">在剪贴板条目中添加标签后会自动出现在这里</span>
       </div>
     );
   }
@@ -69,10 +69,12 @@ export default function TagManager({ entries, onCopy }: TagManagerProps) {
       <div style={{ flex: 1, overflowY: 'auto', padding: '8px 16px' }}>
         {!selectedTag ? (
           <div className="empty-state">
+            <Tag size={36} strokeWidth={1.2} />
             <p>选择标签查看相关内容</p>
           </div>
         ) : filtered.length === 0 ? (
           <div className="empty-state">
+            <Tag size={36} strokeWidth={1.2} />
             <p>该标签下暂无内容</p>
           </div>
         ) : (

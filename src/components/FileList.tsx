@@ -132,8 +132,9 @@ export default function FileList({ groups, files, onCreateGroup, onDeleteGroup, 
         <div style={{ flex: 1, overflowY: 'auto', padding: '8px 16px' }}>
           {filteredFiles.length === 0 ? (
             <div className="empty-state">
-              <FolderOpen size={48} />
+              <FolderOpen size={36} strokeWidth={1.2} />
               <p>暂无收藏文件</p>
+              <span className="empty-sub">点击「添加文件」收藏常用路径</span>
             </div>
           ) : (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 8 }}>

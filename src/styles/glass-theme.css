@@ -379,7 +379,8 @@
 [data-style="mica"] .search-box, [data-style="acrylic"] .search-box { background: var(--g-search-bg); border: 1px solid var(--g-search-border); }
 [data-style="mica"] .search-box:focus-within, [data-style="acrylic"] .search-box:focus-within { border-color: rgba(var(--accent-rgb),0.4); box-shadow: var(--g-search-focus-shadow); }
 
-[data-style="mica"] .clip-item:hover, [data-style="acrylic"] .clip-item:hover { background: var(--g-item-hover-bg); }
+[data-style="mica"] .clip-item, [data-style="acrylic"] .clip-item { background: var(--g-item-hover-bg); }
+[data-style="mica"] .clip-item:hover, [data-style="acrylic"] .clip-item:hover { background: var(--g-card-hover-bg); }
 [data-style="mica"] .clip-item.selected, [data-style="acrylic"] .clip-item.selected { background: var(--g-item-selected-bg); }
 [data-style="mica"] .clip-item, [data-style="acrylic"] .clip-item { border-color: var(--g-border-rule); }
 [data-style="mica"] .clip-item:hover, [data-style="acrylic"] .clip-item:hover { border-color: var(--g-border-rule); }

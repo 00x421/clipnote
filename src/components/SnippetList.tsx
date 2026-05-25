@@ -141,7 +141,9 @@ export default function SnippetList({ groups, snippets, onCreateGroup, onDeleteG
         <div style={{ flex: 1, overflowY: 'auto', padding: '8px 16px' }}>
           {filteredSnippets.length === 0 ? (
             <div className="empty-state">
+              <FileText size={36} strokeWidth={1.2} />
               <p>暂无短语</p>
+              <span className="empty-sub">点击「新建短语」添加常用文本</span>
             </div>
           ) : (
             filteredSnippets.map(snippet => (

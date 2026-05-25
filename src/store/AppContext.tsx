@@ -48,7 +48,7 @@ const initialState: AppState = {
     max_history: 1000,
     deduplicate: true,
     style: 'mica',
-    surface_opacity: 50,
+    surface_opacity: 100,
     privacy_protection: false,
     privacy_prefix_visible: 3,
     privacy_suffix_visible: 3,

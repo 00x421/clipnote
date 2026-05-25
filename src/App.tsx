@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { MapPin, Settings, Minus, Square, X, ClipboardCopy, Pin, Trash2, Check, Search } from 'lucide-react';
+import { Pin, Settings, Minus, Maximize2, X, ClipboardCopy, Lock, Unlock, Trash2, Check, Search } from 'lucide-react';
 import { AppProvider, useAppState } from './store/AppContext';
 import Sidebar from './components/Sidebar';
 import ClipboardList from './components/ClipboardList';
@@ -403,7 +404,7 @@ function AppContent() {
         <div className="tb-center" />
         <div className="tb-right">
           <button className={`tb-btn ${windowPinned ? 'active' : ''}`} title={windowPinned ? '取消置顶' : '置顶窗口'} onClick={togglePinWindow}>
-            <MapPin size={10} />
+            {windowPinned ? <Lock size={10} /> : <Unlock size={10} />}
           </button>
           <button className={`tb-btn ${state.activeTab === 'settings' ? 'active' : ''}`} title="设置" onClick={() => dispatch({ type: 'SET_TAB', payload: state.activeTab === 'settings' ? 'history' : 'settings' })}>
             <Settings size={10} />
@@ -412,7 +413,7 @@ function AppContent() {
             <Minus size={10} />
           </button>
           <button className="tb-btn" title="最大化" onClick={() => appWindow.toggleMaximize()}>
-            <Square size={10} />
+            <Maximize2 size={10} />
           </button>
           <button className="tb-btn close" title="关闭" onClick={() => appWindow.hide()}>
             <X size={10} />
@@ -462,7 +463,18 @@ function AppContent() {
               ))}
             </div>
           ) : (
-            renderContent()
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={state.activeTab}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
+                style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden' }}
+              >
+                {renderContent()}
+              </motion.div>
+            </AnimatePresence>
           )}
         </div>
       </div>

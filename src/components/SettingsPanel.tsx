@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Sun, Moon, Monitor, Sparkles, Gem, ChevronDown } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Sun, Moon, Monitor, Sparkles, Gem, ChevronDown, Palette, Settings, ClipboardList, Shield, RotateCw, Power, Keyboard, Copy, Timer, Hash, ListOrdered, ShieldCheck, Eye, Mail } from 'lucide-react';
 import type { Settings as SettingsType } from '../types';
 import * as api from '../hooks/useApi';
 
@@ -9,23 +10,39 @@ interface SettingsPanelProps {
   onEnterSnap?: () => void;
 }
 
-function SettingsGroup({ title, defaultOpen, children }: { title: string; defaultOpen: boolean; children: React.ReactNode }) {
+function SettingsGroup({ title, icon, defaultOpen, children }: { title: string; icon: React.ReactNode; defaultOpen: boolean; children: React.ReactNode }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div className="settings-group">
       <div className="settings-group-header" onClick={() => setOpen(!open)}>
-        <span>{title}</span>
-        <ChevronDown size={14} style={{ transform: open ? 'rotate(0)' : 'rotate(-90deg)', transition: 'transform 0.1s' }} />
+        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span className="settings-group-icon">{icon}</span>
+          {title}
+        </span>
+        <ChevronDown size={14} style={{ transform: open ? 'rotate(0)' : 'rotate(-90deg)', transition: 'transform 0.15s var(--ease-out, ease)' }} />
       </div>
-      {open && <div className="settings-group-body">{children}</div>}
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            className="settings-group-body"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            style={{ overflow: 'hidden' }}
+          >
+            <div className="settings-group-card">{children}</div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
 
 function keyCodeToName(code: string): string | null {
-  if (code.startsWith('Key')) return code.slice(3); // KeyA → A
-  if (code.startsWith('Digit')) return code.slice(5); // Digit1 → 1
-  if (/^F(\d{1,2})$/.test(code)) return code; // F1-F24
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (/^F(\d{1,2})$/.test(code)) return code;
   const map: Record<string, string> = {
     Space: 'Space', Enter: 'Enter', Tab: 'Tab', Backquote: '`',
     Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']',
@@ -58,7 +75,6 @@ function HotkeyRecorder({ hotkey, onUpdateSetting, onError }: {
 
     if (e.key === 'Escape') { setRecording(false); return; }
 
-    // Ignore lone modifiers
     const isModifier = ['Control', 'Shift', 'Alt', 'Meta'].includes(e.key);
     if (isModifier) return;
 
@@ -117,15 +133,26 @@ function HotkeyRecorder({ hotkey, onUpdateSetting, onError }: {
   );
 }
 
+const retentionOptions = [
+  { value: '1', label: '1天' },
+  { value: '3', label: '3天' },
+  { value: '7', label: '7天' },
+  { value: '30', label: '30天' },
+  { value: '0', label: '永久' },
+];
+
 export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }: SettingsPanelProps) {
   const [hotkeyError, setHotkeyError] = useState<string | null>(null);
 
   return (
     <div className="settings-page">
-      <SettingsGroup title="外观" defaultOpen={true}>
+      <SettingsGroup title="外观" icon={<Palette size={14} />} defaultOpen={true}>
         <div className="setting-row">
-          <div>
-            <div className="setting-label">主题</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="setting-row-icon">{settings.theme === 'dark' ? <Moon size={14} /> : settings.theme === 'light' ? <Sun size={14} /> : <Monitor size={14} />}</span>
+            <div>
+              <div className="setting-label">主题</div>
+            </div>
           </div>
           <div style={{ display: 'flex', gap: 6 }}>
             {[
@@ -142,8 +169,11 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
           </div>
         </div>
         <div className="setting-row">
-          <div>
-            <div className="setting-label">视觉风格</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="setting-row-icon"><Gem size={14} /></span>
+            <div>
+              <div className="setting-label">视觉风格</div>
+            </div>
           </div>
           <div style={{ display: 'flex', gap: 6 }}>
             {[
@@ -159,13 +189,16 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
           </div>
         </div>
         <div className="setting-row">
-          <div>
-            <div className="setting-label">面板透明度</div>
-            <div className="setting-sublabel">调节面板底板的透明程度</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="setting-row-icon"><RotateCw size={14} /></span>
+            <div>
+              <div className="setting-label">面板透明度</div>
+              <div className="setting-sublabel">调节面板底板的透明程度</div>
+            </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <input type="range" min="0" max="100" value={settings.surface_opacity}
-              style={{ width: 100, accentColor: 'var(--accent)' }}
+            <input type="range" min="50" max="100" value={settings.surface_opacity}
+              className="settings-slider"
               onChange={e => onUpdateSetting('surface_opacity', e.target.value)} />
             <span style={{ fontSize: 11, color: 'var(--text-2)', minWidth: 28, textAlign: 'right' }}>
               {settings.surface_opacity}%
@@ -174,10 +207,13 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
         </div>
       </SettingsGroup>
 
-      <SettingsGroup title="通用" defaultOpen={true}>
+      <SettingsGroup title="通用" icon={<Settings size={14} />} defaultOpen={true}>
         <div className="setting-row">
-          <div>
-            <div className="setting-label">开机自启</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="setting-row-icon"><Power size={14} /></span>
+            <div>
+              <div className="setting-label">开机自启</div>
+            </div>
           </div>
           <button className={`toggle-switch ${settings.autostart ? 'on' : 'off'}`}
             onClick={() => onUpdateSetting('autostart', settings.autostart ? 'false' : 'true')}>
@@ -185,9 +221,12 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
           </button>
         </div>
         <div className="setting-row">
-          <div>
-            <div className="setting-label">全局快捷键</div>
-            <div className="setting-sublabel">呼出窗口的快捷键</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="setting-row-icon"><Keyboard size={14} /></span>
+            <div>
+              <div className="setting-label">全局快捷键</div>
+              <div className="setting-sublabel">呼出窗口的快捷键</div>
+            </div>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
             <HotkeyRecorder hotkey={settings.hotkey} onUpdateSetting={onUpdateSetting} onError={setHotkeyError} />
@@ -195,9 +234,12 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
           </div>
         </div>
         <div className="setting-row">
-          <div>
-            <div className="setting-label">贴靠模式</div>
-            <div className="setting-sublabel">切换为屏幕边缘的精简面板（Ctrl+`）</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="setting-row-icon"><Monitor size={14} /></span>
+            <div>
+              <div className="setting-label">贴靠模式</div>
+              <div className="setting-sublabel">切换为屏幕边缘的精简面板（Ctrl+`）</div>
+            </div>
           </div>
           <button className="win-btn accent" onClick={() => onEnterSnap?.()}>
             进入贴靠
@@ -205,11 +247,14 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
         </div>
       </SettingsGroup>
 
-      <SettingsGroup title="剪贴板" defaultOpen={false}>
+      <SettingsGroup title="剪贴板" icon={<ClipboardList size={14} />} defaultOpen={false}>
         <div className="setting-row">
-          <div>
-            <div className="setting-label">自动去重</div>
-            <div className="setting-sublabel">相同内容不重复记录</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="setting-row-icon"><Copy size={14} /></span>
+            <div>
+              <div className="setting-label">自动去重</div>
+              <div className="setting-sublabel">相同内容不重复记录</div>
+            </div>
           </div>
           <button className={`toggle-switch ${settings.deduplicate ? 'on' : 'off'}`}
             onClick={() => onUpdateSetting('deduplicate', settings.deduplicate ? 'false' : 'true')}>
@@ -217,30 +262,41 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
           </button>
         </div>
         <div className="setting-row">
-          <div>
-            <div className="setting-label">历史保留天数</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="setting-row-icon"><Timer size={14} /></span>
+            <div>
+              <div className="setting-label">历史保留天数</div>
+            </div>
           </div>
-          <select className="win-select" value={settings.retention_days}
-            onChange={e => onUpdateSetting('retention_days', e.target.value)}>
-            <option value="1">1 天</option>
-            <option value="3">3 天</option>
-            <option value="7">7 天</option>
-            <option value="30">30 天</option>
-            <option value="0">永久保留</option>
-          </select>
+          <div style={{ display: 'flex', gap: 4 }}>
+            {retentionOptions.map(opt => (
+              <button key={opt.value}
+                className={`win-btn ${String(settings.retention_days) === opt.value ? 'accent' : ''}`}
+                style={{ height: 26, fontSize: 11, padding: '0 8px' }}
+                onClick={() => onUpdateSetting('retention_days', opt.value)}>
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="setting-row">
-          <div>
-            <div className="setting-label">最大历史条数</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="setting-row-icon"><Hash size={14} /></span>
+            <div>
+              <div className="setting-label">最大历史条数</div>
+            </div>
           </div>
           <input className="win-input" type="number" style={{ width: 80, textAlign: 'center' }}
             value={settings.max_history} min={100} max={10000}
             onChange={e => onUpdateSetting('max_history', e.target.value)} />
         </div>
         <div className="setting-row">
-          <div>
-            <div className="setting-label">顺序粘贴模式</div>
-            <div className="setting-sublabel">按 Alt+V 逐条粘贴队列中的条目</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="setting-row-icon"><ListOrdered size={14} /></span>
+            <div>
+              <div className="setting-label">顺序粘贴模式</div>
+              <div className="setting-sublabel">按 Alt+V 逐条粘贴队列中的条目</div>
+            </div>
           </div>
           <button className={`toggle-switch ${settings.sequential_mode ? 'on' : 'off'}`}
             onClick={() => onUpdateSetting('sequential_mode', settings.sequential_mode ? 'false' : 'true')}>
@@ -249,11 +305,14 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
         </div>
       </SettingsGroup>
 
-      <SettingsGroup title="隐私" defaultOpen={false}>
+      <SettingsGroup title="隐私" icon={<Shield size={14} />} defaultOpen={false}>
         <div className="setting-row">
-          <div>
-            <div className="setting-label">隐私遮盖</div>
-            <div className="setting-sublabel">自动遮盖含敏感标签的条目内容</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="setting-row-icon"><ShieldCheck size={14} /></span>
+            <div>
+              <div className="setting-label">隐私遮盖</div>
+              <div className="setting-sublabel">自动遮盖含敏感标签的条目内容</div>
+            </div>
           </div>
           <button className={`toggle-switch ${settings.privacy_protection ? 'on' : 'off'}`}
             onClick={() => onUpdateSetting('privacy_protection', settings.privacy_protection ? 'false' : 'true')}>
@@ -261,24 +320,33 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
           </button>
         </div>
         <div className="setting-row">
-          <div>
-            <div className="setting-label">前缀可见字符</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="setting-row-icon"><Eye size={14} /></span>
+            <div>
+              <div className="setting-label">前缀可见字符</div>
+            </div>
           </div>
           <input className="win-input" type="number" style={{ width: 60, textAlign: 'center' }}
             value={settings.privacy_prefix_visible ?? 3} min={0} max={10}
             onChange={e => onUpdateSetting('privacy_prefix_visible', e.target.value)} />
         </div>
         <div className="setting-row">
-          <div>
-            <div className="setting-label">后缀可见字符</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="setting-row-icon"><Eye size={14} /></span>
+            <div>
+              <div className="setting-label">后缀可见字符</div>
+            </div>
           </div>
           <input className="win-input" type="number" style={{ width: 60, textAlign: 'center' }}
             value={settings.privacy_suffix_visible ?? 3} min={0} max={10}
             onChange={e => onUpdateSetting('privacy_suffix_visible', e.target.value)} />
         </div>
         <div className="setting-row">
-          <div>
-            <div className="setting-label">遮盖邮箱域名</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="setting-row-icon"><Mail size={14} /></span>
+            <div>
+              <div className="setting-label">遮盖邮箱域名</div>
+            </div>
           </div>
           <button className={`toggle-switch ${settings.privacy_mask_email_domain ? 'on' : 'off'}`}
             onClick={() => onUpdateSetting('privacy_mask_email_domain', settings.privacy_mask_email_domain ? 'false' : 'true')}>
