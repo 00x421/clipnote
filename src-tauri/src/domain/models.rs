@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::sync::{Arc, Mutex};
 
 // ── Domain constants ──────────────────────────────────────
 
@@ -109,4 +110,44 @@ pub fn truncate_content(content: &str, content_type: &str) -> String {
     }
     let truncated: String = content.chars().take(CONTENT_TRUNCATE_LEN).collect();
     format!("{}{}", truncated, TRUNCATE_SUFFIX)
+}
+
+/// Remove entries whose referenced image file no longer exists on disk.
+/// Deletes stale DB records as a side-effect (best-effort; errors logged, not propagated).
+///
+/// Pagination note: this may cause a single page to return fewer items than requested,
+/// but stale records are cleaned on first read, so subsequent pages are unaffected.
+pub fn filter_missing_images(
+    db: &Arc<Mutex<rusqlite::Connection>>,
+    entries: Vec<ClipboardEntry>,
+) -> Vec<ClipboardEntry> {
+    entries
+        .into_iter()
+        .filter(|e| {
+            if e.content_type != "image" {
+                return true;
+            }
+            // data: URIs and encrypted content are not file paths — keep them
+            if e.content.starts_with("data:") || e.content.starts_with("dpapi:") {
+                return true;
+            }
+            let path = std::path::Path::new(&e.content);
+            if path.is_absolute() && path.exists() {
+                return true;
+            }
+            // File is gone — clean up the stale DB record
+            log::warn!("Removing stale image entry id={}: file not found", e.id);
+            if let Ok(conn) = db.lock() {
+                let _ = conn.execute(
+                    "DELETE FROM entry_tags WHERE entry_id = ?",
+                    rusqlite::params![e.id],
+                );
+                let _ = conn.execute(
+                    "DELETE FROM clipboard_history WHERE id = ?",
+                    rusqlite::params![e.id],
+                );
+            }
+            false
+        })
+        .collect()
 }

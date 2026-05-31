@@ -62,21 +62,22 @@ function formatByteSize(bytes: number): string {
 function ClipPreview({ entry, masked, maskOptions }: { entry: ClipboardEntry; masked: boolean; maskOptions?: MaskOptions }) {
   const imageSrc = useImageSrc(entry.content_type === 'image' ? entry.content : null);
   const isImage = entry.content_type === 'image' && imageSrc;
+  const [imgFailed, setImgFailed] = useState(false);
 
-  if (masked && isImage) {
+  if (masked && isImage && !imgFailed) {
     return (
       <div className="clip-preview-image" style={{ filter: 'blur(6px)' }}>
-        <img src={imageSrc} alt="" loading="lazy" />
+        <img src={imageSrc} alt="" loading="lazy" onError={() => setImgFailed(true)} />
       </div>
     );
   }
   if (masked) {
     return <span className="clip-sensitive">{formatSensitivePreview(entry.preview, entry.content_type, maskOptions)}</span>;
   }
-  if (isImage) {
+  if (isImage && !imgFailed) {
     return (
       <div className="clip-preview-image">
-        <img src={imageSrc} alt="" loading="lazy" />
+        <img src={imageSrc} alt="" loading="lazy" onError={() => setImgFailed(true)} />
       </div>
     );
   }
@@ -136,6 +137,7 @@ function ExpandedContent({ entry, detail, masked, maskOptions, onImageLoad, form
 }) {
   const isImage = entry.content_type === 'image' || isImagePath(entry.content);
   const imageSrc = useImageSrc(isImage && !entry.content.startsWith('data:') ? entry.content : null);
+  const [imgFailed, setImgFailed] = useState(false);
 
   let content = detail?.content ?? entry.content;
   const htmlContent = detail?.html_content ?? entry.html_content;
@@ -154,10 +156,10 @@ function ExpandedContent({ entry, detail, masked, maskOptions, onImageLoad, form
   };
 
   if (masked) {
-    if (isImage) {
+    if (isImage && !imgFailed) {
       return (
         <div className="expanded-image" style={{ filter: 'blur(8px)' }}>
-          <img src={imgSrc} alt="" onLoad={handleImgLoad} />
+          <img src={imgSrc} alt="" onLoad={handleImgLoad} onError={() => setImgFailed(true)} />
         </div>
       );
     }
@@ -172,10 +174,10 @@ function ExpandedContent({ entry, detail, masked, maskOptions, onImageLoad, form
   if (entry.content_type === 'url') {
     return <UrlPreview url={content} linkTitle={linkTitle} faviconUrl={faviconUrl} />;
   }
-  if (isImage) {
+  if (isImage && !imgFailed) {
     return (
       <div className="expanded-image">
-        <img src={imgSrc} alt="" onLoad={handleImgLoad} />
+        <img src={imgSrc} alt="" onLoad={handleImgLoad} onError={() => setImgFailed(true)} />
       </div>
     );
   }

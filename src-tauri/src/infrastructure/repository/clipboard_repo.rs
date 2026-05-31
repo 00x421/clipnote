@@ -164,7 +164,7 @@ impl ClipboardRepo {
             .filter_map(|r| r.ok())
             .collect();
 
-        Ok(entries)
+        Ok(filter_missing_images(&self.db, entries))
     }
 
     pub fn add_clipboard(&self, request: &AddClipboardRequest) -> Result<i64, String> {
@@ -308,15 +308,21 @@ impl ClipboardRepo {
     ) -> Result<Vec<ClipboardEntry>, String> {
         let use_fts = query.chars().count() >= 3;
 
-        if use_fts {
-            if let Ok(entries) = self.search_with_fts(query, limit, content_type, source_app) {
-                if !entries.is_empty() {
-                    return Ok(entries);
+        let entries = if use_fts {
+            if let Ok(e) = self.search_with_fts(query, limit, content_type, source_app) {
+                if !e.is_empty() {
+                    e
+                } else {
+                    self.search_with_like(query, limit, content_type, source_app)?
                 }
+            } else {
+                self.search_with_like(query, limit, content_type, source_app)?
             }
-        }
+        } else {
+            self.search_with_like(query, limit, content_type, source_app)?
+        };
 
-        self.search_with_like(query, limit, content_type, source_app)
+        Ok(filter_missing_images(&self.db, entries))
     }
 
     fn search_with_fts(
@@ -438,13 +444,33 @@ impl ClipboardRepo {
 
     pub fn get_clipboard_detail(&self, id: i64) -> Result<ClipboardDetail, String> {
         let conn = self.db.lock().map_err(|e| e.to_string())?;
-        let result = conn.query_row(
-            "SELECT id, content, content_type, source_app, timestamp, preview, content_hash, tags, is_pinned, use_count, rich_content, is_sensitive, html_content, link_title, favicon_url, created_at
-             FROM clipboard_history WHERE id = ?1",
-            params![id],
-            |row| self.row_to_detail(row),
-        );
-        result.map_err(|e| e.to_string())
+        let detail = conn
+            .query_row(
+                "SELECT id, content, content_type, source_app, timestamp, preview, content_hash, tags, is_pinned, use_count, rich_content, is_sensitive, html_content, link_title, favicon_url, created_at
+                 FROM clipboard_history WHERE id = ?1",
+                params![id],
+                |row| self.row_to_detail(row),
+            )
+            .map_err(|e| e.to_string())?;
+        if detail.content_type == "image"
+            && !detail.content.starts_with("data:")
+            && !detail.content.starts_with("dpapi:")
+        {
+            let path = std::path::Path::new(&detail.content);
+            if path.is_absolute() && !path.exists() {
+                log::warn!("Removing stale image entry id={}: file not found", id);
+                let _ = conn.execute(
+                    "DELETE FROM entry_tags WHERE entry_id = ?",
+                    params![id],
+                );
+                let _ = conn.execute(
+                    "DELETE FROM clipboard_history WHERE id = ?",
+                    params![id],
+                );
+                return Err(format!("Image file not found for entry {}", id));
+            }
+        }
+        Ok(detail)
     }
 
     pub fn get_entry_content(&self, id: i64) -> Result<Option<String>, String> {
