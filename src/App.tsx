@@ -10,7 +10,6 @@ import TagManager from './components/TagManager';
 import SettingsPanel from './components/SettingsPanel';
 import ErrorBoundary from './components/ErrorBoundary';
 import SnapPanel from './components/SnapPanel';
-import SnapPill from './components/SnapPill';
 import * as api from './hooks/useApi';
 import { useClipboardEvents } from './hooks/useClipboardEvents';
 import { useThemeApply } from './hooks/useThemeApply';
@@ -161,8 +160,8 @@ function AppContent() {
 
   const enterSnap = useCallback(async () => {
     if (windowPinned) { setWindowPinned(false); await api.setWindowPinned(false); }
-    dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
     await api.snapEnter();
+    dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
   }, [dispatch, windowPinned]);
 
   const collapseToPill = useCallback(async () => {
@@ -171,8 +170,8 @@ function AppContent() {
   }, [dispatch]);
 
   const expandFromPill = useCallback(async () => {
-    dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
     await api.snapEnter();
+    dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
   }, [dispatch]);
 
   const exitSnap = useCallback(async () => {
@@ -406,15 +405,7 @@ function AppContent() {
   };
 
   // Snap mode renders (must be after handleDeleteClipboard/handleTogglePin)
-  if (windowMode === 'pill') {
-    return (
-      <div className="snap-pill-root">
-        <SnapPill count={state.clipboardHistory.length} onExpand={expandFromPill} />
-      </div>
-    );
-  }
-
-  if (windowMode === 'snap') {
+  if (windowMode === 'pill' || windowMode === 'snap') {
     return (
       <div className="snap-root">
         <SnapPanel
@@ -424,7 +415,9 @@ function AppContent() {
           onTogglePin={actions.togglePin}
           onDelete={handleDeleteClipboard}
           onCollapse={collapseToPill}
+          onExpand={expandFromPill}
           onExitSnap={exitSnap}
+          collapsed={windowMode === 'pill'}
           maskOptions={{ prefixVisible: state.settings.privacy_prefix_visible, suffixVisible: state.settings.privacy_suffix_visible, maskEmailDomain: state.settings.privacy_mask_email_domain }}
         />
       </div>

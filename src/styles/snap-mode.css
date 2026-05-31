@@ -2,50 +2,7 @@
 .snap-root {
   height: 100vh;
   background: transparent;
-}
-
-.snap-pill-root {
-  width: 28px;
-  height: 72px;
-  background: transparent;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.snap-pill {
-  width: 24px;
-  height: 64px;
-  border-radius: 12px;
-  background: var(--surface);
-  border: 1px solid var(--border-s);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  cursor: pointer;
-  position: relative;
-  box-shadow: var(--shadow-sm);
-  transition: background 0.1s, box-shadow 0.1s;
-}
-
-.snap-pill:hover {
-  background: var(--surface-hover);
-  box-shadow: var(--shadow-md);
-}
-
-.snap-pill-icon {
-  color: var(--accent);
-  opacity: 0.85;
-}
-
-.snap-pill-badge {
-  font-size: 9px;
-  font-weight: 400;
-  color: var(--accent);
-  font-family: var(--font-mono);
-  line-height: 1;
+  overflow: hidden;
 }
 
 /* ── Snap Panel ─────────────────────────────── */
@@ -56,9 +13,14 @@
   background: var(--surface);
   backdrop-filter: blur(60px) saturate(120%);
   -webkit-backdrop-filter: blur(60px) saturate(120%);
-  overflow: hidden;
   position: relative;
   border-left: 1px solid var(--border);
+}
+
+.snap-panel.snap-collapsed {
+  background: transparent;
+  border-left-color: transparent;
+  box-shadow: -1px 0 5px -4px var(--accent);
 }
 
 .snap-header {

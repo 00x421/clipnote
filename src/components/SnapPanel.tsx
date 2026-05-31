@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import { Virtuoso } from 'react-virtuoso';
 import {
   Pin,
@@ -56,7 +56,9 @@ interface SnapPanelProps {
   onTogglePin: (id: number, pinned: boolean) => void;
   onDelete: (id: number) => void;
   onCollapse: () => void;
+  onExpand: () => void;
   onExitSnap: () => void;
+  collapsed: boolean;
   maskOptions?: MaskOptions;
 }
 
@@ -67,14 +69,15 @@ export default function SnapPanel({
   onTogglePin,
   onDelete,
   onCollapse,
+  onExpand,
   onExitSnap,
+  collapsed,
   maskOptions,
 }: SnapPanelProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState('all');
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [snapPinned, setSnapPinned] = useState(false);
-  const autoHideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const filteredItems = useMemo(() => {
     let result = items;
@@ -104,15 +107,10 @@ export default function SnapPanel({
 
   const handleMouseLeave = useCallback(() => {
     if (snapPinned) return;
-    autoHideTimer.current = setTimeout(onCollapse, 800);
+    onCollapse();
   }, [snapPinned, onCollapse]);
 
-  const handleMouseEnter = useCallback(() => {
-    if (autoHideTimer.current) {
-      clearTimeout(autoHideTimer.current);
-      autoHideTimer.current = null;
-    }
-  }, []);
+  const handleMouseEnter = useCallback(() => {}, []);
 
   const allItems = useMemo(() => {
     const result: (ClipboardEntry | 'section-pinned' | 'section-recent')[] = [];
@@ -127,11 +125,19 @@ export default function SnapPanel({
     return result;
   }, [pinnedItems, recentItems]);
 
+  const handleRootMouseEnter = useCallback(() => {
+    if (collapsed) {
+      onExpand();
+      return;
+    }
+    handleMouseEnter();
+  }, [collapsed, onExpand, handleMouseEnter]);
+
   return (
     <div
-      className="snap-panel"
+      className={`snap-panel${collapsed ? ' snap-collapsed' : ''}`}
       onMouseLeave={handleMouseLeave}
-      onMouseEnter={handleMouseEnter}
+      onMouseEnter={handleRootMouseEnter}
     >
       {/* Header */}
       <div className="snap-header">
