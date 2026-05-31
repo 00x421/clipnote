@@ -74,14 +74,11 @@ pub fn snap_collapse(app: tauri::AppHandle) -> Result<(), String> {
     let window = app.get_webview_window("main").ok_or("No main window")?;
     let (screen_w, screen_h) = get_monitor_size(&window)?;
 
-    let pill_w = 28.0_f64;
-    let pill_h = 72.0_f64;
+    let edge_w = 12.0_f64;
+    let edge_h = screen_h;
 
-    window.set_size(tauri::LogicalSize::new(pill_w, pill_h)).map_err(|e| e.to_string())?;
-    window.set_position(tauri::LogicalPosition::new(screen_w - pill_w, (screen_h - pill_h) / 2.0)).map_err(|e| e.to_string())?;
-    window.set_always_on_top(true).map_err(|e| e.to_string())?;
-    window.set_skip_taskbar(true).map_err(|e| e.to_string())?;
-    window.set_resizable(false).map_err(|e| e.to_string())?;
+    window.set_size(tauri::LogicalSize::new(edge_w, edge_h)).map_err(|e| e.to_string())?;
+    window.set_position(tauri::LogicalPosition::new(screen_w - edge_w, 0.0)).map_err(|e| e.to_string())?;
     window.set_focusable(false).map_err(|e| e.to_string())?;
 
     #[cfg(target_os = "windows")]
