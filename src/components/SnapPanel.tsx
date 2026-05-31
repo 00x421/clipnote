@@ -261,6 +261,7 @@ function SnapClipCard({
   const [showRich, setShowRich] = useState(false);
   const [showUrlPreview, setShowUrlPreview] = useState(false);
   const [revealed, setRevealed] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
 
   // Masked text when not revealed
   const maskedText = formatSensitivePreview(item.preview || item.content, item.content_type, maskOptions);
@@ -283,10 +284,10 @@ function SnapClipCard({
 
   const renderContent = () => {
     // Image
-    if (isImage && !(shouldMask && !revealed)) {
+    if (isImage && !(shouldMask && !revealed) && !imgFailed) {
       return (
         <div className="snap-card-image">
-          <img src={imageSrc} alt="" />
+          <img src={imageSrc} alt="" onError={() => setImgFailed(true)} />
         </div>
       );
     }

@@ -1,4 +1,4 @@
-use crate::domain::models::ClipboardEntry;
+use crate::domain::models::{filter_missing_images, ClipboardEntry};
 use crate::infrastructure::encryption;
 use rusqlite::{params, Connection};
 use std::collections::{HashMap, HashSet};
@@ -295,6 +295,6 @@ impl TagRepo {
                 history.push(entry);
             }
         }
-        Ok(history)
+        Ok(filter_missing_images(&self.conn, history))
     }
 }
