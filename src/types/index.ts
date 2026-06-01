@@ -67,6 +67,7 @@ export interface Settings {
   privacy_suffix_visible: number;
   privacy_mask_email_domain: boolean;
   sequential_mode: boolean;
+  clipboard_monitoring: boolean;
 }
 
 export type TabType = 'history' | 'snippets' | 'files' | 'tags' | 'settings';

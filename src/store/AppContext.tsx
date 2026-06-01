@@ -55,6 +55,7 @@ const initialState: AppState = {
     privacy_suffix_visible: 3,
     privacy_mask_email_domain: false,
     sequential_mode: false,
+    clipboard_monitoring: true,
   },
   searchQuery: '',
   sourceAppFilter: '',
@@ -115,8 +116,15 @@ function appReducer(state: AppState, action: AppAction): AppState {
       };
     case 'SET_WINDOW_MODE':
       return { ...state, windowMode: action.payload };
-    case 'SET_SETTING':
-      return { ...state, settings: { ...state.settings, [action.payload.key]: action.payload.value } };
+    case 'SET_SETTING': {
+      const { key, value } = action.payload;
+      const boolKeys = new Set(['autostart', 'deduplicate', 'privacy_protection', 'privacy_mask_email_domain', 'sequential_mode', 'clipboard_monitoring']);
+      const numKeys = new Set(['retention_days', 'max_history', 'surface_opacity', 'privacy_prefix_visible', 'privacy_suffix_visible']);
+      let parsed: string | number | boolean = value;
+      if (boolKeys.has(key)) parsed = value === 'true';
+      else if (numKeys.has(key)) parsed = Number(value) || 0;
+      return { ...state, settings: { ...state.settings, [key]: parsed } };
+    }
     default:
       return state;
   }

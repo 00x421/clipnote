@@ -245,12 +245,19 @@ function AppContent() {
   });
 
   const filteredHistory = useMemo(() => {
-    if (!hasActiveFilter) return state.clipboardHistory;
+    const sortPinnedFirst = (items: ClipboardEntry[]) =>
+      [...items].sort((a, b) => {
+        if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
+        return b.timestamp - a.timestamp;
+      });
+
+    if (!hasActiveFilter) return sortPinnedFirst(state.clipboardHistory);
 
     if (state.searchQuery.trim()) {
-      return contentTypeFilter === 'pinned'
+      const base = contentTypeFilter === 'pinned'
         ? searchResults.filter(i => i.is_pinned)
         : searchResults;
+      return sortPinnedFirst(base);
     }
 
     let result = state.clipboardHistory;
@@ -266,7 +273,7 @@ function AppContent() {
     if (state.sourceAppFilter) {
       result = result.filter(i => i.source_app === state.sourceAppFilter);
     }
-    return result;
+    return sortPinnedFirst(result);
   }, [hasActiveFilter, state.clipboardHistory, state.searchQuery, contentTypeFilter, state.sourceAppFilter, searchResults]);
 
   const handleContextMenu = (e: React.MouseEvent, itemId: number) => {
