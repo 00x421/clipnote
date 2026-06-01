@@ -220,8 +220,18 @@
 }
 
 .snap-card.selected {
-  border-color: rgba(var(--accent-rgb), 0.35);
-  box-shadow: 0 0 0 2px var(--accent-light);
+  background: var(--surface-selected);
+}
+.snap-card.keyboard-focused {
+  border-color: var(--border-s);
+  box-shadow: var(--shadow-xs);
+  transform: translateY(-1px);
+}
+.snap-card.selected.keyboard-focused {
+  background: var(--surface-selected);
+  border-color: var(--border-s);
+  box-shadow: var(--shadow-xs);
+  transform: translateY(-1px);
 }
 
 /* ── Card Meta (top bar) ────────────────────── */
@@ -574,7 +584,10 @@
 }
 
 .dark .snap-card.selected {
-  border-color: rgba(var(--accent-rgb), 0.35);
+  background: var(--surface-selected);
+}
+.dark .snap-card.keyboard-focused {
+  border-color: rgba(255, 255, 255, 0.12);
 }
 
 .dark .snap-card-text.code {

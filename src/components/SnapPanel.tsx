@@ -1,5 +1,5 @@
-import { useState, useCallback, useMemo } from 'react';
-import { Virtuoso } from 'react-virtuoso';
+import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
+import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import {
   Pin,
   ChevronLeft,
@@ -78,6 +78,8 @@ export default function SnapPanel({
   const [activeFilter, setActiveFilter] = useState('all');
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [snapPinned, setSnapPinned] = useState(false);
+  const [focusedIndex, setFocusedIndex] = useState(-1);
+  const virtuosoRef = useRef<VirtuosoHandle>(null);
 
   const filteredItems = useMemo(() => {
     let result = items;
@@ -124,6 +126,95 @@ export default function SnapPanel({
     }
     return result;
   }, [pinnedItems, recentItems]);
+
+  // Map filteredItems index → Virtuoso allItems index (skipping section headers)
+  const itemToVirtuosoIndex = useMemo(() => {
+    const map: number[] = [];
+    let vi = 0;
+    for (const item of allItems) {
+      if (typeof item === 'string') { vi++; continue; }
+      map.push(vi);
+      vi++;
+    }
+    return map;
+  }, [allItems]);
+
+  const focusedItemId = useMemo(() => {
+    if (focusedIndex < 0 || focusedIndex >= filteredItems.length) return null;
+    return filteredItems[focusedIndex].id;
+  }, [filteredItems, focusedIndex]);
+
+  // Keyboard navigation
+  useEffect(() => {
+    if (collapsed) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement).tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+      switch (e.key) {
+        case 'ArrowDown': {
+          e.preventDefault();
+          const next = Math.min(focusedIndex + 1, filteredItems.length - 1);
+          if (next !== focusedIndex) {
+            setFocusedIndex(next);
+            setSelectedId(filteredItems[next].id);
+            const vi = itemToVirtuosoIndex[next];
+            if (vi !== undefined) virtuosoRef.current?.scrollIntoView({ index: vi, align: 'center', behavior: 'auto' });
+          }
+          break;
+        }
+        case 'ArrowUp': {
+          e.preventDefault();
+          const prev = Math.max(focusedIndex - 1, 0);
+          if (prev !== focusedIndex) {
+            setFocusedIndex(prev);
+            setSelectedId(filteredItems[prev].id);
+            const vi = itemToVirtuosoIndex[prev];
+            if (vi !== undefined) virtuosoRef.current?.scrollIntoView({ index: vi, align: 'center', behavior: 'auto' });
+          }
+          break;
+        }
+        case 'Enter': {
+          e.preventDefault();
+          if (focusedIndex >= 0 && focusedIndex < filteredItems.length) {
+            onPaste(filteredItems[focusedIndex].id);
+          }
+          break;
+        }
+        case 'Delete': {
+          e.preventDefault();
+          if (focusedIndex >= 0 && focusedIndex < filteredItems.length) {
+            onDelete(filteredItems[focusedIndex].id);
+            const nextIdx = Math.min(focusedIndex, filteredItems.length - 2);
+            setFocusedIndex(nextIdx >= 0 ? nextIdx : -1);
+          }
+          break;
+        }
+        case 'Escape': {
+          e.preventDefault();
+          if (snapPinned) {
+            onExitSnap();
+          } else {
+            onCollapse();
+          }
+          break;
+        }
+        case '/': {
+          if (!e.ctrlKey && !e.altKey && !e.shiftKey) {
+            e.preventDefault();
+            const input = document.querySelector<HTMLInputElement>('.snap-search-input');
+            input?.focus();
+          }
+          break;
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [collapsed, focusedIndex, filteredItems, itemToVirtuosoIndex, snapPinned, onPaste, onDelete, onCollapse, onExitSnap]);
+
+  // Reset focus when filter/search changes
+  useEffect(() => { setFocusedIndex(-1); }, [activeFilter, searchQuery]);
 
   const handleRootMouseEnter = useCallback(() => {
     if (collapsed) {
@@ -197,6 +288,7 @@ export default function SnapPanel({
           </div>
         ) : (
           <Virtuoso
+            ref={virtuosoRef}
             data={allItems}
             itemContent={(_, item) => {
               if (item === 'section-pinned') {
@@ -210,6 +302,7 @@ export default function SnapPanel({
                   key={item.id}
                   item={item}
                   selected={selectedId === item.id}
+                  focused={focusedItemId === item.id}
                   onSelect={setSelectedId}
                   onCopy={onCopy}
                   onPaste={onPaste}
@@ -237,6 +330,7 @@ export default function SnapPanel({
 function SnapClipCard({
   item,
   selected,
+  focused,
   onSelect,
   onCopy,
   onPaste,
@@ -246,6 +340,7 @@ function SnapClipCard({
 }: {
   item: ClipboardEntry;
   selected: boolean;
+  focused: boolean;
   onSelect: (id: number) => void;
   onCopy: (id: number) => void;
   onPaste: (id: number) => void;
@@ -382,7 +477,7 @@ function SnapClipCard({
 
   return (
     <div
-      className={`snap-card${selected ? ' selected' : ''}${showUrlPreview ? ' expanded' : ''}`}
+      className={`snap-card${selected ? ' selected' : ''}${focused ? ' keyboard-focused' : ''}${showUrlPreview ? ' expanded' : ''}`}
       onClick={() => onSelect(item.id)}
       onDoubleClick={() => onPaste(item.id)}
     >

@@ -33,6 +33,15 @@ pub fn calc_visual_hash_from_path(path: &str) -> u64 {
 }
 
 static LISTENER_RUNNING: AtomicBool = AtomicBool::new(false);
+static LISTENER_PAUSED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_listener_paused(paused: bool) {
+    LISTENER_PAUSED.store(paused, Ordering::SeqCst);
+}
+
+pub fn is_listener_paused() -> bool {
+    LISTENER_PAUSED.load(Ordering::SeqCst)
+}
 
 pub fn start_listener(app: AppHandle) {
     if LISTENER_RUNNING.swap(true, Ordering::SeqCst) {
@@ -130,6 +139,9 @@ unsafe extern "system" fn clipboard_wnd_proc(
 ) -> LRESULT {
     match msg {
         WM_CLIPBOARDUPDATE => {
+            if LISTENER_PAUSED.load(Ordering::SeqCst) {
+                return LRESULT(0);
+            }
             let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
             if ptr != 0 {
                 let app = &*(ptr as *const AppHandle);

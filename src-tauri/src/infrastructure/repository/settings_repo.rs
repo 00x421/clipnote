@@ -17,6 +17,7 @@ pub struct Settings {
     pub privacy_suffix_visible: i32,
     pub privacy_mask_email_domain: bool,
     pub sequential_mode: bool,
+    pub clipboard_monitoring: bool,
 }
 
 impl Default for Settings {
@@ -35,6 +36,7 @@ impl Default for Settings {
             privacy_suffix_visible: 3,
             privacy_mask_email_domain: false,
             sequential_mode: false,
+            clipboard_monitoring: true,
         }
     }
 }
@@ -75,6 +77,7 @@ impl SettingsRepo {
                 "privacy_suffix_visible" => settings.privacy_suffix_visible = value.parse().unwrap_or(3),
                 "privacy_mask_email_domain" => settings.privacy_mask_email_domain = value == "true",
                 "sequential_mode" => settings.sequential_mode = value == "true",
+                "clipboard_monitoring" => settings.clipboard_monitoring = value == "true",
                 _ => {}
             }
         }
@@ -120,6 +123,7 @@ const VALID_KEYS: &[&str] = &[
     "privacy_suffix_visible",
     "privacy_mask_email_domain",
     "sequential_mode",
+    "clipboard_monitoring",
 ];
 
 fn validate_setting(key: &str, value: &str) -> Result<(), String> {
@@ -160,7 +164,7 @@ fn validate_setting(key: &str, value: &str) -> Result<(), String> {
             }
         }
         "autostart" | "deduplicate" | "privacy_protection" | "privacy_mask_email_domain"
-        | "sequential_mode" => {
+        | "sequential_mode" | "clipboard_monitoring" => {
             if value != "true" && value != "false" {
                 return Err(format!("{} must be true or false", key));
             }

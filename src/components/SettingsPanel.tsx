@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Sun, Moon, Monitor, Sparkles, Gem, ChevronDown, Palette, Settings, ClipboardList, Shield, RotateCw, Power, Keyboard, Copy, Timer, Hash, ListOrdered, ShieldCheck, Eye, Mail } from 'lucide-react';
+import { Sun, Moon, Monitor, Sparkles, Gem, ChevronDown, Palette, Settings, ClipboardList, Shield, RotateCw, Power, Keyboard, Copy, Timer, Hash, ListOrdered, ShieldCheck, Eye, Mail, Radio } from 'lucide-react';
 import type { Settings as SettingsType } from '../types';
 import * as api from '../hooks/useApi';
 
@@ -212,6 +212,19 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
         </div>
         <div className="setting-row">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="setting-row-icon"><Radio size={14} /></span>
+            <div>
+              <div className="setting-label">剪贴板监听</div>
+              <div className="setting-sublabel">关闭后不再记录任何剪贴板变化</div>
+            </div>
+          </div>
+          <button className={`toggle-switch ${settings.clipboard_monitoring ? 'on' : 'off'}`}
+            onClick={() => onUpdateSetting('clipboard_monitoring', settings.clipboard_monitoring ? 'false' : 'true')}>
+            <div className="toggle-thumb" />
+          </button>
+        </div>
+        <div className="setting-row">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <span className="setting-row-icon"><Keyboard size={14} /></span>
             <div>
               <div className="setting-label">全局快捷键</div>
@@ -292,6 +305,18 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
             onClick={() => onUpdateSetting('sequential_mode', settings.sequential_mode ? 'false' : 'true')}>
             <div className="toggle-thumb" />
           </button>
+        </div>
+      </SettingsGroup>
+
+      <SettingsGroup title="键盘导航" icon={<Keyboard size={14} />} defaultOpen={false}>
+        <div className="shortcut-list">
+          <div className="shortcut-row"><span className="shortcut-desc">上下移动焦点</span><span className="shortcut-keys"><kbd>↑</kbd><kbd>↓</kbd></span></div>
+          <div className="shortcut-row"><span className="shortcut-desc">粘贴当前条目</span><span className="shortcut-keys"><kbd>Enter</kbd></span></div>
+          <div className="shortcut-row"><span className="shortcut-desc">删除当前条目</span><span className="shortcut-keys"><kbd>Delete</kbd></span></div>
+          <div className="shortcut-row"><span className="shortcut-desc">清除选中 / 隐藏窗口</span><span className="shortcut-keys"><kbd>Esc</kbd></span></div>
+          <div className="shortcut-row"><span className="shortcut-desc">聚焦搜索框</span><span className="shortcut-keys"><kbd>/</kbd> <span className="shortcut-or">或</span> <kbd>Ctrl</kbd><kbd>F</kbd></span></div>
+          <div className="shortcut-row"><span className="shortcut-desc">全选</span><span className="shortcut-keys"><kbd>Ctrl</kbd><kbd>A</kbd></span></div>
+          <div className="shortcut-row"><span className="shortcut-desc">快速粘贴置顶项</span><span className="shortcut-keys"><kbd>Alt</kbd><kbd>1</kbd>~<kbd>9</kbd></span></div>
         </div>
       </SettingsGroup>
 

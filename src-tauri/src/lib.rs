@@ -193,6 +193,15 @@ pub fn run() {
             let app_handle = app.handle().clone();
             services::clipboard_listener::start_listener(app_handle.clone());
 
+            // Restore clipboard monitoring state from saved settings
+            {
+                use tauri::Manager;
+                let state = app.state::<AppState>();
+                if let Ok(settings) = state.settings_repo.get_settings() {
+                    services::clipboard_listener::set_listener_paused(!settings.clipboard_monitoring);
+                }
+            }
+
             services::tray::create_tray(app)?;
 
             // Register saved hotkey
