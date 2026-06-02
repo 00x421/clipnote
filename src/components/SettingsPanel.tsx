@@ -83,17 +83,17 @@ function HotkeyRecorder({ hotkey, onUpdateSetting, onError }: {
 
     try {
       await api.testHotkeyAvailable(combo);
-    } catch (err: any) {
-      onError(typeof err === 'string' ? err : '快捷键不可用');
+    } catch (err: unknown) {
+      onError(err instanceof Error ? err.message : typeof err === 'string' ? err : '快捷键不可用');
       return;
     }
 
     try {
       await api.registerHotkey(combo);
       onUpdateSetting('hotkey', combo);
-      onError(null as any);
-    } catch (err: any) {
-      onError(typeof err === 'string' ? err : '注册失败');
+      onError('');
+    } catch (err: unknown) {
+      onError(err instanceof Error ? err.message : typeof err === 'string' ? err : '注册失败');
     }
   }, [recording, onUpdateSetting, onError]);
 
@@ -206,6 +206,9 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
             </div>
           </div>
           <button className={`toggle-switch ${settings.autostart ? 'on' : 'off'}`}
+            role="switch"
+            aria-checked={settings.autostart}
+            aria-label="开机自启"
             onClick={() => onUpdateSetting('autostart', settings.autostart ? 'false' : 'true')}>
             <div className="toggle-thumb" />
           </button>
@@ -219,6 +222,9 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
             </div>
           </div>
           <button className={`toggle-switch ${settings.clipboard_monitoring ? 'on' : 'off'}`}
+            role="switch"
+            aria-checked={settings.clipboard_monitoring}
+            aria-label="剪贴板监听"
             onClick={() => onUpdateSetting('clipboard_monitoring', settings.clipboard_monitoring ? 'false' : 'true')}>
             <div className="toggle-thumb" />
           </button>
@@ -260,6 +266,9 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
             </div>
           </div>
           <button className={`toggle-switch ${settings.deduplicate ? 'on' : 'off'}`}
+            role="switch"
+            aria-checked={settings.deduplicate}
+            aria-label="自动去重"
             onClick={() => onUpdateSetting('deduplicate', settings.deduplicate ? 'false' : 'true')}>
             <div className="toggle-thumb" />
           </button>
@@ -302,6 +311,9 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
             </div>
           </div>
           <button className={`toggle-switch ${settings.sequential_mode ? 'on' : 'off'}`}
+            role="switch"
+            aria-checked={settings.sequential_mode}
+            aria-label="顺序粘贴模式"
             onClick={() => onUpdateSetting('sequential_mode', settings.sequential_mode ? 'false' : 'true')}>
             <div className="toggle-thumb" />
           </button>
@@ -330,6 +342,9 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
             </div>
           </div>
           <button className={`toggle-switch ${settings.privacy_protection ? 'on' : 'off'}`}
+            role="switch"
+            aria-checked={settings.privacy_protection}
+            aria-label="隐私遮盖"
             onClick={() => onUpdateSetting('privacy_protection', settings.privacy_protection ? 'false' : 'true')}>
             <div className="toggle-thumb" />
           </button>
@@ -364,6 +379,9 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
             </div>
           </div>
           <button className={`toggle-switch ${settings.privacy_mask_email_domain ? 'on' : 'off'}`}
+            role="switch"
+            aria-checked={settings.privacy_mask_email_domain}
+            aria-label="遮盖邮箱域名"
             onClick={() => onUpdateSetting('privacy_mask_email_domain', settings.privacy_mask_email_domain ? 'false' : 'true')}>
             <div className="toggle-thumb" />
           </button>

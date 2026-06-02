@@ -1,9 +1,10 @@
 import { useCallback, useRef } from 'react';
 import type { ClipboardEntry } from '../types';
+import type { AppAction } from '../store/AppContext';
 import * as api from './useApi';
 
 interface UseClipboardActionsParams {
-  dispatch: React.Dispatch<any>;
+  dispatch: React.Dispatch<AppAction>;
   showToast: (msg: string) => void;
   windowPinned: boolean;
 }
@@ -39,6 +40,10 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
     }
   }, [showToast, dispatch]);
 
+  const snapCopy = useCallback(async (id: number) => {
+    await copyItem(id);
+  }, [copyItem]);
+
   const pasteItem = useCallback(async (id: number) => {
     try {
       const d = await api.getClipboardDetail(id);
@@ -63,35 +68,30 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
   }, [showToast]);
 
   const togglePin = useCallback(async (id: number, pinned: boolean) => {
-    await api.togglePin(id, pinned);
-    dispatch({
-      type: 'SET_CLIPBOARD_HISTORY',
-      payload: historyRef.current.map(e => e.id === id ? { ...e, is_pinned: pinned } : e),
-    });
-  }, [dispatch]);
+    try {
+      await api.togglePin(id, pinned);
+      dispatch({
+        type: 'SET_CLIPBOARD_HISTORY',
+        payload: historyRef.current.map(e => e.id === id ? { ...e, is_pinned: pinned } : e),
+      });
+    } catch (e) {
+      console.error('置顶失败:', e);
+      showToast('操作失败');
+    }
+  }, [dispatch, showToast]);
 
   const updateTags = useCallback(async (id: number, tags: string[]) => {
-    await api.updateTags(id, tags);
-    dispatch({
-      type: 'SET_CLIPBOARD_HISTORY',
-      payload: historyRef.current.map(e => e.id === id ? { ...e, tags: [...tags] } : e),
-    });
-  }, [dispatch]);
-
-  const snapCopy = useCallback(async (id: number) => {
     try {
-      const d = await api.getClipboardDetail(id);
-      if (d.content_type === 'image') await api.setClipboardImage(d.content);
-      else await api.setClipboardContent(d.content);
-      api.incrementUseCount(id).catch(() => {});
-      bumpUseCount(historyRef, dispatch, id);
-      showToast('已复制');
-      api.playSound().catch(() => {});
+      await api.updateTags(id, tags);
+      dispatch({
+        type: 'SET_CLIPBOARD_HISTORY',
+        payload: historyRef.current.map(e => e.id === id ? { ...e, tags: [...tags] } : e),
+      });
     } catch (e) {
-      console.error('复制失败:', e);
-      showToast('复制失败');
+      console.error('更新标签失败:', e);
+      showToast('操作失败');
     }
-  }, [showToast, dispatch]);
+  }, [dispatch, showToast]);
 
   const snapPaste = useCallback(async (id: number) => {
     try {
@@ -107,9 +107,14 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
   }, [dispatch, showToast]);
 
   const deleteItem = useCallback(async (id: number) => {
-    await api.deleteClipboard(id);
-    dispatch({ type: 'DELETE_CLIPBOARD_ENTRY', payload: id });
-  }, [dispatch]);
+    try {
+      await api.deleteClipboard(id);
+      dispatch({ type: 'DELETE_CLIPBOARD_ENTRY', payload: id });
+    } catch (e) {
+      console.error('删除失败:', e);
+      showToast('删除失败');
+    }
+  }, [dispatch, showToast]);
 
   const deleteSelected = useCallback(async (ids: number[]) => {
     if (ids.length === 0) return;

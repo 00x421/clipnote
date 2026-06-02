@@ -85,9 +85,12 @@ export default function FileList({ groups, files, onCreateGroup, onDeleteGroup, 
           {groups.map(group => (
             <div
               key={group.id}
+              role="button"
+              tabIndex={0}
               className={`nav-item group-item ${selectedGroupId === group.id ? 'active' : ''}`}
               style={{ fontSize: 13, position: 'relative' }}
               onClick={() => { setSelectedGroupId(group.id); setRenamingGroupId(null); }}
+              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedGroupId(group.id); setRenamingGroupId(null); } }}
               onDoubleClick={() => handleRenameStart(group)}
               onContextMenu={e => { e.preventDefault(); handleRenameStart(group); }}
             >
@@ -139,7 +142,7 @@ export default function FileList({ groups, files, onCreateGroup, onDeleteGroup, 
           ) : (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 8 }}>
               {filteredFiles.map(file => (
-                <div key={file.id} className="clip-card" style={{ cursor: 'pointer' }} onClick={() => handleOpen(file.path)}>
+                <div key={file.id} className="clip-card" role="button" tabIndex={0} style={{ cursor: 'pointer' }} onClick={() => handleOpen(file.path)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleOpen(file.path); } }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     {file.is_folder ? <Folder size={16} style={{ color: 'var(--type-file-fg)' }} /> : <File size={16} style={{ color: 'var(--mica-text-tertiary)' }} />}
                     <span style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{file.name}</span>

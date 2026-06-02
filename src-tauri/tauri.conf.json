@@ -15,8 +15,8 @@
       {
         "title": "剪记",
         "label": "main",
-        "width": 600,
-        "height": 500,
+        "width": 520,
+        "height": 440,
         "minWidth": 400,
         "minHeight": 380,
         "center": true,

@@ -294,13 +294,13 @@
 
 .snap-card-type[data-type="text"],
 .snap-card-type[data-type="other"] {
-  background: rgba(84, 97, 120, 0.08);
-  color: #546178;
+  background: var(--type-text-bg);
+  color: var(--type-text);
 }
 
 .snap-card-type[data-type="code"] {
-  background: rgba(100, 80, 140, 0.08);
-  color: #64508c;
+  background: var(--type-code-bg);
+  color: var(--type-code);
 }
 
 .snap-card-type[data-type="url"] {
@@ -309,8 +309,8 @@
 }
 
 .snap-card-type[data-type="image"] {
-  background: rgba(160, 110, 60, 0.08);
-  color: #a06e3c;
+  background: var(--type-image-bg);
+  color: var(--type-image);
 }
 
 .snap-card-type[data-type="file"] {
@@ -319,33 +319,33 @@
 }
 
 .snap-card-type[data-type="rich_text"] {
-  background: rgba(70, 130, 90, 0.08);
-  color: #46825a;
+  background: var(--type-rich-text-bg);
+  color: var(--type-rich-text);
 }
 
 .snap-card-type[data-type="video"] {
-  background: rgba(160, 80, 40, 0.08);
-  color: #a05028;
+  background: var(--type-video-bg);
+  color: var(--type-video);
 }
 
 .snap-card-type[data-type="audio"] {
-  background: rgba(120, 70, 150, 0.08);
-  color: #784696;
+  background: var(--type-audio-bg);
+  color: var(--type-audio);
 }
 
 .snap-card-type[data-type="color"] {
-  background: rgba(170, 60, 110, 0.08);
-  color: #aa3c6e;
+  background: var(--type-color-bg);
+  color: var(--type-color);
 }
 
 .snap-card-type[data-type="email"] {
-  background: rgba(60, 110, 150, 0.08);
-  color: #3c6e96;
+  background: var(--type-email-bg);
+  color: var(--type-email);
 }
 
 .snap-card-type[data-type="phone"] {
-  background: rgba(34, 197, 94, 0.08);
-  color: #22c55e;
+  background: var(--type-phone-bg);
+  color: var(--type-phone);
 }
 
 .snap-card-size {

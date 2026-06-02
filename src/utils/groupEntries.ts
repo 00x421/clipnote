@@ -8,9 +8,11 @@ export function groupEntries(items: ClipboardEntry[]): SectionItem[] {
   const result: SectionItem[] = [];
   const pinned = items.filter(i => i.is_pinned);
   const unpinned = items.filter(i => !i.is_pinned);
-  const now = Date.now();
-  const today = unpinned.filter(i => now - i.timestamp < 86400000);
-  const older = unpinned.filter(i => now - i.timestamp >= 86400000);
+
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const today = unpinned.filter(i => i.timestamp >= todayStart);
+  const older = unpinned.filter(i => i.timestamp < todayStart);
 
   if (pinned.length > 0) {
     result.push({ type: 'header', label: '置顶' });

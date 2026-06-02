@@ -203,7 +203,9 @@ fn get_clipboard_html() -> Option<String> {
                     let len = GlobalSize(hglobal);
                     let bytes = std::slice::from_raw_parts(ptr as *const u8, len).to_vec();
                     let _ = GlobalUnlock(hglobal);
-                    String::from_utf8(bytes).ok()
+                    // Trim to the first null terminator — GlobalSize may overestimate
+                    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+                    String::from_utf8(bytes[..end].to_vec()).ok()
                 } else {
                     None
                 }

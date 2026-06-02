@@ -45,7 +45,7 @@ fn do_register(app_handle: &AppHandle, hotkey: &str) -> Result<(), String> {
 }
 
 pub fn check_window_shortcut(shortcut: &Shortcut, app: &AppHandle) -> bool {
-    let guard = WINDOW_SHORTCUT.lock().unwrap();
+    let guard = WINDOW_SHORTCUT.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(ref ws) = *guard {
         if shortcut == ws {
             // Toggle main window
@@ -96,7 +96,7 @@ pub fn test_hotkey_available(app_handle: AppHandle, hotkey: String) -> Result<bo
 
     // Check if it's the same as currently registered (always available for re-register)
     {
-        let guard = WINDOW_SHORTCUT.lock().unwrap();
+        let guard = WINDOW_SHORTCUT.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ref current) = *guard {
             if &shortcut == current {
                 return Ok(true);

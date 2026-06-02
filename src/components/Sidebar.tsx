@@ -1,4 +1,4 @@
-import { Layers, Bookmark, AlignLeft, Link2, ImageIcon, Film, Music, Palette, Code2, File, MoreHorizontal, FileCode, Folder, Tag, Settings, Mail, Phone, ChevronDown } from 'lucide-react';
+import { ClipboardList, Pin, AlignLeft, Link2, ImageIcon, Film, Music, Palette, Code2, File, MoreHorizontal, MessageSquare, Folder, Tag, Settings, Mail, Phone, ChevronDown } from 'lucide-react';
 import { useAppState } from '../store/AppContext';
 import type { TabType, ClipboardEntry } from '../types';
 import { useState, useMemo } from 'react';
@@ -10,14 +10,15 @@ interface SidebarProps {
   onContentTypeChange: (type: string) => void;
 }
 
-function countByType(entries: ClipboardEntry[], type: string): number {
-  if (!type) return entries.length;
-  if (type === 'text') return entries.filter(e => e.content_type === 'text' || e.content_type === 'rich_text').length;
-  return entries.filter(e => e.content_type === type).length;
-}
-
-function countPinned(entries: ClipboardEntry[]): number {
-  return entries.filter(e => e.is_pinned).length;
+function computeCounts(entries: ClipboardEntry[]): { total: number; pinned: number; byType: Record<string, number> } {
+  const byType: Record<string, number> = {};
+  let pinned = 0;
+  for (const e of entries) {
+    const t = e.content_type === 'rich_text' ? 'text' : e.content_type;
+    byType[t] = (byType[t] || 0) + 1;
+    if (e.is_pinned) pinned++;
+  }
+  return { total: entries.length, pinned, byType };
 }
 
 function collectApps(entries: ClipboardEntry[]): { app: string; count: number }[] {
@@ -50,14 +51,19 @@ const rareTypes: { key: string; label: string; icon: React.ReactNode }[] = [
 ];
 
 const pageItems: { id: TabType; label: string; icon: React.ReactNode }[] = [
-  { id: 'snippets', label: '快捷短语', icon: <FileCode size={16} /> },
+  { id: 'snippets', label: '快捷短语', icon: <MessageSquare size={16} /> },
   { id: 'files', label: '文件收藏', icon: <Folder size={16} /> },
   { id: 'tags', label: '标签管理', icon: <Tag size={16} /> },
 ];
 
+const handleKeyDown = (e: React.KeyboardEvent, handler: () => void) => {
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handler(); }
+};
+
 export default function Sidebar({ collapsed, contentTypeFilter, onContentTypeChange }: SidebarProps) {
   const { state, dispatch } = useAppState();
   const { clipboardHistory } = state;
+  const counts = useMemo(() => computeCounts(clipboardHistory), [clipboardHistory]);
   const apps = useMemo(() => collectApps(clipboardHistory), [clipboardHistory]);
   const [moreTypes, setMoreTypes] = useState(false);
 
@@ -67,20 +73,28 @@ export default function Sidebar({ collapsed, contentTypeFilter, onContentTypeCha
     <div className={`sidebar${collapsed ? ' collapsed' : ''}`}>
       <div className="sidebar-scroll">
         <div
+          role="button"
+          tabIndex={0}
+          aria-pressed={state.activeTab === 'history' && contentTypeFilter === '' && state.sourceAppFilter === ''}
           className={`sb-item ${state.activeTab === 'history' && contentTypeFilter === '' && state.sourceAppFilter === '' ? 'active' : ''}`}
           onClick={() => { dispatch({ type: 'SET_TAB', payload: 'history' }); onContentTypeChange(''); clearAppFilter(); }}
+          onKeyDown={e => handleKeyDown(e, () => { dispatch({ type: 'SET_TAB', payload: 'history' }); onContentTypeChange(''); clearAppFilter(); })}
         >
-          <Layers size={16} />
+          <ClipboardList size={16} />
           <span className="lbl">全部</span>
-          <span className="cnt">{clipboardHistory.length}</span>
+          <span className="cnt">{counts.total}</span>
         </div>
         <div
+          role="button"
+          tabIndex={0}
+          aria-pressed={state.activeTab === 'history' && contentTypeFilter === 'pinned'}
           className={`sb-item ${state.activeTab === 'history' && contentTypeFilter === 'pinned' ? 'active' : ''}`}
           onClick={() => { dispatch({ type: 'SET_TAB', payload: 'history' }); onContentTypeChange('pinned'); clearAppFilter(); }}
+          onKeyDown={e => handleKeyDown(e, () => { dispatch({ type: 'SET_TAB', payload: 'history' }); onContentTypeChange('pinned'); clearAppFilter(); })}
         >
-          <Bookmark size={16} />
+          <Pin size={16} />
           <span className="lbl">置顶</span>
-          <span className="cnt">{countPinned(clipboardHistory)}</span>
+          <span className="cnt">{counts.pinned}</span>
         </div>
 
         <div className="sb-divider" />
@@ -89,27 +103,35 @@ export default function Sidebar({ collapsed, contentTypeFilter, onContentTypeCha
         {commonTypes.map(item => (
           <div
             key={item.key}
+            role="button"
+            tabIndex={0}
+            aria-pressed={state.activeTab === 'history' && contentTypeFilter === item.key}
             className={`sb-item ${state.activeTab === 'history' && contentTypeFilter === item.key ? 'active' : ''}`}
             onClick={() => { dispatch({ type: 'SET_TAB', payload: 'history' }); onContentTypeChange(item.key); clearAppFilter(); }}
+            onKeyDown={e => handleKeyDown(e, () => { dispatch({ type: 'SET_TAB', payload: 'history' }); onContentTypeChange(item.key); clearAppFilter(); })}
           >
             {item.icon}
             <span className="lbl">{item.label}</span>
-            <span className="cnt">{countByType(clipboardHistory, item.key)}</span>
+            <span className="cnt">{counts.byType[item.key] || 0}</span>
           </div>
         ))}
-        <div className="sb-toggle" onClick={() => setMoreTypes(!moreTypes)}>
+        <div className="sb-toggle" role="button" tabIndex={0} onClick={() => setMoreTypes(!moreTypes)} onKeyDown={e => handleKeyDown(e, () => setMoreTypes(!moreTypes))}>
           <ChevronDown size={12} style={{ transform: moreTypes ? 'rotate(0)' : 'rotate(-90deg)', transition: 'transform 0.1s' }} />
           <span>{moreTypes ? '收起' : '更多类型'}</span>
         </div>
         {moreTypes && rareTypes.map(item => (
           <div
             key={item.key}
+            role="button"
+            tabIndex={0}
+            aria-pressed={state.activeTab === 'history' && contentTypeFilter === item.key}
             className={`sb-item ${state.activeTab === 'history' && contentTypeFilter === item.key ? 'active' : ''}`}
             onClick={() => { dispatch({ type: 'SET_TAB', payload: 'history' }); onContentTypeChange(item.key); clearAppFilter(); }}
+            onKeyDown={e => handleKeyDown(e, () => { dispatch({ type: 'SET_TAB', payload: 'history' }); onContentTypeChange(item.key); clearAppFilter(); })}
           >
             {item.icon}
             <span className="lbl">{item.label}</span>
-            <span className="cnt">{countByType(clipboardHistory, item.key)}</span>
+            <span className="cnt">{counts.byType[item.key] || 0}</span>
           </div>
         ))}
 
@@ -119,12 +141,20 @@ export default function Sidebar({ collapsed, contentTypeFilter, onContentTypeCha
             <div className="sb-label">按应用</div>
             {apps.map(({ app, count }) => (
               <div key={app}
+                role="button"
+                tabIndex={0}
+                aria-pressed={state.activeTab === 'history' && state.sourceAppFilter === app}
                 className={`sb-item ${state.activeTab === 'history' && state.sourceAppFilter === app ? 'active' : ''}`}
                 onClick={() => {
                   dispatch({ type: 'SET_TAB', payload: 'history' });
                   onContentTypeChange('');
                   dispatch({ type: 'SET_SOURCE_APP_FILTER', payload: state.sourceAppFilter === app ? '' : app });
                 }}
+                onKeyDown={e => handleKeyDown(e, () => {
+                  dispatch({ type: 'SET_TAB', payload: 'history' });
+                  onContentTypeChange('');
+                  dispatch({ type: 'SET_SOURCE_APP_FILTER', payload: state.sourceAppFilter === app ? '' : app });
+                })}
               >
                 <AppIcon app={app} size={14} />
                 <span className="lbl">{app}</span>
@@ -146,8 +176,12 @@ export default function Sidebar({ collapsed, contentTypeFilter, onContentTypeCha
           return (
             <div
               key={item.id}
+              role="button"
+              tabIndex={0}
+              aria-pressed={state.activeTab === item.id}
               className={`sb-item ${state.activeTab === item.id ? 'active' : ''}`}
               onClick={() => dispatch({ type: 'SET_TAB', payload: item.id })}
+              onKeyDown={e => handleKeyDown(e, () => dispatch({ type: 'SET_TAB', payload: item.id }))}
             >
               {item.icon}
               <span className="lbl">{item.label}</span>
@@ -158,7 +192,7 @@ export default function Sidebar({ collapsed, contentTypeFilter, onContentTypeCha
       </div>
 
       <div style={{ padding: '4px 0', borderTop: '1px solid var(--border)' }}>
-        <div className={`sb-item ${state.activeTab === 'settings' ? 'active' : ''}`} onClick={() => dispatch({ type: 'SET_TAB', payload: 'settings' })}>
+        <div role="button" tabIndex={0} aria-pressed={state.activeTab === 'settings'} className={`sb-item ${state.activeTab === 'settings' ? 'active' : ''}`} onClick={() => dispatch({ type: 'SET_TAB', payload: 'settings' })} onKeyDown={e => handleKeyDown(e, () => dispatch({ type: 'SET_TAB', payload: 'settings' }))}>
           <Settings size={16} />
           <span className="lbl">设置</span>
         </div>

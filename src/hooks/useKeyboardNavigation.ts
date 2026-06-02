@@ -41,11 +41,14 @@ export function useKeyboardNavigation({
   const callbacksRef = useRef({ onSelect, onCopy, onPaste, onDelete, onDeleteSelected, onSelectAll, onClearSelection, onFocusSearch, windowPinned });
   const enabledRef = useRef(enabled);
   const selectedIdsRef = useRef(selectedIds);
+  const focusedIndexRef = useRef(focusedIndex);
+  const lastSelectedIdRef = useRef<number | undefined>(undefined);
 
   itemsRef.current = items;
   callbacksRef.current = { onSelect, onCopy, onPaste, onDelete, onDeleteSelected, onSelectAll, onClearSelection, onFocusSearch, windowPinned };
   enabledRef.current = enabled;
   selectedIdsRef.current = selectedIds;
+  focusedIndexRef.current = focusedIndex;
 
   const selectItem = useCallback((index: number) => {
     setFocusedIndex(index);
@@ -77,6 +80,7 @@ export function useKeyboardNavigation({
 
       const items_ = itemsRef.current;
       const cb = callbacksRef.current;
+      const fi = focusedIndexRef.current;
 
       // Ctrl+A: select all
       if (e.key === 'a' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
@@ -102,8 +106,8 @@ export function useKeyboardNavigation({
       switch (e.key) {
         case 'ArrowDown': {
           e.preventDefault();
-          const next = Math.min(focusedIndex + 1, items_.length - 1);
-          if (next !== focusedIndex) {
+          const next = Math.min(fi + 1, items_.length - 1);
+          if (next !== fi) {
             selectItem(next);
             scrollToItem(next);
           }
@@ -111,8 +115,8 @@ export function useKeyboardNavigation({
         }
         case 'ArrowUp': {
           e.preventDefault();
-          const prev = Math.max(focusedIndex - 1, 0);
-          if (prev !== focusedIndex) {
+          const prev = Math.max(fi - 1, 0);
+          if (prev !== fi) {
             selectItem(prev);
             scrollToItem(prev);
           }
@@ -120,8 +124,8 @@ export function useKeyboardNavigation({
         }
         case 'Enter': {
           e.preventDefault();
-          if (focusedIndex >= 0 && focusedIndex < items_.length) {
-            cb.onPaste(items_[focusedIndex].id);
+          if (fi >= 0 && fi < items_.length) {
+            cb.onPaste(items_[fi].id);
           }
           break;
         }
@@ -130,14 +134,8 @@ export function useKeyboardNavigation({
           const sIds = selectedIdsRef.current;
           if (sIds && sIds.size > 1) {
             cb.onDeleteSelected?.();
-          } else if (focusedIndex >= 0 && focusedIndex < items_.length) {
-            cb.onDelete(items_[focusedIndex].id);
-            const nextIdx = Math.min(focusedIndex, items_.length - 2);
-            if (nextIdx >= 0) {
-              selectItem(nextIdx);
-            } else {
-              setFocusedIndex(-1);
-            }
+          } else if (fi >= 0 && fi < items_.length) {
+            cb.onDelete(items_[fi].id);
           }
           break;
         }
@@ -170,11 +168,21 @@ export function useKeyboardNavigation({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [enabled, focusedIndex, selectItem, scrollToItem]);
+  }, [enabled, selectItem, scrollToItem]);
 
   useEffect(() => {
-    if (focusedIndex >= items.length) {
-      setFocusedIndex(items.length > 0 ? items.length - 1 : -1);
+    // Clamp focusedIndex when items shrink (e.g. after deletion)
+    if (items.length === 0) {
+      if (focusedIndex !== -1) setFocusedIndex(-1);
+    } else if (focusedIndex >= items.length) {
+      setFocusedIndex(items.length - 1);
+    } else if (focusedIndex >= 0) {
+      // Re-select the item at the current index to keep it highlighted
+      const item = items[focusedIndex];
+      if (item && lastSelectedIdRef.current !== item.id) {
+        lastSelectedIdRef.current = item.id;
+        callbacksRef.current.onSelect(item.id);
+      }
     }
   }, [items, focusedIndex]);
 

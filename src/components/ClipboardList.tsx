@@ -1,6 +1,6 @@
-import { useState, useMemo, useEffect, useCallback, type RefObject, memo } from 'react';
+import { useState, useMemo, useEffect, useCallback, useRef, type RefObject, memo } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
-import { Pin, Eye, EyeOff, ClipboardCopy, Bookmark, Trash2, ExternalLink, Inbox, Mail, Phone, ChevronDown, Braces, FileText, Camera, Check, Clipboard } from 'lucide-react';
+import { Pin, Eye, EyeOff, ClipboardCopy, Trash2, ExternalLink, Inbox, Mail, Phone, ChevronDown, Braces, FileText, Camera, Check, Clipboard } from 'lucide-react';
 import type { ClipboardEntry } from '../types';
 import { isSensitiveEntry, formatSensitivePreview, type MaskOptions } from '../utils/privacyMask';
 import { useImageSrc } from '../hooks/useImageCache';
@@ -357,10 +357,13 @@ const ClipItem = memo(function ClipItem({
 
   return (
     <div
+      role="button"
+      tabIndex={0}
       className={`clip-item ${isSelected ? 'selected' : ''} ${isFocused ? 'keyboard-focused' : ''} ${entry.is_pinned ? 'pinned' : ''} ${isExpanded ? 'expanded' : ''}`}
       draggable={!isExpanded}
       onDragStart={handleDragStart}
       onClick={(e) => onSelect(entry.id, e)}
+      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(entry.id); } }}
       onDoubleClick={() => onDoubleClick?.(entry.id)}
       onContextMenu={e => onContextMenu?.(e, entry.id)}
       onMouseEnter={onPrefetch}
@@ -390,7 +393,7 @@ const ClipItem = memo(function ClipItem({
               <ClipboardCopy size={12} />
             </button>
             <button className={`icon-btn pin-btn ${entry.is_pinned ? 'active' : ''}`} title={entry.is_pinned ? '取消置顶' : '置顶'} onClick={e => { e.stopPropagation(); onTogglePin?.(entry.id, !entry.is_pinned); }}>
-              <Bookmark size={12} />
+              <Pin size={12} />
             </button>
             <button className="icon-btn" title="删除" onClick={e => { e.stopPropagation(); onDelete?.(entry.id); }}>
               <Trash2 size={12} />
@@ -478,28 +481,28 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
   const [imageDims, setImageDims] = useState<{ w: number; h: number } | null>(null);
   const [formatted, setFormatted] = useState(false);
 
-  const detailCache = useMemo(() => new Map<number, ClipboardEntry>(), []);
+  const detailCache = useRef(new Map<number, ClipboardEntry>());
 
   const prefetchDetail = useCallback((id: number) => {
-    if (detailCache.has(id)) return;
+    if (detailCache.current.has(id)) return;
     api.getClipboardDetail(id).then(d => {
-      if (detailCache.size > 10) {
-        const firstKey = detailCache.keys().next().value;
-        if (firstKey !== undefined) detailCache.delete(firstKey);
+      if (detailCache.current.size > 10) {
+        const firstKey = detailCache.current.keys().next().value;
+        if (firstKey !== undefined) detailCache.current.delete(firstKey);
       }
-      detailCache.set(id, d);
+      detailCache.current.set(id, d);
     }).catch(() => {});
-  }, [detailCache]);
+  }, []);
 
   useEffect(() => {
     if (expandedId === null) { setExpandedDetail(null); setImageDims(null); setFormatted(false); return; }
     setExpandedDetail(null);
     setImageDims(null);
     setFormatted(false);
-    const cached = detailCache.get(expandedId);
+    const cached = detailCache.current.get(expandedId);
     if (cached) {
       setExpandedDetail(cached);
-      detailCache.delete(expandedId);
+      detailCache.current.delete(expandedId);
       return;
     }
     let cancelled = false;
@@ -507,7 +510,7 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
       if (!cancelled) setExpandedDetail(d);
     }).catch(e => console.error('加载详情失败:', e));
     return () => { cancelled = true; };
-  }, [expandedId, detailCache]);
+  }, [expandedId]);
 
   useEffect(() => {
     if (expandedId !== null && !items.some(i => i.id === expandedId)) {

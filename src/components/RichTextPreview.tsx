@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { ClipboardCopy, Eye, WrapText } from 'lucide-react';
+import { Code2, Eye, WrapText } from 'lucide-react';
 import { repairHtml, sanitizeHtml } from '../utils/repairHtml';
 
 interface RichTextPreviewProps {
@@ -51,7 +51,7 @@ export default function RichTextPreview({ html }: RichTextPreviewProps) {
             title={showSource ? '渲染预览' : '查看源码'}
           >
             {showSource ? (
-              <ClipboardCopy size={13} />
+              <Code2 size={13} />
             ) : (
               <Eye size={13} />
             )}

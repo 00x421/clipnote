@@ -81,7 +81,7 @@ pub fn run() {
     let tag_repo = TagRepo::new(db_conn.clone());
     let app_state = AppState {
         db: db_conn.clone(),
-        clipboard_repo: ClipboardRepo::new(db_conn.clone(), TagRepo::new(db_conn.clone())),
+        clipboard_repo: ClipboardRepo::new(db_conn.clone(), tag_repo.clone()),
         settings_repo: SettingsRepo::new(db_conn.clone()),
         tag_repo,
     };
@@ -217,7 +217,7 @@ pub fn run() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let label = window.label().to_string();
                 if label == "main" {
-                    window.hide().unwrap();
+                    window.hide().unwrap_or_else(|e| log::warn!("Failed to hide window: {}", e));
                     api.prevent_close();
                 }
             }

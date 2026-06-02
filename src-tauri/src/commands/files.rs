@@ -51,12 +51,16 @@ pub fn get_file_groups(state: tauri::State<AppState>) -> Result<Vec<FileGroup>, 
 
 #[tauri::command]
 pub fn create_file_group(state: tauri::State<AppState>, name: String) -> Result<i64, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("分组名称不能为空".to_string());
+    }
     let conn = state.db.lock().map_err(|e| e.to_string())?;
     let now = now_timestamp();
 
     conn.execute(
         "INSERT INTO file_groups (name, sort_order, created_at) VALUES (?1, 0, ?2)",
-        [&name, &now.to_string()],
+        rusqlite::params![name, now],
     )
     .map_err(|e| e.to_string())?;
 
@@ -74,7 +78,7 @@ pub fn delete_file_group(state: tauri::State<AppState>, id: i64) -> Result<(), S
 #[tauri::command]
 pub fn rename_file_group(state: tauri::State<AppState>, id: i64, name: String) -> Result<(), String> {
     let conn = state.db.lock().map_err(|e| e.to_string())?;
-    conn.execute("UPDATE file_groups SET name = ?1 WHERE id = ?2", [&name, &id.to_string()])
+    conn.execute("UPDATE file_groups SET name = ?1 WHERE id = ?2", rusqlite::params![name, id])
         .map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -86,19 +90,31 @@ pub fn get_file_favorites(
 ) -> Result<Vec<FileFavorite>, String> {
     let conn = state.db.lock().map_err(|e| e.to_string())?;
 
-    let query = if let Some(gid) = group_id {
-        format!(
-            "SELECT id, group_id, path, name, is_folder, sort_order, created_at FROM file_favorites WHERE group_id = {} ORDER BY sort_order, id",
-            gid
-        )
+    let query = if let Some(_gid) = group_id {
+        "SELECT id, group_id, path, name, is_folder, sort_order, created_at FROM file_favorites WHERE group_id = ?1 ORDER BY sort_order, id".to_string()
     } else {
         "SELECT id, group_id, path, name, is_folder, sort_order, created_at FROM file_favorites ORDER BY sort_order, id".to_string()
     };
 
     let mut stmt = conn.prepare(&query).map_err(|e| e.to_string())?;
 
-    let files = stmt
-        .query_map([], |row| {
+    let files = if group_id.is_some() {
+        stmt.query_map(rusqlite::params![group_id], |row| {
+            Ok(FileFavorite {
+                id: row.get(0)?,
+                group_id: row.get(1)?,
+                path: row.get(2)?,
+                name: row.get(3)?,
+                is_folder: row.get::<_, i32>(4)? == 1,
+                sort_order: row.get(5)?,
+                created_at: row.get(6)?,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| { if r.is_err() { log::warn!("Failed to parse file_favorite row: {:?}", r); } r.ok() })
+        .collect()
+    } else {
+        stmt.query_map([], |row| {
             Ok(FileFavorite {
                 id: row.get(0)?,
                 group_id: row.get(1)?,
@@ -111,7 +127,8 @@ pub fn get_file_favorites(
         })
         .map_err(|e| e.to_string())?
         .filter_map(|r| r.ok())
-        .collect();
+        .collect()
+    };
 
     Ok(files)
 }
@@ -124,6 +141,10 @@ pub fn add_file_favorite(
     name: String,
     is_folder: bool,
 ) -> Result<i64, String> {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err("文件路径不能为空".to_string());
+    }
     let conn = state.db.lock().map_err(|e| e.to_string())?;
     let now = now_timestamp();
 

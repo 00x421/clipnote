@@ -91,9 +91,12 @@ export default function SnippetList({ groups, snippets, onCreateGroup, onDeleteG
           {groups.map(group => (
             <div
               key={group.id}
+              role="button"
+              tabIndex={0}
               className={`nav-item group-item ${selectedGroupId === group.id ? 'active' : ''}`}
               style={{ fontSize: 13, position: 'relative' }}
               onClick={() => { setSelectedGroupId(group.id); setRenamingGroupId(null); }}
+              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedGroupId(group.id); setRenamingGroupId(null); } }}
               onDoubleClick={() => handleRenameStart(group)}
               onContextMenu={e => {
                 e.preventDefault();

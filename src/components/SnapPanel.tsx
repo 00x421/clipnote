@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
+import { useState, useCallback, useMemo, useEffect, useRef, memo } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import {
   Pin,
@@ -6,7 +6,6 @@ import {
   X,
   Search,
   Code2,
-  FileCode,
   ExternalLink,
   Eye,
   EyeOff,
@@ -327,7 +326,7 @@ export default function SnapPanel({
   );
 }
 
-function SnapClipCard({
+const SnapClipCard = memo(function SnapClipCard({
   item,
   selected,
   focused,
@@ -420,7 +419,7 @@ function SnapClipCard({
             {showRich ? (
               <Code2 size={13} />
             ) : (
-              <FileCode size={13} />
+              <Eye size={13} />
             )}
           </button>
         </div>
@@ -477,8 +476,11 @@ function SnapClipCard({
 
   return (
     <div
+      role="button"
+      tabIndex={0}
       className={`snap-card${selected ? ' selected' : ''}${focused ? ' keyboard-focused' : ''}${showUrlPreview ? ' expanded' : ''}`}
       onClick={() => onSelect(item.id)}
+      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPaste(item.id); } }}
       onDoubleClick={() => onPaste(item.id)}
     >
       {/* Top meta bar — source + actions */}
@@ -522,4 +524,4 @@ function SnapClipCard({
       </div>
     </div>
   );
-}
+});

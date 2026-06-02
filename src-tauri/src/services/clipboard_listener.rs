@@ -1,5 +1,6 @@
 use log::{error, info};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use std::sync::Arc;
 use std::thread;
 use tauri::AppHandle;
 
@@ -11,9 +12,9 @@ use windows::Win32::System::DataExchange::{
 };
 #[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostMessageW, RegisterClassW,
     GetWindowLongPtrW, SetWindowLongPtrW, GWLP_USERDATA, HWND_MESSAGE, MSG, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WM_CLIPBOARDUPDATE, WNDCLASSW,
+    WM_CLIPBOARDUPDATE, WM_QUIT, WNDCLASSW,
 };
 #[cfg(target_os = "windows")]
 use windows::core::PCWSTR;
@@ -34,6 +35,8 @@ pub fn calc_visual_hash_from_path(path: &str) -> u64 {
 
 static LISTENER_RUNNING: AtomicBool = AtomicBool::new(false);
 static LISTENER_PAUSED: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "windows")]
+static LISTENER_HWND: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
 
 pub fn set_listener_paused(paused: bool) {
     LISTENER_PAUSED.store(paused, Ordering::SeqCst);
@@ -69,22 +72,24 @@ pub fn start_listener(app: AppHandle) {
 
 #[cfg(target_os = "windows")]
 fn start_win32_listener(app: AppHandle) {
-    unsafe {
-        let instance = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap();
-        let class_name: Vec<u16> = "ClipNoteClipboardListener\0"
-            .encode_utf16()
-            .collect();
+    let instance = unsafe {
+        windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap()
+    };
+    let class_name: Vec<u16> = "ClipNoteClipboardListener\0"
+        .encode_utf16()
+        .collect();
 
-        let wnd_class = WNDCLASSW {
-            lpfnWndProc: Some(clipboard_wnd_proc),
-            hInstance: HINSTANCE(instance.0),
-            lpszClassName: PCWSTR(class_name.as_ptr()),
-            ..Default::default()
-        };
+    let wnd_class = WNDCLASSW {
+        lpfnWndProc: Some(clipboard_wnd_proc),
+        hInstance: HINSTANCE(instance.0),
+        lpszClassName: PCWSTR(class_name.as_ptr()),
+        ..Default::default()
+    };
 
-        RegisterClassW(&wnd_class);
+    unsafe { RegisterClassW(&wnd_class) };
 
-        let hwnd = match CreateWindowExW(
+    let hwnd = match unsafe {
+        CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             PCWSTR(class_name.as_ptr()),
             PCWSTR(std::ptr::null()),
@@ -97,37 +102,42 @@ fn start_win32_listener(app: AppHandle) {
             None,
             Some(HINSTANCE(instance.0)),
             None,
-        ) {
-            Ok(h) => h,
-            Err(e) => {
-                error!("Failed to create clipboard listener window: {:?}", e);
-                LISTENER_RUNNING.store(false, Ordering::SeqCst);
-                return;
-            }
-        };
-
-        // Store AppHandle in window user data
-        let app_ptr = Box::into_raw(Box::new(app));
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, app_ptr as isize);
-
-        if let Err(e) = AddClipboardFormatListener(hwnd) {
-            error!("Failed to add clipboard format listener: {:?}", e);
-            let _ = Box::from_raw(app_ptr);
+        )
+    } {
+        Ok(h) => h,
+        Err(e) => {
+            error!("Failed to create clipboard listener window: {:?}", e);
             LISTENER_RUNNING.store(false, Ordering::SeqCst);
             return;
         }
+    };
 
-        info!("Win32 event-driven clipboard listener started");
+    // Store HWND immediately so stop_listener can post WM_QUIT even during setup
+    LISTENER_HWND.store(hwnd.0 as *mut std::ffi::c_void, Ordering::SeqCst);
 
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            DispatchMessageW(&msg);
-        }
+    // Store AppHandle in window user data using Arc
+    let app_ptr = Arc::into_raw(Arc::new(app));
+    unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, app_ptr as isize) };
 
-        let _ = RemoveClipboardFormatListener(hwnd);
-        let _ = Box::from_raw(app_ptr);
+    if let Err(e) = unsafe { AddClipboardFormatListener(hwnd) } {
+        error!("Failed to add clipboard format listener: {:?}", e);
+        unsafe { let _ = Arc::from_raw(app_ptr); }
+        LISTENER_HWND.store(std::ptr::null_mut(), Ordering::SeqCst);
         LISTENER_RUNNING.store(false, Ordering::SeqCst);
+        return;
     }
+
+    info!("Win32 event-driven clipboard listener started");
+
+    let mut msg = MSG::default();
+    while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
+        unsafe { DispatchMessageW(&msg) };
+    }
+
+    unsafe { let _ = RemoveClipboardFormatListener(hwnd); }
+    unsafe { let _ = Arc::from_raw(app_ptr); }
+    LISTENER_HWND.store(std::ptr::null_mut(), Ordering::SeqCst);
+    LISTENER_RUNNING.store(false, Ordering::SeqCst);
 }
 
 #[cfg(target_os = "windows")]
@@ -144,8 +154,11 @@ unsafe extern "system" fn clipboard_wnd_proc(
             }
             let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
             if ptr != 0 {
-                let app = &*(ptr as *const AppHandle);
-                crate::services::pipeline::process_clipboard_change(app);
+                let arc = Arc::from_raw(ptr as *const AppHandle);
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    crate::services::pipeline::process_clipboard_change(&arc);
+                }));
+                let _ = Arc::into_raw(arc);
             }
             LRESULT(0)
         }
@@ -213,4 +226,15 @@ fn start_polling_listener(app: AppHandle) {
 
 pub fn stop_listener() {
     LISTENER_RUNNING.store(false, Ordering::SeqCst);
+
+    #[cfg(target_os = "windows")]
+    {
+        let ptr = LISTENER_HWND.load(Ordering::SeqCst);
+        if !ptr.is_null() {
+            let hwnd = HWND(ptr as *mut _);
+            unsafe {
+                let _ = PostMessageW(Some(hwnd), WM_QUIT, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
 }

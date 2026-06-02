@@ -91,10 +91,14 @@ pub async fn fetch_and_store_metadata(
     let domain = extract_domain(&url);
     let favicon = build_favicon_url(&domain);
 
-    if let Ok(conn) = db.lock() {
-        let _ = conn.execute(
-            "UPDATE clipboard_history SET link_title = ?1, favicon_url = ?2 WHERE id = ?3",
-            rusqlite::params![title, favicon, entry_id],
-        );
-    }
+    let entry_id = entry_id;
+    let db = db;
+    tokio::task::spawn_blocking(move || {
+        if let Ok(conn) = db.lock() {
+            let _ = conn.execute(
+                "UPDATE clipboard_history SET link_title = ?1, favicon_url = ?2 WHERE id = ?3",
+                rusqlite::params![title, favicon, entry_id],
+            );
+        }
+    }).await.ok();
 }
