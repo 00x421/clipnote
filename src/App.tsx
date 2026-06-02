@@ -16,9 +16,11 @@ import { useThemeApply } from './hooks/useThemeApply';
 import { useHistoryFetch } from './hooks/useHistoryFetch';
 import { useSearch } from './hooks/useSearch';
 import { useKeyboardNavigation } from './hooks/useKeyboardNavigation';
-import { useSnapShortcut } from './hooks/useSnapShortcut';
 import { useToast } from './hooks/useToast';
 import { useClipboardActions } from './hooks/useClipboardActions';
+import { useWindowManager } from './hooks/useWindowManager';
+import { useSnapMode } from './hooks/useSnapMode';
+import { useContextMenu } from './hooks/useContextMenu';
 import type { ClipboardEntry } from './types';
 
 const appWindow = getCurrentWindow();
@@ -27,55 +29,15 @@ function AppContent() {
   const { state, dispatch } = useAppState();
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [contentTypeFilter, setContentTypeFilter] = useState('');
-  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; itemId: number } | null>(null);
-  const [windowPinned, setWindowPinned] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const sidebarManualRef = useRef(false);
-  const [titleCompact, setTitleCompact] = useState(false);
+  const {
+    sidebarCollapsed, setSidebarCollapsed, sidebarManualRef,
+    titleCompact, windowPinned, setWindowPinned, togglePinWindow,
+  } = useWindowManager();
   const { text: toastText, visible: toastVisible, show: showToast } = useToast();
-  const [shown, setShown] = useState(false);
   const settingsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingSettingsRef = useRef<Record<string, string>>({});
 
   useThemeApply(state.settings.theme, state.settings.style, state.settings.surface_opacity);
-
-  useEffect(() => {
-    const initSize = async () => {
-      try {
-        const factor = await appWindow.scaleFactor();
-        const size = await appWindow.outerSize();
-        const w = size.width / factor;
-        setTitleCompact(w <= 600);
-        if (w <= 520) setSidebarCollapsed(true);
-      } catch (e) { console.warn('Failed to get window size:', e); }
-    };
-    initSize();
-    const unlisten = appWindow.onResized(({ payload: size }) => {
-      const w = size.width;
-      if (w <= 520) {
-        if (!sidebarManualRef.current) setSidebarCollapsed(true);
-      } else {
-        sidebarManualRef.current = false;
-        setSidebarCollapsed(false);
-      }
-      setTitleCompact(w <= 600);
-    });
-    return () => { unlisten.then(fn => fn()); };
-  }, []);
-
-  useEffect(() => {
-    if (shown) return;
-    let cancelled = false;
-    requestAnimationFrame(() => {
-      if (cancelled) return;
-      requestAnimationFrame(() => {
-        if (cancelled) return;
-        appWindow.show();
-        setShown(true);
-      });
-    });
-    return () => { cancelled = true; };
-  }, [shown]);
 
   const setHistory = useCallback((items: ClipboardEntry[]) => {
     dispatch({ type: 'SET_CLIPBOARD_HISTORY', payload: items });
@@ -90,12 +52,6 @@ function AppContent() {
     appendHistory,
     pageSize: 50,
   });
-
-  const togglePinWindow = useCallback(async () => {
-    const next = !windowPinned;
-    setWindowPinned(next);
-    await api.setWindowPinned(next);
-  }, [windowPinned]);
 
   useEffect(() => {
     const loadData = async () => {
@@ -156,43 +112,11 @@ function AppContent() {
   }, []);
 
   // ── Snap mode ───────────────────────────────
-  const windowMode = state.windowMode;
-
-  const enterSnap = useCallback(async () => {
-    if (windowPinned) { setWindowPinned(false); await api.setWindowPinned(false); }
-    await api.snapEnter();
-    dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
-  }, [dispatch, windowPinned]);
-
-  const collapseToPill = useCallback(async () => {
-    dispatch({ type: 'SET_WINDOW_MODE', payload: 'pill' });
-    await api.snapCollapse();
-  }, [dispatch]);
-
-  const expandFromPill = useCallback(async () => {
-    await api.snapEnter();
-    dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
-  }, [dispatch]);
-
-  const exitSnap = useCallback(async () => {
-    dispatch({ type: 'SET_WINDOW_MODE', payload: 'normal' });
-    await api.snapRestore();
-  }, [dispatch]);
-
-  useSnapShortcut(useCallback(() => {
-    if (windowMode === 'normal') enterSnap();
-    else if (windowMode === 'snap') collapseToPill();
-    else expandFromPill();
-  }, [windowMode, enterSnap, collapseToPill, expandFromPill]));
-
-  useEffect(() => {
-    if (windowMode !== 'snap') return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') collapseToPill();
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [windowMode, collapseToPill]);
+  const { windowMode, enterSnap, collapseToPill, expandFromPill, exitSnap } = useSnapMode({
+    windowPinned,
+    setWindowPinned,
+    dispatch,
+  });
 
   const actions = useClipboardActions({ dispatch, showToast, windowPinned });
 
@@ -231,7 +155,7 @@ function AppContent() {
     settingsTimerRef.current = setTimeout(() => {
       const pending = { ...pendingSettingsRef.current };
       pendingSettingsRef.current = {};
-      Object.entries(pending).forEach(([k, v]) => api.setSetting(k, v));
+      Object.entries(pending).forEach(([k, v]) => api.setSetting(k, v).catch(e => console.error(`Failed to persist setting ${k}:`, e)));
     }, 200);
   };
 
@@ -276,30 +200,9 @@ function AppContent() {
     return sortPinnedFirst(result);
   }, [hasActiveFilter, state.clipboardHistory, state.searchQuery, contentTypeFilter, state.sourceAppFilter, searchResults]);
 
-  const handleContextMenu = (e: React.MouseEvent, itemId: number) => {
-    e.preventDefault();
-    if (!selectedIds.has(itemId)) {
-      setSelectedIds(new Set([itemId]));
-    }
-    const menuWidth = 230;
-    const menuHeight = 200;
-    let x = e.clientX;
-    let y = e.clientY;
-    if (x + menuWidth > window.innerWidth) x = window.innerWidth - menuWidth - 8;
-    if (y + menuHeight > window.innerHeight) y = window.innerHeight - menuHeight - 8;
-    setCtxMenu({ x, y, itemId });
-  };
-
-  const closeContextMenu = () => setCtxMenu(null);
-
-  useEffect(() => {
-    if (!ctxMenu) return;
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') closeContextMenu(); };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [ctxMenu]);
-
-  const isPinned = ctxMenu ? (state.clipboardHistory.find(e => e.id === ctxMenu.itemId)?.is_pinned ?? false) : false;
+  const { ctxMenu, openContextMenu: handleContextMenu, closeContextMenu, isPinned } = useContextMenu({
+    selectedIds, setSelectedIds,
+  });
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -484,7 +387,7 @@ function AppContent() {
           setSelectedIds(new Set());
         }} onScroll={() => { if (ctxMenu) closeContextMenu(); }}>
           {state.activeTab === 'history' && <div className="content-header">
-            <div className="search-box">
+            <div className="search-box" role="search">
               <Search size={14} />
               <input
                 type="text"
@@ -525,16 +428,16 @@ function AppContent() {
       {ctxMenu && (
         <>
           <div className="ctx-overlay" onClick={closeContextMenu} />
-          <div className="ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }}>
+          <div className="ctx-menu" role="menu" style={{ left: ctxMenu.x, top: ctxMenu.y }}>
             {selectedIds.size <= 1 && <>
-              <div className="ctx-item" onClick={async () => {
+              <div className="ctx-item" role="menuitem" onClick={async () => {
                 await actions.copyItem(ctxMenu.itemId);
                 closeContextMenu();
               }}>
                 <ClipboardCopy size={14} className="ctx-icon" /> <span>复制</span>
               </div>
               <div className="ctx-div" />
-              <div className="ctx-item" onClick={() => {
+              <div className="ctx-item" role="menuitem" onClick={() => {
                 actions.togglePin(ctxMenu.itemId, !isPinned);
                 showToast(isPinned ? '已取消置顶' : '已置顶');
                 closeContextMenu();
@@ -543,7 +446,7 @@ function AppContent() {
               </div>
               <div className="ctx-div" />
             </>}
-            <div className="ctx-item danger" onClick={() => {
+            <div className="ctx-item danger" role="menuitem" onClick={() => {
               if (selectedIds.size > 1) {
                 handleDeleteSelected();
               } else {
@@ -557,7 +460,7 @@ function AppContent() {
         </>
       )}
 
-      <div className={`toast ${toastVisible ? 'show' : ''}`}>
+      <div className={`toast ${toastVisible ? 'show' : ''}`} role="status" aria-live="polite">
         <Check size={14} />
         <span>{toastText}</span>
       </div>

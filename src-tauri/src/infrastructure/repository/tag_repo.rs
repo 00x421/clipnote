@@ -1,9 +1,10 @@
-use crate::domain::models::{filter_missing_images, ClipboardEntry};
+use crate::domain::models::ClipboardEntry;
 use crate::infrastructure::encryption;
 use rusqlite::{params, Connection};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+#[derive(Clone)]
 pub struct TagRepo {
     conn: Arc<Mutex<Connection>>,
 }
@@ -295,6 +296,28 @@ impl TagRepo {
                 history.push(entry);
             }
         }
-        Ok(filter_missing_images(&self.conn, history))
+        Ok(self.filter_missing_images(history))
+    }
+
+    fn filter_missing_images(&self, entries: Vec<ClipboardEntry>) -> Vec<ClipboardEntry> {
+        entries
+            .into_iter()
+            .filter(|e| {
+                if e.content_type != "image" { return true; }
+                if e.content.starts_with("data:") || e.content.starts_with("dpapi:") { return true; }
+                let path = std::path::Path::new(&e.content);
+                if path.is_absolute() && path.exists() { return true; }
+                log::warn!("Removing stale image entry id={}: file not found", e.id);
+                if let Ok(conn) = self.conn.lock() {
+                    if let Err(err) = conn.execute("DELETE FROM entry_tags WHERE entry_id = ?", params![e.id]) {
+                        log::error!("Failed to delete entry_tags for stale image {}: {}", e.id, err);
+                    }
+                    if let Err(err) = conn.execute("DELETE FROM clipboard_history WHERE id = ?", params![e.id]) {
+                        log::error!("Failed to delete stale image entry {}: {}", e.id, err);
+                    }
+                }
+                false
+            })
+            .collect()
     }
 }

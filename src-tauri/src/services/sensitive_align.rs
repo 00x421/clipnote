@@ -61,7 +61,10 @@ fn run_alignment(app_handle: AppHandle) {
         {
             let mut stmt = match conn_guard.prepare(&sql) {
                 Ok(s) => s,
-                Err(_) => break,
+                Err(e) => {
+                    log::error!("sensitive_align: prepare failed: {}", e);
+                    break;
+                }
             };
 
             let rows = match stmt.query_map(
@@ -77,7 +80,10 @@ fn run_alignment(app_handle: AppHandle) {
                 },
             ) {
                 Ok(r) => r,
-                Err(_) => break,
+                Err(e) => {
+                    log::error!("sensitive_align: query_map failed: {}", e);
+                    break;
+                }
             };
 
             for row in rows {
@@ -102,13 +108,19 @@ fn run_alignment(app_handle: AppHandle) {
             if *is_sensitive
                 && (!content_encrypted || !preview_encrypted || (html.is_some() && !html_encrypted))
             {
-                let _ = state
+                if let Err(e) = state
                     .clipboard_repo
-                    .encrypt_entry_with_conn(&conn_guard, *id);
+                    .encrypt_entry_with_conn(&conn_guard, *id)
+                {
+                    log::error!("sensitive_align: encrypt_entry {} failed: {}", id, e);
+                }
             } else if !*is_sensitive && (content_encrypted || preview_encrypted || html_encrypted) {
-                let _ = state
+                if let Err(e) = state
                     .clipboard_repo
-                    .decrypt_entry_with_conn(&conn_guard, *id);
+                    .decrypt_entry_with_conn(&conn_guard, *id)
+                {
+                    log::error!("sensitive_align: decrypt_entry {} failed: {}", id, e);
+                }
             }
         }
 

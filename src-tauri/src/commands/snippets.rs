@@ -49,12 +49,16 @@ pub fn get_snippet_groups(state: tauri::State<AppState>) -> Result<Vec<SnippetGr
 
 #[tauri::command]
 pub fn create_snippet_group(state: tauri::State<AppState>, name: String) -> Result<i64, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("分组名称不能为空".to_string());
+    }
     let conn = state.db.lock().map_err(|e| e.to_string())?;
     let now = now_timestamp();
 
     conn.execute(
         "INSERT INTO snippet_groups (name, sort_order, created_at) VALUES (?1, 0, ?2)",
-        [&name, &now.to_string()],
+        rusqlite::params![name, now],
     )
     .map_err(|e| e.to_string())?;
 
@@ -72,7 +76,7 @@ pub fn delete_snippet_group(state: tauri::State<AppState>, id: i64) -> Result<()
 #[tauri::command]
 pub fn rename_snippet_group(state: tauri::State<AppState>, id: i64, name: String) -> Result<(), String> {
     let conn = state.db.lock().map_err(|e| e.to_string())?;
-    conn.execute("UPDATE snippet_groups SET name = ?1 WHERE id = ?2", [&name, &id.to_string()])
+    conn.execute("UPDATE snippet_groups SET name = ?1 WHERE id = ?2", rusqlite::params![name, id])
         .map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -84,19 +88,30 @@ pub fn get_snippets(
 ) -> Result<Vec<Snippet>, String> {
     let conn = state.db.lock().map_err(|e| e.to_string())?;
 
-    let query = if let Some(gid) = group_id {
-        format!(
-            "SELECT id, group_id, content, title, sort_order, created_at FROM snippets WHERE group_id = {} ORDER BY sort_order, id",
-            gid
-        )
+    let query = if let Some(_gid) = group_id {
+        "SELECT id, group_id, content, title, sort_order, created_at FROM snippets WHERE group_id = ?1 ORDER BY sort_order, id".to_string()
     } else {
         "SELECT id, group_id, content, title, sort_order, created_at FROM snippets ORDER BY sort_order, id".to_string()
     };
 
     let mut stmt = conn.prepare(&query).map_err(|e| e.to_string())?;
 
-    let snippets = stmt
-        .query_map([], |row| {
+    let snippets = if group_id.is_some() {
+        stmt.query_map(rusqlite::params![group_id], |row| {
+            Ok(Snippet {
+                id: row.get(0)?,
+                group_id: row.get(1)?,
+                content: row.get(2)?,
+                title: row.get(3)?,
+                sort_order: row.get(4)?,
+                created_at: row.get(5)?,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| { if r.is_err() { log::warn!("Failed to parse snippet row: {:?}", r); } r.ok() })
+        .collect()
+    } else {
+        stmt.query_map([], |row| {
             Ok(Snippet {
                 id: row.get(0)?,
                 group_id: row.get(1)?,
@@ -108,7 +123,8 @@ pub fn get_snippets(
         })
         .map_err(|e| e.to_string())?
         .filter_map(|r| r.ok())
-        .collect();
+        .collect()
+    };
 
     Ok(snippets)
 }
@@ -120,12 +136,16 @@ pub fn create_snippet(
     content: String,
     title: String,
 ) -> Result<i64, String> {
+    let content = content.trim();
+    if content.is_empty() {
+        return Err("短语内容不能为空".to_string());
+    }
     let conn = state.db.lock().map_err(|e| e.to_string())?;
     let now = now_timestamp();
 
     conn.execute(
         "INSERT INTO snippets (group_id, content, title, sort_order, created_at) VALUES (?1, ?2, ?3, 0, ?4)",
-        [&group_id.to_string(), &content, &title, &now.to_string()],
+        rusqlite::params![group_id, content, title, now],
     )
     .map_err(|e| e.to_string())?;
 
@@ -142,7 +162,7 @@ pub fn update_snippet(
     let conn = state.db.lock().map_err(|e| e.to_string())?;
     conn.execute(
         "UPDATE snippets SET content = ?1, title = ?2 WHERE id = ?3",
-        [&content, &title, &id.to_string()],
+        rusqlite::params![content, title, id],
     )
     .map_err(|e| e.to_string())?;
     Ok(())

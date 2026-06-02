@@ -161,10 +161,10 @@ impl ClipboardRepo {
         let entries: Vec<ClipboardEntry> = stmt
             .query_map(param_refs.as_slice(), |row| self.row_to_entry(row))
             .map_err(|e| e.to_string())?
-            .filter_map(|r| r.ok())
+            .filter_map(|r| { if r.is_err() { log::warn!("Failed to parse history row: {:?}", r); } r.ok() })
             .collect();
 
-        Ok(filter_missing_images(&self.db, entries))
+        Ok(self.filter_missing_images(entries))
     }
 
     pub fn add_clipboard(&self, request: &AddClipboardRequest) -> Result<i64, String> {
@@ -249,7 +249,9 @@ impl ClipboardRepo {
                 let _ = std::fs::remove_file(path);
             }
         }
-        let _ = conn.execute("DELETE FROM entry_tags WHERE entry_id = ?", params![id]);
+        if let Err(err) = conn.execute("DELETE FROM entry_tags WHERE entry_id = ?", params![id]) {
+            log::error!("Failed to delete entry_tags for {}: {}", id, err);
+        }
         conn.execute("DELETE FROM clipboard_history WHERE id = ?1", params![id])
             .map_err(|e| e.to_string())?;
         Ok(())
@@ -257,34 +259,43 @@ impl ClipboardRepo {
 
     pub fn clear_history(&self) -> Result<(), String> {
         let conn = self.db.lock().map_err(|e| e.to_string())?;
-        // Get IDs of items to clear (non-pinned, no tags)
-        let ids: Vec<i64> = {
+        // Collect attachment paths for files that will be deleted
+        let attachment_paths: Vec<String> = {
             let mut stmt = conn
                 .prepare(
-                    "SELECT id FROM clipboard_history WHERE is_pinned = 0 AND tags = '[]'",
+                    "SELECT content FROM clipboard_history WHERE is_pinned = 0 AND tags = '[]' AND content_type = 'image'",
                 )
                 .map_err(|e| e.to_string())?;
             let rows = stmt.query_map([], |row| row.get(0)).map_err(|e| e.to_string())?;
-            rows.filter_map(|r| r.ok()).collect()
+            rows.filter_map(|r| r.ok())
+                .filter_map(|content: String| {
+                    let decrypted = self.maybe_decrypt_text(&content);
+                    if decrypted.contains("attachments") && std::path::Path::new(&decrypted).exists() {
+                        Some(decrypted)
+                    } else {
+                        None
+                    }
+                })
+                .collect()
         };
-        for id in ids {
-            let content_opt: Option<String> = conn
-                .query_row(
-                    "SELECT content FROM clipboard_history WHERE id = ?",
-                    params![id],
-                    |row| row.get(0),
-                )
-                .ok();
-            if let Some(content) = content_opt {
-                let decrypted = self.maybe_decrypt_text(&content);
-                let path = std::path::Path::new(&decrypted);
-                if decrypted.contains("attachments") && path.exists() {
-                    let _ = std::fs::remove_file(path);
-                }
+
+        // Delete entry_tags and history in two batch statements
+        conn.execute(
+            "DELETE FROM entry_tags WHERE entry_id IN (SELECT id FROM clipboard_history WHERE is_pinned = 0 AND tags = '[]')",
+            [],
+        ).map_err(|e| format!("clear_history: delete entry_tags: {}", e))?;
+        conn.execute(
+            "DELETE FROM clipboard_history WHERE is_pinned = 0 AND tags = '[]'",
+            [],
+        ).map_err(|e| format!("clear_history: delete entries: {}", e))?;
+
+        // Clean up attachment files after successful DB deletion
+        for path in attachment_paths {
+            if let Err(err) = std::fs::remove_file(&path) {
+                log::warn!("clear_history: failed to remove attachment {}: {}", path, err);
             }
-            let _ = conn.execute("DELETE FROM entry_tags WHERE entry_id = ?", params![id]);
-            let _ = conn.execute("DELETE FROM clipboard_history WHERE id = ?", params![id]);
         }
+
         let _ = conn.execute_batch("VACUUM;");
         Ok(())
     }
@@ -322,7 +333,7 @@ impl ClipboardRepo {
             self.search_with_like(query, limit, content_type, source_app)?
         };
 
-        Ok(filter_missing_images(&self.db, entries))
+        Ok(self.filter_missing_images(entries))
     }
 
     fn search_with_fts(
@@ -373,7 +384,7 @@ impl ClipboardRepo {
         let entries: Vec<ClipboardEntry> = stmt
             .query_map(param_refs.as_slice(), |row| self.row_to_entry(row))
             .map_err(|e| e.to_string())?
-            .filter_map(|r| r.ok())
+            .filter_map(|r| { if r.is_err() { log::warn!("Failed to parse FTS search row: {:?}", r); } r.ok() })
             .collect();
 
         Ok(entries)
@@ -422,7 +433,7 @@ impl ClipboardRepo {
         let entries = stmt
             .query_map(param_refs.as_slice(), |row| self.row_to_entry(row))
             .map_err(|e| e.to_string())?
-            .filter_map(|r| r.ok())
+            .filter_map(|r| { if r.is_err() { log::warn!("Failed to parse LIKE search row: {:?}", r); } r.ok() })
             .collect();
 
         Ok(entries)
@@ -508,7 +519,7 @@ impl ClipboardRepo {
             .map_err(|e| e.to_string())?
             .query_map(params![cutoff], |row| row.get(0))
             .map_err(|e| e.to_string())?
-            .filter_map(|r| r.ok())
+            .filter_map(|r| { if r.is_err() { log::warn!("Failed to parse cleanup image path row: {:?}", r); } r.ok() })
             .collect();
 
         for path in &deleted_rows {
@@ -527,7 +538,7 @@ impl ClipboardRepo {
                 )
                 .map_err(|e| e.to_string())?;
             let rows = stmt.query_map(params![cutoff], |row| row.get(0)).map_err(|e| e.to_string())?;
-            rows.filter_map(|r| r.ok()).collect()
+            rows.filter_map(|r| { if r.is_err() { log::warn!("Failed to parse cleanup expired id row: {:?}", r); } r.ok() }).collect()
         };
 
         for id in &expired_ids {
@@ -552,7 +563,7 @@ impl ClipboardRepo {
                 .map_err(|e| e.to_string())?
                 .query_map([], |row| row.get(0))
                 .map_err(|e| e.to_string())?
-                .filter_map(|r| r.ok())
+                .filter_map(|r| { if r.is_err() { log::warn!("Failed to parse orphan image path row: {:?}", r); } r.ok() })
                 .collect();
 
             if let Ok(entries) = std::fs::read_dir(&data_dir) {
@@ -569,6 +580,32 @@ impl ClipboardRepo {
         }
 
         Ok(count as u64)
+    }
+
+    // ── Image self-healing ───────────────────────────────
+
+    /// Remove entries whose referenced image file no longer exists on disk.
+    /// Deletes stale DB records as a side-effect (best-effort; errors logged, not propagated).
+    fn filter_missing_images(&self, entries: Vec<ClipboardEntry>) -> Vec<ClipboardEntry> {
+        entries
+            .into_iter()
+            .filter(|e| {
+                if e.content_type != "image" { return true; }
+                if e.content.starts_with("data:") || e.content.starts_with("dpapi:") { return true; }
+                let path = std::path::Path::new(&e.content);
+                if path.is_absolute() && path.exists() { return true; }
+                log::warn!("Removing stale image entry id={}: file not found", e.id);
+                if let Ok(conn) = self.db.lock() {
+                    if let Err(err) = conn.execute("DELETE FROM entry_tags WHERE entry_id = ?", params![e.id]) {
+                        log::error!("Failed to delete entry_tags for stale image {}: {}", e.id, err);
+                    }
+                    if let Err(err) = conn.execute("DELETE FROM clipboard_history WHERE id = ?", params![e.id]) {
+                        log::error!("Failed to delete stale image entry {}: {}", e.id, err);
+                    }
+                }
+                false
+            })
+            .collect()
     }
 
     // ── Encryption alignment helpers ──────────────────────

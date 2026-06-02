@@ -36,7 +36,7 @@ pub fn snap_enter(app: tauri::AppHandle) -> Result<(), String> {
 
     // Save current geometry before switching to snap layout (only on first entry from normal mode)
     {
-        let mut geo = crate::global_state::PRE_SNAP_GEOMETRY.lock().unwrap();
+        let mut geo = crate::global_state::PRE_SNAP_GEOMETRY.lock().unwrap_or_else(|e| e.into_inner());
         if geo.is_none() {
             if let Ok(size) = window.outer_size() {
                 if let Ok(pos) = window.outer_position() {
@@ -93,7 +93,7 @@ pub fn snap_collapse(app: tauri::AppHandle) -> Result<(), String> {
 pub fn snap_restore(app: tauri::AppHandle) -> Result<(), String> {
     let window = app.get_webview_window("main").ok_or("No main window")?;
 
-    let mut geo = crate::global_state::PRE_SNAP_GEOMETRY.lock().unwrap();
+    let mut geo = crate::global_state::PRE_SNAP_GEOMETRY.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((x, y, w, h)) = geo.take() {
         window.set_size(tauri::LogicalSize::new(w, h)).map_err(|e| e.to_string())?;
         window.set_position(tauri::LogicalPosition::new(x, y)).map_err(|e| e.to_string())?;

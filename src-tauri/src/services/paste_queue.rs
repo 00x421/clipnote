@@ -27,7 +27,7 @@ pub fn get_paste_queue(state: State<'_, PasteQueue>) -> Vec<i64> {
         .inner()
         .0
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .items
         .iter()
         .copied()
@@ -41,13 +41,13 @@ pub fn set_paste_queue(
     item_ids: Vec<i64>,
 ) -> Result<(), String> {
     if item_ids.is_empty() {
-        let mut queue = state.inner().0.lock().unwrap();
+        let mut queue = state.inner().0.lock().unwrap_or_else(|e| e.into_inner());
         queue.items.clear();
         queue.last_action_was_paste = false;
         return Ok(());
     }
 
-    let mut queue = state.inner().0.lock().unwrap();
+    let mut queue = state.inner().0.lock().unwrap_or_else(|e| e.into_inner());
     queue.items.clear();
     for id in item_ids {
         queue.items.push_back(id);
@@ -65,7 +65,7 @@ pub async fn paste_next_step(app_handle: tauri::AppHandle) {
     let db_state = app_handle.state::<AppState>();
 
     let id_opt = {
-        let mut queue = paste_state.inner().0.lock().unwrap();
+        let mut queue = paste_state.inner().0.lock().unwrap_or_else(|e| e.into_inner());
         queue.items.pop_front()
     };
 
@@ -88,7 +88,7 @@ pub async fn paste_next_step(app_handle: tauri::AppHandle) {
             #[cfg(target_os = "windows")]
             {
                 crate::commands::quick_panel::restore_foreground();
-                std::thread::sleep(std::time::Duration::from_millis(150));
+                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
                 crate::commands::quick_panel::do_paste();
             }
 
@@ -96,7 +96,7 @@ pub async fn paste_next_step(app_handle: tauri::AppHandle) {
         }
 
         let is_empty = {
-            let queue = paste_state.inner().0.lock().unwrap();
+            let queue = paste_state.inner().0.lock().unwrap_or_else(|e| e.into_inner());
             queue.items.is_empty()
         };
         if is_empty {

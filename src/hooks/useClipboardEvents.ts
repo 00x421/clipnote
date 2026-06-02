@@ -14,24 +14,7 @@ export function useClipboardEvents({ onNewEntry, onLinkMetadataUpdated }: UseCli
       'clipboard-change', async (event) => {
         try {
           const entry = await api.getClipboardDetail(event.payload.id);
-          onNewEntry({
-            id: entry.id,
-            content: entry.content,
-            content_type: entry.content_type,
-            source_app: entry.source_app,
-            timestamp: entry.timestamp,
-            preview: entry.preview,
-            content_hash: entry.content_hash,
-            tags: entry.tags,
-            is_pinned: entry.is_pinned,
-            use_count: entry.use_count,
-            is_external: entry.is_external,
-            rich_content: entry.rich_content,
-            is_sensitive: entry.is_sensitive,
-            html_content: entry.html_content,
-            link_title: entry.link_title,
-            favicon_url: entry.favicon_url,
-          });
+          onNewEntry(entry);
           api.playSound().catch(() => {});
         } catch (error) {
           console.error('Failed to save clipboard:', error);

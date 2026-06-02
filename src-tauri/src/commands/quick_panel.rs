@@ -252,7 +252,7 @@ pub async fn paste_content(
     #[cfg(target_os = "windows")]
     {
         release_modifiers();
-        std::thread::sleep(Duration::from_millis(50));
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
     do_paste();
 

@@ -96,7 +96,7 @@ fn open_url(url: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         Command::new("cmd")
-            .args(["/C", "start", "", url])
+            .args(["/C", "start", "", &shell_escape_arg(url)])
             .spawn()
             .map_err(|e| e.to_string())?;
     }
@@ -111,7 +111,7 @@ fn open_with_default_app(path: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         Command::new("cmd")
-            .args(["/C", "start", "", path])
+            .args(["/C", "start", "", &shell_escape_arg(path)])
             .spawn()
             .map_err(|e| e.to_string())?;
     }
@@ -120,6 +120,17 @@ fn open_with_default_app(path: &str) -> Result<(), String> {
         Command::new("open").arg(path).spawn().map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn shell_escape_arg(s: &str) -> String {
+    let needs_quoting = s.chars().any(|c| matches!(c, ' ' | '&' | '|' | '<' | '>' | '^' | '"' | '%'));
+    if needs_quoting {
+        let escaped = s.replace('"', "\"\"");
+        format!("\"{}\"", escaped)
+    } else {
+        s.to_string()
+    }
 }
 
 fn save_data_url_to_temp(
@@ -200,8 +211,11 @@ pub fn play_sound() -> Result<(), String> {
             fn PlaySoundW(pszSound: *const u16, hmod: *mut core::ffi::c_void, fdwSound: u32) -> i32;
         }
         let sound: Vec<u16> = "SystemAsterisk\0".encode_utf16().collect();
-        unsafe {
-            PlaySoundW(sound.as_ptr(), std::ptr::null_mut(), 0x10001);
+        let result = unsafe {
+            PlaySoundW(sound.as_ptr(), std::ptr::null_mut(), 0x10001)
+        };
+        if result == 0 {
+            log::warn!("PlaySoundW failed for SystemAsterisk");
         }
     }
     Ok(())
@@ -249,10 +263,14 @@ pub fn set_clipboard_html(html: String) -> Result<(), String> {
 
             let _ = SetClipboardData(cf_html, Some(HANDLE(h_mem.0)));
 
+            // Close Win32 clipboard first so arboard can open it. There is a tiny
+            // race window where another app could seize the clipboard between
+            // CloseClipboard and arboard's OpenClipboard, but this ordering is still
+            // safer than holding the Win32 clipboard open while arboard tries to open it.
+            let _ = CloseClipboard();
+
             let mut cb = Clipboard::new().map_err(|e| e.to_string())?;
             cb.set_text(&html).map_err(|e| e.to_string())?;
-
-            let _ = CloseClipboard();
         }
     }
     #[cfg(not(target_os = "windows"))]

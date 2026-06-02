@@ -15,7 +15,7 @@ interface AppState {
   windowMode: WindowMode;
 }
 
-type AppAction =
+export type AppAction =
   | { type: 'SET_TAB'; payload: TabType }
   | { type: 'SET_CLIPBOARD_HISTORY'; payload: ClipboardEntry[] }
   | { type: 'ADD_CLIPBOARD_ENTRY'; payload: ClipboardEntry }
