@@ -139,6 +139,23 @@
   scrollbar-width: none;
 }
 
+.snap-filters.more-filters {
+  padding-top: 0;
+  padding-bottom: 8px;
+  border-top: 1px dashed var(--border);
+  margin: 0 12px;
+  padding-left: 0;
+  padding-right: 0;
+  flex-wrap: wrap;
+}
+
+.snap-filter-chip.more {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-3);
+}
+
 .snap-filters::-webkit-scrollbar { display: none; }
 
 .snap-filter-chip {

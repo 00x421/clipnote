@@ -2,7 +2,6 @@ import { useState, useCallback, useMemo, useEffect, useRef, memo } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import {
   Pin,
-  ChevronLeft,
   X,
   Search,
   Code2,
@@ -13,6 +12,8 @@ import {
   Trash2,
   Inbox,
   Link,
+  ChevronsDown,
+  ChevronsUp,
 } from 'lucide-react';
 import type { ClipboardEntry } from '../types';
 import { useImageSrc } from '../hooks/useImageCache';
@@ -39,13 +40,22 @@ const TYPE_LABELS: Record<string, string> = {
   other: '其他',
 };
 
-const FILTERS = [
+const PRIMARY_FILTERS = [
   { id: 'all', label: '全部' },
   { id: 'text', label: '文本' },
   { id: 'url', label: '链接' },
   { id: 'image', label: '图片' },
+];
+
+const MORE_FILTERS = [
   { id: 'code', label: '代码' },
   { id: 'file', label: '文件' },
+  { id: 'video', label: '视频' },
+  { id: 'audio', label: '音频' },
+  { id: 'color', label: '颜色' },
+  { id: 'email', label: '邮件' },
+  { id: 'phone', label: '电话' },
+  { id: 'rich_text', label: '富文本' },
 ];
 
 interface SnapPanelProps {
@@ -76,6 +86,7 @@ export default function SnapPanel({
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [snapPinned, setSnapPinned] = useState(false);
   const [focusedIndex, setFocusedIndex] = useState(-1);
+  const [showMore, setShowMore] = useState(false);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
 
   const filteredItems = useMemo(() => {
@@ -83,11 +94,7 @@ export default function SnapPanel({
     if (activeFilter !== 'all') {
       result = result.filter(i => {
         if (activeFilter === 'text') return i.content_type === 'text' || i.content_type === 'other';
-        if (activeFilter === 'code') return i.content_type === 'code';
-        if (activeFilter === 'url') return i.content_type === 'url';
-        if (activeFilter === 'image') return i.content_type === 'image';
-        if (activeFilter === 'file') return i.content_type === 'file';
-        return true;
+        return i.content_type === activeFilter;
       });
     }
     if (searchQuery) {
@@ -227,7 +234,7 @@ export default function SnapPanel({
       <div className="snap-header">
         <div className="snap-title-group">
           <div className="snap-title-dot" />
-          <span className="snap-title">剪贴板</span>
+          <span className="snap-title">ClipNote</span>
           <span className="snap-title-count">{filteredItems.length}</span>
         </div>
         <div className="snap-controls">
@@ -237,9 +244,6 @@ export default function SnapPanel({
             title={snapPinned ? '取消固定' : '固定面板'}
           >
             <Pin size={14} fill={snapPinned ? 'currentColor' : 'none'} />
-          </button>
-          <button className="snap-ctrl-btn" onClick={onCollapse} title="收起">
-            <ChevronLeft size={14} />
           </button>
           <button className="snap-ctrl-btn" onClick={onExitSnap} title="退出贴靠模式">
             <X size={14} />
@@ -261,16 +265,36 @@ export default function SnapPanel({
 
       {/* Filters */}
       <div className="snap-filters">
-        {FILTERS.map(f => (
+        {PRIMARY_FILTERS.map(f => (
           <button
             key={f.id}
             className={`snap-filter-chip${activeFilter === f.id ? ' active' : ''}`}
-            onClick={() => setActiveFilter(f.id)}
+            onClick={() => { setActiveFilter(f.id); setShowMore(false); }}
           >
             {f.label}
           </button>
         ))}
+        <button
+          className={`snap-filter-chip more${showMore ? ' active' : ''}`}
+          onClick={() => setShowMore(v => !v)}
+        >
+          {showMore ? <ChevronsUp size={12} /> : <ChevronsDown size={12} />}
+          更多
+        </button>
       </div>
+      {showMore && (
+        <div className="snap-filters more-filters">
+          {MORE_FILTERS.map(f => (
+            <button
+              key={f.id}
+              className={`snap-filter-chip${activeFilter === f.id ? ' active' : ''}`}
+              onClick={() => { setActiveFilter(f.id); }}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Clip List */}
       <div className="snap-clip-list">
