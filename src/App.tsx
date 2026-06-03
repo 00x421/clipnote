@@ -315,13 +315,20 @@ function AppContent() {
   };
 
   // Snap mode renders (must be after handleDeleteClipboard/handleTogglePin)
+  const handleSnapPaste = useCallback(async (id: number, panelPinned: boolean) => {
+    await actions.snapPaste(id, panelPinned);
+    if (!panelPinned) {
+      collapseToPill();
+    }
+  }, [actions, collapseToPill]);
+
   if (windowMode === 'pill' || windowMode === 'snap') {
     return (
       <div className="snap-root">
         <SnapPanel
           items={state.clipboardHistory}
           onCopy={actions.snapCopy}
-          onPaste={actions.snapPaste}
+          onPaste={handleSnapPaste}
           onTogglePin={actions.togglePin}
           onDelete={handleDeleteClipboard}
           onCollapse={collapseToPill}

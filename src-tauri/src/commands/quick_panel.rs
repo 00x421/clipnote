@@ -205,7 +205,7 @@ pub fn set_window_pinned(app: tauri::AppHandle, pinned: bool) -> Result<(), Stri
     Ok(())
 }
 
-/// Unified paste: write clipboard → manage window → restore foreground → Ctrl+V
+/// Unified paste: write clipboard → restore foreground → hide → Ctrl+V
 #[tauri::command]
 pub async fn paste_content(
     app: tauri::AppHandle,
@@ -223,9 +223,22 @@ pub async fn paste_content(
         write_text_with_retry(&content)?;
     }
 
-    // 2. Handle window
+    // 2. Restore previous foreground window WHILE we still own the foreground.
+    //    SetForegroundWindow is restricted to the foreground process — any
+    //    window modification (hide / set_focusable(false) / WS_EX_NOACTIVATE)
+    //    can cause Windows to revoke our foreground privilege.
+    restore_foreground();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    // 3. Verify foreground switched away from us, retry if needed
+    #[cfg(target_os = "windows")]
+    if is_own_window_focused(&app) {
+        restore_foreground();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    // 4. Now safe to modify our window
     if pinned {
-        // Pinned: just ensure non-focusable, keep always_on_top
         if let Some(window) = app.get_webview_window("main") {
             let _ = window.set_focusable(false);
         }
@@ -233,22 +246,7 @@ pub async fn paste_content(
         let _ = window.hide();
     }
 
-    tokio::time::sleep(Duration::from_millis(50)).await;
-
-    // 3. Restore previous foreground window
-    restore_foreground();
-
-    // 4. Wait for Windows to settle focus
-    tokio::time::sleep(Duration::from_millis(150)).await;
-
-    // 5. Verify foreground is correct, retry if our window stole focus back
-    #[cfg(target_os = "windows")]
-    if is_own_window_focused(&app) {
-        restore_foreground();
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-
-    // 6. Release stuck modifiers then simulate Ctrl+V
+    // 5. Release stuck modifiers then simulate Ctrl+V
     #[cfg(target_os = "windows")]
     {
         release_modifiers();
@@ -256,7 +254,7 @@ pub async fn paste_content(
     }
     do_paste();
 
-    // 7. For pinned mode, restore focus to target after paste
+    // 6. For pinned mode, restore focus to target after paste
     if pinned {
         tokio::time::sleep(Duration::from_millis(30)).await;
         restore_foreground();
