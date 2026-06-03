@@ -3,7 +3,6 @@ import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import {
   Pin,
   ChevronLeft,
-  ChevronDown,
   X,
   Search,
   Code2,
@@ -19,7 +18,7 @@ import type { ClipboardEntry } from '../types';
 import { useImageSrc } from '../hooks/useImageCache';
 import AppIcon from './AppIcon';
 import UrlPreview from './UrlPreview';
-import { isSensitiveEntry, formatSensitivePreview, type MaskOptions } from '../utils/privacyMask';
+import { isSensitiveEntry, formatSensitivePreview } from '../utils/privacyMask';
 import { sanitizeHtml } from '../utils/repairHtml';
 import * as api from '../hooks/useApi';
 
@@ -59,7 +58,6 @@ interface SnapPanelProps {
   onExpand: () => void;
   onExitSnap: () => void;
   collapsed: boolean;
-  maskOptions?: MaskOptions;
 }
 
 export default function SnapPanel({
@@ -72,7 +70,6 @@ export default function SnapPanel({
   onExpand,
   onExitSnap,
   collapsed,
-  maskOptions,
 }: SnapPanelProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState('all');
@@ -305,7 +302,6 @@ export default function SnapPanel({
                   onPaste={onPaste}
                   onTogglePin={onTogglePin}
                   onDelete={onDelete}
-                  maskOptions={maskOptions}
                 />
               );
             }}
@@ -334,7 +330,6 @@ const SnapClipCard = memo(function SnapClipCard({
   onPaste,
   onTogglePin,
   onDelete,
-  maskOptions,
 }: {
   item: ClipboardEntry;
   selected: boolean;
@@ -345,7 +340,6 @@ const SnapClipCard = memo(function SnapClipCard({
   onPaste: (id: number, panelPinned: boolean) => void;
   onTogglePin: (id: number, pinned: boolean) => void;
   onDelete: (id: number) => void;
-  maskOptions?: MaskOptions;
 }) {
   const imageSrc = useImageSrc(item.content_type === 'image' ? item.content : null);
   const isImage = item.content_type === 'image' && imageSrc;
@@ -354,7 +348,6 @@ const SnapClipCard = memo(function SnapClipCard({
   const isRichText = item.content_type === 'rich_text';
   const isFile = item.content_type === 'file';
   const isColor = item.content_type === 'color';
-  const charCount = item.content.length;
   const isSensitive = item.is_sensitive || isSensitiveEntry(item.tags);
   const shouldMask = isSensitive;
 
@@ -362,11 +355,8 @@ const SnapClipCard = memo(function SnapClipCard({
   const [showUrlPreview, setShowUrlPreview] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
-  const [expanded, setExpanded] = useState(false);
 
-  // Masked text when not revealed
-  const maskedText = formatSensitivePreview(item.preview || item.content, item.content_type, maskOptions);
-  // Real text when revealed
+  const maskedText = formatSensitivePreview(item.preview || item.content, item.content_type);
   const realText = item.preview || item.content;
   const displayText = (shouldMask && !revealed) ? maskedText : realText;
 
@@ -384,16 +374,14 @@ const SnapClipCard = memo(function SnapClipCard({
   const urlTitle = (shouldMask && !revealed) ? maskedText : ((item.link_title && isUrl) ? item.link_title : realText);
 
   const renderContent = () => {
-    // Image
     if (isImage && !(shouldMask && !revealed) && !imgFailed) {
       return (
-        <div className={`snap-card-image${expanded ? ' expanded' : ''}`}>
+        <div className="snap-card-image">
           <img src={imageSrc} alt="" onError={() => setImgFailed(true)} />
         </div>
       );
     }
 
-    // Color
     if (isColor && !(shouldMask && !revealed)) {
       return (
         <div className="snap-card-color">
@@ -403,31 +391,25 @@ const SnapClipCard = memo(function SnapClipCard({
       );
     }
 
-    // Rich text — toggle between text preview and rendered HTML
     if (isRichText && !(shouldMask && !revealed)) {
       return (
         <div className="snap-card-content-toggle">
           {showRich && item.html_content ? (
-            <div className={`snap-card-rich${expanded ? ' expanded' : ''}`} dangerouslySetInnerHTML={{ __html: sanitizeHtml(item.html_content) }} />
+            <div className="snap-card-rich" dangerouslySetInnerHTML={{ __html: sanitizeHtml(item.html_content) }} />
           ) : (
-            <div className={`snap-card-text${expanded ? ' expanded' : ''}`}>{displayText}</div>
+            <div className="snap-card-text">{displayText}</div>
           )}
           <button
             className="snap-toggle-btn"
             title={showRich ? '显示源码' : '渲染预览'}
             onClick={e => { e.stopPropagation(); setShowRich(r => !r); }}
           >
-            {showRich ? (
-              <Code2 size={13} />
-            ) : (
-              <Eye size={13} />
-            )}
+            {showRich ? <Code2 size={13} /> : <Eye size={13} />}
           </button>
         </div>
       );
     }
 
-    // URL — text + optional preview
     if (isUrl) {
       return (
         <div className="snap-card-url-wrap">
@@ -454,21 +436,16 @@ const SnapClipCard = memo(function SnapClipCard({
       );
     }
 
-    // Generic text / code / masked content
     return (
       <div className="snap-card-content-toggle">
-        <div className={`snap-card-text${isCode ? ' code' : ''}${expanded ? ' expanded' : ''}`}>{displayText}</div>
+        <div className={`snap-card-text${isCode ? ' code' : ''}`}>{displayText}</div>
         {shouldMask && (
           <button
             className="snap-toggle-btn"
             title={revealed ? '隐藏内容' : '显示内容'}
             onClick={e => { e.stopPropagation(); setRevealed(r => !r); }}
           >
-            {revealed ? (
-              <EyeOff size={13} />
-            ) : (
-              <Eye size={13} />
-            )}
+            {revealed ? <EyeOff size={13} /> : <Eye size={13} />}
           </button>
         )}
       </div>
@@ -479,22 +456,17 @@ const SnapClipCard = memo(function SnapClipCard({
     <div
       role="button"
       tabIndex={0}
-      className={`snap-card${selected ? ' selected' : ''}${focused ? ' keyboard-focused' : ''}${expanded ? ' expanded' : ''}`}
+      className={`snap-card${selected ? ' selected' : ''}${focused ? ' keyboard-focused' : ''}`}
       onClick={() => onSelect(item.id)}
       onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPaste(item.id, panelPinned); } }}
       onDoubleClick={() => onPaste(item.id, panelPinned)}
     >
-      {/* Top meta bar — source + actions */}
       <div className="snap-card-meta">
         <div className="snap-card-meta-left">
           <AppIcon app={item.source_app || '未知'} size={14} />
           <span className="snap-card-source">{(item.source_app || '未知').substring(0, 20)}</span>
         </div>
         <div className="snap-card-actions">
-          <button className={`snap-card-btn snap-expand-btn${expanded ? ' active' : ''}`} title={expanded ? '收起' : '展开'}
-            onClick={e => { e.stopPropagation(); setExpanded(x => !x); }}>
-            <ChevronDown size={13} style={{ transform: expanded ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s ease' }} />
-          </button>
           <button className="snap-card-btn" title="打开" onClick={e => { e.stopPropagation(); handleOpen(); }}>
             <ExternalLink size={13} />
           </button>
@@ -513,17 +485,10 @@ const SnapClipCard = memo(function SnapClipCard({
 
       {renderContent()}
 
-      {/* Bottom meta — type + size + time */}
       <div className="snap-card-footer">
         <span className="snap-card-type" data-type={item.content_type}>
           {TYPE_LABELS[item.content_type] || TYPE_LABELS.other}
         </span>
-        {charCount > 0 && (
-          <span className="snap-card-size">
-            {charCount > 9999 ? `${(charCount / 1000).toFixed(1)}k` : charCount}
-            {isCode ? ' 行' : ' 字'}
-          </span>
-        )}
         <span className="snap-meta-dot" />
         <span>{formatTime(item.timestamp)}</span>
       </div>
