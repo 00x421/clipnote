@@ -21,18 +21,22 @@ fn set_no_activate(hwnd: HWND, on: bool) {
     }
 }
 
-fn get_monitor_size(window: &tauri::WebviewWindow) -> Result<(f64, f64), String> {
+fn get_work_area(window: &tauri::WebviewWindow) -> Result<(f64, f64, f64, f64), String> {
     let monitor = window.current_monitor().map_err(|e| e.to_string())?
         .ok_or("No current monitor")?;
-    let size = monitor.size();
     let scale = monitor.scale_factor();
-    Ok((size.width as f64 / scale, size.height as f64 / scale))
+    let wa = monitor.work_area();
+    let x = wa.position.x as f64 / scale;
+    let y = wa.position.y as f64 / scale;
+    let w = wa.size.width as f64 / scale;
+    let h = wa.size.height as f64 / scale;
+    Ok((x, y, w, h))
 }
 
 #[tauri::command]
 pub fn snap_enter(app: tauri::AppHandle) -> Result<(), String> {
     let window = app.get_webview_window("main").ok_or("No main window")?;
-    let (screen_w, screen_h) = get_monitor_size(&window)?;
+    let (wa_x, wa_y, wa_w, wa_h) = get_work_area(&window)?;
 
     // Save current geometry before switching to snap layout (only on first entry from normal mode)
     {
@@ -55,8 +59,8 @@ pub fn snap_enter(app: tauri::AppHandle) -> Result<(), String> {
     let panel_w = 360.0_f64;
 
     let _ = window.show();
-    window.set_size(tauri::LogicalSize::new(panel_w, screen_h)).map_err(|e| e.to_string())?;
-    window.set_position(tauri::LogicalPosition::new(screen_w - panel_w, 0.0)).map_err(|e| e.to_string())?;
+    window.set_size(tauri::LogicalSize::new(panel_w, wa_h)).map_err(|e| e.to_string())?;
+    window.set_position(tauri::LogicalPosition::new(wa_x + wa_w - panel_w, wa_y)).map_err(|e| e.to_string())?;
     window.set_always_on_top(true).map_err(|e| e.to_string())?;
     window.set_skip_taskbar(true).map_err(|e| e.to_string())?;
     window.set_resizable(false).map_err(|e| e.to_string())?;
@@ -73,14 +77,13 @@ pub fn snap_enter(app: tauri::AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn snap_collapse(app: tauri::AppHandle) -> Result<(), String> {
     let window = app.get_webview_window("main").ok_or("No main window")?;
-    let (screen_w, screen_h) = get_monitor_size(&window)?;
+    let (wa_x, wa_y, wa_w, wa_h) = get_work_area(&window)?;
 
     let edge_w = 12.0_f64;
-    let edge_h = screen_h;
 
     let _ = window.show();
-    window.set_size(tauri::LogicalSize::new(edge_w, edge_h)).map_err(|e| e.to_string())?;
-    window.set_position(tauri::LogicalPosition::new(screen_w - edge_w, 0.0)).map_err(|e| e.to_string())?;
+    window.set_size(tauri::LogicalSize::new(edge_w, wa_h)).map_err(|e| e.to_string())?;
+    window.set_position(tauri::LogicalPosition::new(wa_x + wa_w - edge_w, wa_y)).map_err(|e| e.to_string())?;
     window.set_focusable(false).map_err(|e| e.to_string())?;
 
     #[cfg(target_os = "windows")]
@@ -120,6 +123,6 @@ pub fn snap_restore(app: tauri::AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn get_screen_info(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     let window = app.get_webview_window("main").ok_or("No main window")?;
-    let (w, h) = get_monitor_size(&window)?;
+    let (_, _, w, h) = get_work_area(&window)?;
     Ok(serde_json::json!({ "width": w, "height": h }))
 }
