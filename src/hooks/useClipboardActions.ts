@@ -93,10 +93,10 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
     }
   }, [dispatch, showToast]);
 
-  const snapPaste = useCallback(async (id: number) => {
+  const snapPaste = useCallback(async (id: number, pinned: boolean) => {
     try {
       const d = await api.getClipboardDetail(id);
-      await api.pasteContent(d.content, d.content_type, false);
+      await api.pasteContent(d.content, d.content_type, pinned);
       api.incrementUseCount(id).catch(() => {});
       bumpUseCount(historyRef, dispatch, id);
       api.playSound().catch(() => {});

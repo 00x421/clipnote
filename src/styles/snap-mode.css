@@ -199,20 +199,20 @@
 
 /* ── Clip Card ──────────────────────────────── */
 .snap-card {
-  margin: 0 8px 2px 8px;
+  margin: 0 8px 6px;
   border-radius: var(--radius);
-  border: 1px solid var(--border);
+  border: none;
   background: var(--surface);
+  box-shadow: var(--shadow-xs);
   cursor: pointer;
   position: relative;
   overflow: hidden;
-  transition: border-color 0.1s, box-shadow 0.1s, transform 0.1s;
+  transition: transform 0.18s var(--ease-out, ease), box-shadow 0.18s var(--ease-out, ease), background 0.18s ease;
 }
 
 .snap-card:hover {
-  border-color: var(--border-s);
-  box-shadow: var(--shadow-xs);
-  transform: translateY(-1px);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-sm);
 }
 
 .snap-card:active {
@@ -223,15 +223,13 @@
   background: var(--surface-selected);
 }
 .snap-card.keyboard-focused {
-  border-color: var(--border-s);
-  box-shadow: var(--shadow-xs);
-  transform: translateY(-1px);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-sm);
 }
 .snap-card.selected.keyboard-focused {
   background: var(--surface-selected);
-  border-color: var(--border-s);
-  box-shadow: var(--shadow-xs);
-  transform: translateY(-1px);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-sm);
 }
 
 /* ── Card Meta (top bar) ────────────────────── */
@@ -245,9 +243,44 @@
   color: var(--text-3);
 }
 
-/* ── Card expanded state (URL preview) ──────── */
+/* ── Card expanded state ────────────────────── */
 .snap-card.expanded {
   z-index: 10;
+  box-shadow: var(--shadow-sm);
+}
+
+/* Expand button always visible, others on hover */
+.snap-card .snap-expand-btn { opacity: 0.5; }
+.snap-card:hover .snap-expand-btn { opacity: 1; }
+.snap-expand-btn.active { opacity: 1 !important; }
+
+/* Text: remove line clamp when expanded */
+.snap-card-text.expanded {
+  -webkit-line-clamp: unset;
+  -webkit-box-orient: unset;
+  overflow: visible;
+}
+
+.snap-card-text.code.expanded {
+  -webkit-line-clamp: unset;
+  -webkit-box-orient: unset;
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 240px;
+}
+
+/* Image: remove height limit when expanded */
+.snap-card-image.expanded {
+  max-height: none;
+}
+.snap-card-image.expanded img {
+  max-height: none;
+}
+
+/* Rich text: remove height limit when expanded */
+.snap-card-rich.expanded {
+  max-height: none;
+  overflow: visible;
 }
 
 /* ── Card Footer (bottom bar) ───────────────── */
@@ -368,20 +401,21 @@
 .snap-card-btn {
   width: 22px;
   height: 22px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  border-radius: 5px;
-  color: var(--text-2);
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  color: var(--text-3);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: background 0.12s, color 0.12s;
+  transition: background 0.15s var(--ease-out, ease), color 0.15s var(--ease-out, ease), transform 0.15s var(--ease-out, ease);
 }
 
 .snap-card-btn:hover {
-  background: var(--surface-hover);
+  background: rgba(var(--accent-rgb), 0.08);
   color: var(--text);
+  transform: translateY(-1px);
 }
 
 .snap-card-btn.pinned { color: #d97706; }
@@ -580,14 +614,7 @@
 }
 
 .dark .snap-card:hover {
-  border-color: rgba(255, 255, 255, 0.12);
-}
-
-.dark .snap-card.selected {
-  background: var(--surface-selected);
-}
-.dark .snap-card.keyboard-focused {
-  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: var(--shadow-sm);
 }
 
 .dark .snap-card-text.code {

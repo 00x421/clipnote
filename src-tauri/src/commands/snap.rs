@@ -54,6 +54,7 @@ pub fn snap_enter(app: tauri::AppHandle) -> Result<(), String> {
 
     let panel_w = 360.0_f64;
 
+    let _ = window.show();
     window.set_size(tauri::LogicalSize::new(panel_w, screen_h)).map_err(|e| e.to_string())?;
     window.set_position(tauri::LogicalPosition::new(screen_w - panel_w, 0.0)).map_err(|e| e.to_string())?;
     window.set_always_on_top(true).map_err(|e| e.to_string())?;
@@ -77,6 +78,7 @@ pub fn snap_collapse(app: tauri::AppHandle) -> Result<(), String> {
     let edge_w = 12.0_f64;
     let edge_h = screen_h;
 
+    let _ = window.show();
     window.set_size(tauri::LogicalSize::new(edge_w, edge_h)).map_err(|e| e.to_string())?;
     window.set_position(tauri::LogicalPosition::new(screen_w - edge_w, 0.0)).map_err(|e| e.to_string())?;
     window.set_focusable(false).map_err(|e| e.to_string())?;
