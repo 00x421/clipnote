@@ -33,10 +33,51 @@ fn get_work_area(window: &tauri::WebviewWindow) -> Result<(f64, f64, f64, f64), 
     Ok((x, y, w, h))
 }
 
+/// Compute snap panel geometry: (x, y, width, height)
+fn snap_geometry(edge: &str, wa_x: f64, wa_y: f64, wa_w: f64, wa_h: f64) -> (f64, f64, f64, f64) {
+    let overlap = 4.0_f64; // extend past screen edges to hide window borders
+    match edge {
+        "bottom" => {
+            let h = 200.0_f64;
+            (wa_x - overlap, wa_y + wa_h - h, wa_w + overlap * 2.0, h)
+        }
+        "top" => {
+            let h = 200.0_f64;
+            (wa_x - overlap, wa_y, wa_w + overlap * 2.0, h)
+        }
+        _ => {
+            // "right" (default)
+            let w = 360.0_f64;
+            (wa_x + wa_w - w, wa_y, w, wa_h)
+        }
+    }
+}
+
+/// Compute collapse pill geometry: (x, y, width, height)
+fn pill_geometry(edge: &str, wa_x: f64, wa_y: f64, wa_w: f64, wa_h: f64) -> (f64, f64, f64, f64) {
+    let overlap = 4.0_f64;
+    match edge {
+        "bottom" => {
+            // Left-edge pill, lower portion
+            let pill_h = 60.0_f64;
+            (wa_x - overlap, wa_y + wa_h - pill_h, 12.0, pill_h)
+        }
+        "top" => {
+            // Top-edge pill, full width
+            (wa_x - overlap, wa_y, wa_w + overlap * 2.0, 4.0)
+        }
+        _ => {
+            // "right" (default)
+            (wa_x + wa_w - 12.0, wa_y, 12.0, wa_h)
+        }
+    }
+}
+
 #[tauri::command]
-pub fn snap_enter(app: tauri::AppHandle) -> Result<(), String> {
+pub fn snap_enter(app: tauri::AppHandle, edge: String) -> Result<(), String> {
     let window = app.get_webview_window("main").ok_or("No main window")?;
     let (wa_x, wa_y, wa_w, wa_h) = get_work_area(&window)?;
+    let edge = if ["right", "bottom", "top"].contains(&edge.as_str()) { edge.as_str() } else { "right" };
 
     // Save current geometry before switching to snap layout (only on first entry from normal mode)
     {
@@ -56,11 +97,11 @@ pub fn snap_enter(app: tauri::AppHandle) -> Result<(), String> {
         }
     }
 
-    let panel_w = 360.0_f64;
+    let (px, py, pw, ph) = snap_geometry(edge, wa_x, wa_y, wa_w, wa_h);
 
     let _ = window.show();
-    window.set_size(tauri::LogicalSize::new(panel_w, wa_h)).map_err(|e| e.to_string())?;
-    window.set_position(tauri::LogicalPosition::new(wa_x + wa_w - panel_w, wa_y)).map_err(|e| e.to_string())?;
+    window.set_size(tauri::LogicalSize::new(pw, ph)).map_err(|e| e.to_string())?;
+    window.set_position(tauri::LogicalPosition::new(px, py)).map_err(|e| e.to_string())?;
     window.set_always_on_top(true).map_err(|e| e.to_string())?;
     window.set_skip_taskbar(true).map_err(|e| e.to_string())?;
     window.set_resizable(false).map_err(|e| e.to_string())?;
@@ -75,15 +116,16 @@ pub fn snap_enter(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn snap_collapse(app: tauri::AppHandle) -> Result<(), String> {
+pub fn snap_collapse(app: tauri::AppHandle, edge: String) -> Result<(), String> {
     let window = app.get_webview_window("main").ok_or("No main window")?;
     let (wa_x, wa_y, wa_w, wa_h) = get_work_area(&window)?;
+    let edge = if ["right", "bottom", "top"].contains(&edge.as_str()) { edge.as_str() } else { "right" };
 
-    let edge_w = 12.0_f64;
+    let (px, py, pw, ph) = pill_geometry(edge, wa_x, wa_y, wa_w, wa_h);
 
     let _ = window.show();
-    window.set_size(tauri::LogicalSize::new(edge_w, wa_h)).map_err(|e| e.to_string())?;
-    window.set_position(tauri::LogicalPosition::new(wa_x + wa_w - edge_w, wa_y)).map_err(|e| e.to_string())?;
+    window.set_size(tauri::LogicalSize::new(pw, ph)).map_err(|e| e.to_string())?;
+    window.set_position(tauri::LogicalPosition::new(px, py)).map_err(|e| e.to_string())?;
     window.set_focusable(false).map_err(|e| e.to_string())?;
 
     #[cfg(target_os = "windows")]
@@ -123,6 +165,6 @@ pub fn snap_restore(app: tauri::AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn get_screen_info(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     let window = app.get_webview_window("main").ok_or("No main window")?;
-    let (_, _, w, h) = get_work_area(&window)?;
-    Ok(serde_json::json!({ "width": w, "height": h }))
+    let (x, y, w, h) = get_work_area(&window)?;
+    Ok(serde_json::json!({ "x": x, "y": y, "width": w, "height": h }))
 }

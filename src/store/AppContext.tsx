@@ -56,6 +56,7 @@ const initialState: AppState = {
     privacy_mask_email_domain: false,
     sequential_mode: false,
     clipboard_monitoring: true,
+    snap_edge: 'right',
   },
   searchQuery: '',
   sourceAppFilter: '',

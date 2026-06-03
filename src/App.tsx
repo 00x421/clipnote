@@ -335,6 +335,7 @@ function AppContent() {
           onExpand={expandFromPill}
           onExitSnap={exitSnap}
           collapsed={windowMode === 'pill'}
+          edge={state.settings.snap_edge as 'right' | 'bottom' | 'top'}
         />
       </div>
     );

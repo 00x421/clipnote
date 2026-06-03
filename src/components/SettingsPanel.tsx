@@ -254,6 +254,28 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
             进入贴靠
           </button>
         </div>
+        <div className="setting-row">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="setting-row-icon"><Monitor size={14} /></span>
+            <div>
+              <div className="setting-label">贴靠位置</div>
+              <div className="setting-sublabel">选择贴靠面板的屏幕边缘</div>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {[
+              { key: 'right', label: '右侧' },
+              { key: 'bottom', label: '底部' },
+              { key: 'top', label: '顶部' },
+            ].map(opt => (
+              <button key={opt.key}
+                className={`win-btn${settings.snap_edge === opt.key ? ' accent' : ''}`}
+                onClick={() => onUpdateSetting('snap_edge', opt.key)}>
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
       </SettingsGroup>
 
       <SettingsGroup title="剪贴板" icon={<ClipboardList size={14} />} defaultOpen={false}>

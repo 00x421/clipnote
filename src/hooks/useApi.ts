@@ -178,12 +178,12 @@ export async function playSound(): Promise<void> {
 }
 
 // 贴靠模式
-export async function snapEnter(): Promise<void> {
-  return invoke('snap_enter');
+export async function snapEnter(edge: string = 'right'): Promise<void> {
+  return invoke('snap_enter', { edge });
 }
 
-export async function snapCollapse(): Promise<void> {
-  return invoke('snap_collapse');
+export async function snapCollapse(edge: string = 'right'): Promise<void> {
+  return invoke('snap_collapse', { edge });
 }
 
 export async function snapRestore(): Promise<void> {

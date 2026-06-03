@@ -18,6 +18,7 @@ pub struct Settings {
     pub privacy_mask_email_domain: bool,
     pub sequential_mode: bool,
     pub clipboard_monitoring: bool,
+    pub snap_edge: String,
 }
 
 impl Default for Settings {
@@ -37,6 +38,7 @@ impl Default for Settings {
             privacy_mask_email_domain: false,
             sequential_mode: false,
             clipboard_monitoring: true,
+            snap_edge: "right".to_string(),
         }
     }
 }
@@ -78,6 +80,7 @@ impl SettingsRepo {
                 "privacy_mask_email_domain" => settings.privacy_mask_email_domain = value == "true",
                 "sequential_mode" => settings.sequential_mode = value == "true",
                 "clipboard_monitoring" => settings.clipboard_monitoring = value == "true",
+                "snap_edge" => settings.snap_edge = value,
                 _ => {}
             }
         }
@@ -124,6 +127,7 @@ const VALID_KEYS: &[&str] = &[
     "privacy_mask_email_domain",
     "sequential_mode",
     "clipboard_monitoring",
+    "snap_edge",
 ];
 
 fn validate_setting(key: &str, value: &str) -> Result<(), String> {
@@ -168,6 +172,9 @@ fn validate_setting(key: &str, value: &str) -> Result<(), String> {
             if value != "true" && value != "false" {
                 return Err(format!("{} must be true or false", key));
             }
+        }
+        "snap_edge" if !["right", "bottom", "top"].contains(&value) => {
+            return Err("snap_edge must be right, bottom, or top".into());
         }
         _ => {}
     }

@@ -20,7 +20,11 @@
 .snap-panel.snap-collapsed {
   background: transparent;
   border-left-color: transparent;
-  box-shadow: -1px 0 5px -4px var(--accent);
+  box-shadow: -1px 0 3px -3px var(--accent);
+}
+
+.snap-panel.snap-collapsed > * {
+  display: none;
 }
 
 .snap-header {
@@ -591,6 +595,182 @@
   border-radius: 3px;
   color: var(--text-2);
   line-height: 1.4;
+}
+
+/* ── Horizontal Panel (bottom / top) ────────── */
+.snap-panel-h {
+  border-left: none;
+  border-top: 1px solid var(--border);
+  width: 100%;
+}
+
+.snap-panel-h[data-edge="bottom"].snap-collapsed {
+  border-top-color: transparent;
+  border-left: none;
+  box-shadow: 1px 0 2px -2px rgba(var(--accent-rgb), 0.3);
+}
+
+.snap-panel-h[data-edge="bottom"].snap-collapsed > * {
+  display: none;
+}
+
+.snap-panel-h[data-edge="top"] {
+  border-top: none;
+  border-bottom: 1px solid var(--border);
+}
+
+.snap-panel-h[data-edge="top"].snap-collapsed {
+  border-bottom-color: transparent;
+  box-shadow: 0 1px 2px -2px rgba(var(--accent-rgb), 0.3);
+}
+
+.snap-panel-h[data-edge="top"].snap-collapsed > * {
+  display: none;
+}
+
+.snap-h-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.snap-h-toolbar .snap-title-group {
+  flex: 0 0 auto;
+}
+
+.snap-h-search {
+  position: relative;
+  width: 160px;
+  flex-shrink: 0;
+}
+
+.snap-h-search-icon {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+.snap-h-search-input {
+  height: 28px;
+  padding-left: 28px !important;
+  font-size: 11px !important;
+}
+
+.snap-h-filters {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex: 1;
+}
+
+.snap-h-filters::-webkit-scrollbar { display: none; }
+
+.snap-h-filters .snap-filter-chip {
+  height: 24px;
+  font-size: 10px;
+  padding: 0 8px;
+}
+
+.snap-h-toolbar .snap-controls {
+  flex-shrink: 0;
+}
+
+/* Horizontal card list */
+.snap-h-list-wrap {
+  flex: 1;
+  overflow: hidden;
+}
+
+.snap-h-list {
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  height: 100%;
+  scrollbar-width: thin;
+}
+
+.snap-h-list::-webkit-scrollbar {
+  height: 4px;
+}
+
+.snap-h-list::-webkit-scrollbar-thumb {
+  background: var(--border-s);
+  border-radius: 2px;
+}
+
+/* Horizontal card variant */
+.snap-card-h {
+  width: 220px;
+  flex-shrink: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+}
+
+.snap-card-h:hover {
+  transform: translateY(-2px);
+}
+
+.snap-card-h .snap-card-text {
+  -webkit-line-clamp: 2;
+}
+
+.snap-card-h .snap-card-image {
+  max-height: 50px;
+}
+
+.snap-card-h .snap-card-image img {
+  max-height: 50px;
+}
+
+.snap-card-h .snap-card-rich {
+  max-height: 50px;
+}
+
+.snap-card-h .snap-card-meta {
+  padding: 4px 8px 3px;
+}
+
+.snap-card-h .snap-card-footer {
+  padding: 3px 8px 4px;
+}
+
+.snap-card-h .snap-card-text {
+  padding: 4px 8px 6px;
+}
+
+.snap-card-h .snap-card-text.code {
+  margin: 3px 8px 6px;
+  padding: 4px 6px;
+  -webkit-line-clamp: 3;
+}
+
+.snap-card-h .snap-card-color {
+  padding: 6px 8px;
+}
+
+.snap-card-h .snap-color-swatch {
+  width: 24px;
+  height: 24px;
+}
+
+.snap-card-h .snap-card-url-wrap .snap-card-url {
+  padding: 4px 8px 6px;
+}
+
+.snap-h-list .snap-empty {
+  width: 100%;
+  padding: 24px;
 }
 
 /* ── Dark theme adjustments ─────────────────── */
