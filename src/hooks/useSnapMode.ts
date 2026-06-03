@@ -21,26 +21,35 @@ interface UseSnapModeResult {
 export function useSnapMode({ windowPinned, setWindowPinned, dispatch }: UseSnapModeParams): UseSnapModeResult {
   const { state } = useAppState();
   const windowMode = state.windowMode;
+  const edge = state.settings.snap_edge;
 
   const enterSnap = useCallback(async () => {
-    if (windowPinned) { setWindowPinned(false); await api.setWindowPinned(false); }
-    await api.snapEnter();
-    dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
-  }, [dispatch, windowPinned, setWindowPinned]);
+    try {
+      if (windowPinned) { setWindowPinned(false); await api.setWindowPinned(false); }
+      await api.snapEnter(edge);
+      dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
+    } catch (e) { console.error('enterSnap failed:', e); }
+  }, [dispatch, windowPinned, setWindowPinned, edge]);
 
   const collapseToPill = useCallback(async () => {
-    dispatch({ type: 'SET_WINDOW_MODE', payload: 'pill' });
-    await api.snapCollapse();
-  }, [dispatch]);
+    try {
+      dispatch({ type: 'SET_WINDOW_MODE', payload: 'pill' });
+      await api.snapCollapse(edge);
+    } catch (e) { console.error('collapseToPill failed:', e); }
+  }, [dispatch, edge]);
 
   const expandFromPill = useCallback(async () => {
-    await api.snapEnter();
-    dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
-  }, [dispatch]);
+    try {
+      dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
+      await api.snapEnter(edge);
+    } catch (e) { console.error('expandFromPill failed:', e); }
+  }, [dispatch, edge]);
 
   const exitSnap = useCallback(async () => {
-    dispatch({ type: 'SET_WINDOW_MODE', payload: 'normal' });
-    await api.snapRestore();
+    try {
+      dispatch({ type: 'SET_WINDOW_MODE', payload: 'normal' });
+      await api.snapRestore();
+    } catch (e) { console.error('exitSnap failed:', e); }
   }, [dispatch]);
 
   useSnapShortcut(useCallback(() => {

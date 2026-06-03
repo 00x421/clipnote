@@ -58,6 +58,8 @@ const MORE_FILTERS = [
   { id: 'rich_text', label: '富文本' },
 ];
 
+const ALL_FILTERS = [...PRIMARY_FILTERS, ...MORE_FILTERS];
+
 interface SnapPanelProps {
   items: ClipboardEntry[];
   onCopy: (id: number) => void;
@@ -68,6 +70,7 @@ interface SnapPanelProps {
   onExpand: () => void;
   onExitSnap: () => void;
   collapsed: boolean;
+  edge: 'right' | 'bottom' | 'top';
 }
 
 export default function SnapPanel({
@@ -80,7 +83,9 @@ export default function SnapPanel({
   onExpand,
   onExitSnap,
   collapsed,
+  edge,
 }: SnapPanelProps) {
+  const isHorizontal = edge === 'bottom' || edge === 'top';
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState('all');
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -88,6 +93,7 @@ export default function SnapPanel({
   const [focusedIndex, setFocusedIndex] = useState(-1);
   const [showMore, setShowMore] = useState(false);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
+  const horizontalListRef = useRef<HTMLDivElement>(null);
 
   const filteredItems = useMemo(() => {
     let result = items;
@@ -149,30 +155,41 @@ export default function SnapPanel({
   // Keyboard navigation
   useEffect(() => {
     if (collapsed) return;
+    const prevKey = isHorizontal ? 'ArrowLeft' : 'ArrowUp';
+    const nextKey = isHorizontal ? 'ArrowRight' : 'ArrowDown';
+
     const handleKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement).tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
       switch (e.key) {
-        case 'ArrowDown': {
+        case nextKey: {
           e.preventDefault();
           const next = Math.min(focusedIndex + 1, filteredItems.length - 1);
           if (next !== focusedIndex) {
             setFocusedIndex(next);
             setSelectedId(filteredItems[next].id);
-            const vi = itemToVirtuosoIndex[next];
-            if (vi !== undefined) virtuosoRef.current?.scrollIntoView({ index: vi, align: 'center', behavior: 'auto' });
+            if (isHorizontal) {
+              document.querySelector<HTMLElement>(`[data-snap-card-id="${filteredItems[next].id}"]`)?.scrollIntoView({ inline: 'center', behavior: 'auto', block: 'nearest' });
+            } else {
+              const vi = itemToVirtuosoIndex[next];
+              if (vi !== undefined) virtuosoRef.current?.scrollIntoView({ index: vi, align: 'center', behavior: 'auto' });
+            }
           }
           break;
         }
-        case 'ArrowUp': {
+        case prevKey: {
           e.preventDefault();
           const prev = Math.max(focusedIndex - 1, 0);
           if (prev !== focusedIndex) {
             setFocusedIndex(prev);
             setSelectedId(filteredItems[prev].id);
-            const vi = itemToVirtuosoIndex[prev];
-            if (vi !== undefined) virtuosoRef.current?.scrollIntoView({ index: vi, align: 'center', behavior: 'auto' });
+            if (isHorizontal) {
+              document.querySelector<HTMLElement>(`[data-snap-card-id="${filteredItems[prev].id}"]`)?.scrollIntoView({ inline: 'center', behavior: 'auto', block: 'nearest' });
+            } else {
+              const vi = itemToVirtuosoIndex[prev];
+              if (vi !== undefined) virtuosoRef.current?.scrollIntoView({ index: vi, align: 'center', behavior: 'auto' });
+            }
           }
           break;
         }
@@ -213,10 +230,25 @@ export default function SnapPanel({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [collapsed, focusedIndex, filteredItems, itemToVirtuosoIndex, snapPinned, onPaste, onDelete, onCollapse, onExitSnap]);
+  }, [collapsed, focusedIndex, filteredItems, itemToVirtuosoIndex, snapPinned, onPaste, onDelete, onCollapse, onExitSnap, isHorizontal]);
 
   // Reset focus when filter/search changes
   useEffect(() => { setFocusedIndex(-1); }, [activeFilter, searchQuery]);
+
+  // Horizontal mode: translate vertical wheel to horizontal scroll
+  useEffect(() => {
+    if (!isHorizontal) return;
+    const el = horizontalListRef.current;
+    if (!el) return;
+    const handler = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        el.scrollLeft += e.deltaY;
+        e.preventDefault();
+      }
+    };
+    el.addEventListener('wheel', handler, { passive: false });
+    return () => el.removeEventListener('wheel', handler);
+  }, [isHorizontal]);
 
   const handleRootMouseEnter = useCallback(() => {
     if (collapsed) {
@@ -224,9 +256,109 @@ export default function SnapPanel({
     }
   }, [collapsed, onExpand]);
 
+  // ── Render: Filter chips (shared between vertical and horizontal) ──
+  const renderFilters = (compact = false) => (
+    <>
+      {(compact ? ALL_FILTERS : PRIMARY_FILTERS).map(f => (
+        <button
+          key={f.id}
+          className={`snap-filter-chip${activeFilter === f.id ? ' active' : ''}`}
+          onClick={() => { setActiveFilter(f.id); setShowMore(false); }}
+        >
+          {f.label}
+        </button>
+      ))}
+      {!compact && (
+        <button
+          className={`snap-filter-chip more${showMore ? ' active' : ''}`}
+          onClick={() => setShowMore(v => !v)}
+        >
+          {showMore ? <ChevronsUp size={12} /> : <ChevronsDown size={12} />}
+          更多
+        </button>
+      )}
+    </>
+  );
+
+  // ── Horizontal layout (bottom/top) ──
+  if (isHorizontal) {
+    return (
+      <div
+        className={`snap-panel snap-panel-h${collapsed ? ' snap-collapsed' : ''}`}
+        data-edge={edge}
+        onMouseLeave={handleMouseLeave}
+        onMouseEnter={handleRootMouseEnter}
+      >
+        {/* Compact toolbar */}
+        <div className="snap-h-toolbar">
+          <div className="snap-title-group">
+            <div className="snap-title-dot" />
+            <span className="snap-title">ClipNote</span>
+            <span className="snap-title-count">{filteredItems.length}</span>
+          </div>
+          <div className="snap-h-search">
+            <Search size={12} className="snap-h-search-icon" />
+            <input
+              className="snap-search-input snap-h-search-input"
+              type="text"
+              placeholder="搜索…"
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+            />
+          </div>
+          <div className="snap-h-filters">
+            {renderFilters(true)}
+          </div>
+          <div className="snap-controls">
+            <button
+              className={`snap-ctrl-btn${snapPinned ? ' active' : ''}`}
+              onClick={() => setSnapPinned(p => !p)}
+              title={snapPinned ? '取消固定' : '固定面板'}
+            >
+              <Pin size={14} fill={snapPinned ? 'currentColor' : 'none'} />
+            </button>
+            <button className="snap-ctrl-btn" onClick={onExitSnap} title="退出贴靠模式">
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+
+        {/* Horizontal card list */}
+        <div className="snap-h-list-wrap">
+          {filteredItems.length === 0 ? (
+            <div className="snap-empty">
+              <div className="snap-empty-icon"><Inbox size={32} strokeWidth={1.2} /></div>
+              <div className="snap-empty-text">没有匹配的记录</div>
+            </div>
+          ) : (
+            <div className="snap-h-list" ref={horizontalListRef}>
+              {filteredItems.map(item => (
+                <SnapClipCard
+                  key={item.id}
+                  item={item}
+                  selected={selectedId === item.id}
+                  focused={focusedItemId === item.id}
+                  panelPinned={snapPinned}
+                  onSelect={setSelectedId}
+                  onCopy={onCopy}
+                  onPaste={onPaste}
+                  onTogglePin={onTogglePin}
+                  onDelete={onDelete}
+                  horizontal
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ── Vertical layout (right edge, original) ──
   return (
     <div
       className={`snap-panel${collapsed ? ' snap-collapsed' : ''}`}
+      data-edge="right"
       onMouseLeave={handleMouseLeave}
       onMouseEnter={handleRootMouseEnter}
     >
@@ -265,22 +397,7 @@ export default function SnapPanel({
 
       {/* Filters */}
       <div className="snap-filters">
-        {PRIMARY_FILTERS.map(f => (
-          <button
-            key={f.id}
-            className={`snap-filter-chip${activeFilter === f.id ? ' active' : ''}`}
-            onClick={() => { setActiveFilter(f.id); setShowMore(false); }}
-          >
-            {f.label}
-          </button>
-        ))}
-        <button
-          className={`snap-filter-chip more${showMore ? ' active' : ''}`}
-          onClick={() => setShowMore(v => !v)}
-        >
-          {showMore ? <ChevronsUp size={12} /> : <ChevronsDown size={12} />}
-          更多
-        </button>
+        {renderFilters()}
       </div>
       {showMore && (
         <div className="snap-filters more-filters">
@@ -354,6 +471,7 @@ const SnapClipCard = memo(function SnapClipCard({
   onPaste,
   onTogglePin,
   onDelete,
+  horizontal = false,
 }: {
   item: ClipboardEntry;
   selected: boolean;
@@ -364,6 +482,7 @@ const SnapClipCard = memo(function SnapClipCard({
   onPaste: (id: number, panelPinned: boolean) => void;
   onTogglePin: (id: number, pinned: boolean) => void;
   onDelete: (id: number) => void;
+  horizontal?: boolean;
 }) {
   const imageSrc = useImageSrc(item.content_type === 'image' ? item.content : null);
   const isImage = item.content_type === 'image' && imageSrc;
@@ -480,7 +599,8 @@ const SnapClipCard = memo(function SnapClipCard({
     <div
       role="button"
       tabIndex={0}
-      className={`snap-card${selected ? ' selected' : ''}${focused ? ' keyboard-focused' : ''}`}
+      data-snap-card-id={item.id}
+      className={`snap-card${horizontal ? ' snap-card-h' : ''}${selected ? ' selected' : ''}${focused ? ' keyboard-focused' : ''}`}
       onClick={() => onSelect(item.id)}
       onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPaste(item.id, panelPinned); } }}
       onDoubleClick={() => onPaste(item.id, panelPinned)}

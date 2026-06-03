@@ -68,6 +68,7 @@ export interface Settings {
   privacy_mask_email_domain: boolean;
   sequential_mode: boolean;
   clipboard_monitoring: boolean;
+  snap_edge: string;
 }
 
 export type TabType = 'history' | 'snippets' | 'files' | 'tags' | 'settings';
