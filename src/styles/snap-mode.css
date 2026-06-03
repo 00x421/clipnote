@@ -243,39 +243,7 @@
   color: var(--text-3);
 }
 
-/* ── Card expanded state ────────────────────── */
-.snap-card.expanded {
-  z-index: 10;
-  box-shadow: var(--shadow-sm);
-}
-
-/* Expand button always visible, others on hover */
-.snap-card .snap-expand-btn { opacity: 0.5; }
-.snap-card:hover .snap-expand-btn { opacity: 1; }
-.snap-expand-btn.active { opacity: 1 !important; }
-
-/* Text: remove line clamp when expanded */
-.snap-card-text.expanded {
-  -webkit-line-clamp: unset;
-  -webkit-box-orient: unset;
-  overflow: visible;
-}
-
-.snap-card-text.code.expanded {
-  -webkit-line-clamp: unset;
-  -webkit-box-orient: unset;
-  white-space: pre-wrap;
-  overflow: auto;
-  max-height: 240px;
-}
-
-/* Image: remove height limit when expanded */
-.snap-card-image.expanded {
-  max-height: none;
-}
-.snap-card-image.expanded img {
-  max-height: none;
-}
+/* ── Card Footer (bottom bar) ───────────────── */
 
 /* Rich text: remove height limit when expanded */
 .snap-card-rich.expanded {

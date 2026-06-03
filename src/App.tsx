@@ -335,7 +335,6 @@ function AppContent() {
           onExpand={expandFromPill}
           onExitSnap={exitSnap}
           collapsed={windowMode === 'pill'}
-          maskOptions={{ prefixVisible: state.settings.privacy_prefix_visible, suffixVisible: state.settings.privacy_suffix_visible, maskEmailDomain: state.settings.privacy_mask_email_domain }}
         />
       </div>
     );
