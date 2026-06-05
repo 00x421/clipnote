@@ -9,12 +9,13 @@ const ENCRYPT_PREFIX: &str = crate::infrastructure::encryption::ENCRYPT_PREFIX;
 
 pub struct ClipboardRepo {
     db: Arc<Mutex<Connection>>,
+    read_db: Arc<Mutex<Connection>>,
     tag_repo: TagRepo,
 }
 
 impl ClipboardRepo {
-    pub fn new(db: Arc<Mutex<Connection>>, tag_repo: TagRepo) -> Self {
-        Self { db, tag_repo }
+    pub fn new(db: Arc<Mutex<Connection>>, read_db: Arc<Mutex<Connection>>, tag_repo: TagRepo) -> Self {
+        Self { db, read_db, tag_repo }
     }
 
     fn maybe_encrypt_text(&self, value: &str) -> String {
@@ -117,7 +118,7 @@ impl ClipboardRepo {
         source_app: Option<&str>,
         pinned_only: bool,
     ) -> Result<Vec<ClipboardEntry>, String> {
-        let conn = self.db.lock().map_err(|e| e.to_string())?;
+        let conn = self.read_db.lock().map_err(|e| e.to_string())?;
 
         let mut conditions = Vec::new();
         let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
@@ -343,7 +344,7 @@ impl ClipboardRepo {
         content_type: Option<&str>,
         source_app: Option<&str>,
     ) -> Result<Vec<ClipboardEntry>, String> {
-        let conn = self.db.lock().map_err(|e| e.to_string())?;
+        let conn = self.read_db.lock().map_err(|e| e.to_string())?;
 
         let mut conditions = Vec::new();
         let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
@@ -397,7 +398,7 @@ impl ClipboardRepo {
         content_type: Option<&str>,
         source_app: Option<&str>,
     ) -> Result<Vec<ClipboardEntry>, String> {
-        let conn = self.db.lock().map_err(|e| e.to_string())?;
+        let conn = self.read_db.lock().map_err(|e| e.to_string())?;
         let pattern = format!("%{}%", query);
 
         let mut conditions = vec![
@@ -454,8 +455,7 @@ impl ClipboardRepo {
     }
 
     pub fn get_clipboard_detail(&self, id: i64) -> Result<ClipboardDetail, String> {
-        let conn = self.db.lock().map_err(|e| e.to_string())?;
-        let detail = conn
+        let detail = self.read_db.lock().map_err(|e| e.to_string())?
             .query_row(
                 "SELECT id, content, content_type, source_app, timestamp, preview, content_hash, tags, is_pinned, use_count, rich_content, is_sensitive, html_content, link_title, favicon_url, created_at
                  FROM clipboard_history WHERE id = ?1",
@@ -470,14 +470,10 @@ impl ClipboardRepo {
             let path = std::path::Path::new(&detail.content);
             if path.is_absolute() && !path.exists() {
                 log::warn!("Removing stale image entry id={}: file not found", id);
-                let _ = conn.execute(
-                    "DELETE FROM entry_tags WHERE entry_id = ?",
-                    params![id],
-                );
-                let _ = conn.execute(
-                    "DELETE FROM clipboard_history WHERE id = ?",
-                    params![id],
-                );
+                if let Ok(conn) = self.db.lock() {
+                    let _ = conn.execute("DELETE FROM entry_tags WHERE entry_id = ?", params![id]);
+                    let _ = conn.execute("DELETE FROM clipboard_history WHERE id = ?", params![id]);
+                }
                 return Err(format!("Image file not found for entry {}", id));
             }
         }
@@ -485,7 +481,7 @@ impl ClipboardRepo {
     }
 
     pub fn get_entry_content(&self, id: i64) -> Result<Option<String>, String> {
-        let conn = self.db.lock().map_err(|e| e.to_string())?;
+        let conn = self.read_db.lock().map_err(|e| e.to_string())?;
         let result = conn.query_row(
             "SELECT content FROM clipboard_history WHERE id = ?",
             params![id],

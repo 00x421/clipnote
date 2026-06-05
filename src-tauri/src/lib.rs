@@ -17,6 +17,7 @@ pub use services::*;
 
 pub struct AppState {
     pub db: Arc<Mutex<rusqlite::Connection>>,
+    pub read_db: Arc<Mutex<rusqlite::Connection>>,
     pub clipboard_repo: ClipboardRepo,
     pub settings_repo: SettingsRepo,
     pub tag_repo: TagRepo,
@@ -37,7 +38,7 @@ fn get_data_dir() -> std::path::PathBuf {
         .join("ClipNote")
 }
 
-fn init_database() -> Result<rusqlite::Connection, String> {
+fn init_database() -> Result<(rusqlite::Connection, rusqlite::Connection), String> {
     let data_dir = get_data_dir();
     std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
 
@@ -62,27 +63,39 @@ fn init_database() -> Result<rusqlite::Connection, String> {
     // Rebuild FTS index after migrations
     let _ = conn.execute("INSERT INTO clip_fts(clip_fts) VALUES('rebuild')", []);
 
-    info!("Database initialized successfully");
-    Ok(conn)
+    // Open a read-only connection for concurrent reads (WAL allows this without locking)
+    let read_conn = rusqlite::Connection::open_with_flags(
+        &db_path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| format!("Failed to open read connection: {}", e))?;
+
+    read_conn
+        .execute_batch("PRAGMA journal_mode = WAL;")
+        .map_err(|e| e.to_string())?;
+
+    info!("Database initialized successfully (read-write + read-only connections)");
+    Ok((conn, read_conn))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     setup_logging();
 
-    let db_conn = match init_database() {
-        Ok(conn) => Arc::new(Mutex::new(conn)),
+    let (db_conn, read_conn) = match init_database() {
+        Ok((write, read)) => (Arc::new(Mutex::new(write)), Arc::new(Mutex::new(read))),
         Err(e) => {
             error!("Failed to initialize database: {}", e);
             panic!("Database initialization failed: {}", e);
         }
     };
 
-    let tag_repo = TagRepo::new(db_conn.clone());
+    let tag_repo = TagRepo::new(db_conn.clone(), read_conn.clone());
     let app_state = AppState {
         db: db_conn.clone(),
-        clipboard_repo: ClipboardRepo::new(db_conn.clone(), tag_repo.clone()),
-        settings_repo: SettingsRepo::new(db_conn.clone()),
+        read_db: read_conn.clone(),
+        clipboard_repo: ClipboardRepo::new(db_conn.clone(), read_conn.clone(), tag_repo.clone()),
+        settings_repo: SettingsRepo::new(db_conn.clone(), read_conn.clone()),
         tag_repo,
     };
 

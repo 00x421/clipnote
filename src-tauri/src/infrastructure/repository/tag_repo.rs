@@ -7,11 +7,12 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone)]
 pub struct TagRepo {
     conn: Arc<Mutex<Connection>>,
+    read_conn: Arc<Mutex<Connection>>,
 }
 
 impl TagRepo {
-    pub fn new(conn: Arc<Mutex<Connection>>) -> Self {
-        Self { conn }
+    pub fn new(conn: Arc<Mutex<Connection>>, read_conn: Arc<Mutex<Connection>>) -> Self {
+        Self { conn, read_conn }
     }
 
     fn maybe_decrypt_text(&self, value: &str) -> String {
@@ -83,7 +84,7 @@ impl TagRepo {
     }
 
     pub fn get_all_with_counts(&self) -> Result<HashMap<String, i32>, String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let conn = self.read_conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare("SELECT tag, COUNT(*) FROM entry_tags GROUP BY tag")
             .map_err(|e| e.to_string())?;
@@ -227,7 +228,7 @@ impl TagRepo {
     }
 
     pub fn get_colors(&self) -> Result<HashMap<String, String>, String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let conn = self.read_conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare("SELECT name, color FROM saved_tags WHERE color IS NOT NULL AND color != ''")
             .map_err(|e| e.to_string())?;
@@ -247,7 +248,7 @@ impl TagRepo {
     }
 
     pub fn get_entries_by_tag(&self, tag: &str) -> Result<Vec<ClipboardEntry>, String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let conn = self.read_conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn.prepare(
             "SELECT ch.id, ch.content, ch.content_type, ch.source_app, ch.timestamp, ch.preview,
                     ch.content_hash, ch.tags, ch.is_pinned, ch.use_count, ch.rich_content,
