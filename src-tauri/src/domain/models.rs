@@ -110,3 +110,60 @@ pub fn truncate_content(content: &str, content_type: &str) -> String {
     let truncated: String = content.chars().take(CONTENT_TRUNCATE_LEN).collect();
     format!("{}{}", truncated, TRUNCATE_SUFFIX)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calc_hash_deterministic() {
+        let h1 = calc_hash("hello world");
+        let h2 = calc_hash("hello world");
+        assert_eq!(h1, h2);
+    }
+
+    #[test]
+    fn calc_hash_different_inputs() {
+        let h1 = calc_hash("hello");
+        let h2 = calc_hash("world");
+        assert_ne!(h1, h2);
+    }
+
+    #[test]
+    fn is_image_content_paths() {
+        assert!(is_image_content("C:\\appdata\\attachments\\img_123.png"));
+        assert!(is_image_content("/home/user/attachments/img_456.png"));
+        assert!(is_image_content("data:image/png;base64,abc"));
+        assert!(!is_image_content("plain text content"));
+    }
+
+    #[test]
+    fn truncate_content_short() {
+        let result = truncate_content("short text", "text");
+        assert_eq!(result, "short text");
+    }
+
+    #[test]
+    fn truncate_content_image_never_truncated() {
+        let long = "x".repeat(5000);
+        let result = truncate_content(&long, "image");
+        assert_eq!(result.len(), 5000);
+    }
+
+    #[test]
+    fn truncate_content_long_text() {
+        let long = "a".repeat(3000);
+        let result = truncate_content(&long, "text");
+        assert!(result.len() < long.len());
+        assert!(result.ends_with(TRUNCATE_SUFFIX));
+    }
+
+    #[test]
+    fn has_sensitive_tag_works() {
+        assert!(has_sensitive_tag(&["sensitive".to_string()]));
+        assert!(has_sensitive_tag(&["password".to_string()]));
+        assert!(has_sensitive_tag(&["密码".to_string()]));
+        assert!(!has_sensitive_tag(&["work".to_string()]));
+        assert!(!has_sensitive_tag(&[]));
+    }
+}

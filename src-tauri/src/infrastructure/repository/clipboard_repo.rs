@@ -5,6 +5,25 @@ use rusqlite::{params, Connection};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
+struct RowData {
+    id: i64,
+    content_raw: String,
+    content_type: String,
+    source_app: String,
+    timestamp: i64,
+    preview_raw: String,
+    content_hash: i64,
+    tags: Vec<String>,
+    is_pinned: bool,
+    use_count: i32,
+    rich_content: String,
+    is_sensitive: bool,
+    html_content: Option<String>,
+    link_title: String,
+    favicon_url: String,
+    created_at: i64,
+}
+
 const ENCRYPT_PREFIX: &str = crate::infrastructure::encryption::ENCRYPT_PREFIX;
 
 pub struct ClipboardRepo {
@@ -33,7 +52,7 @@ impl ClipboardRepo {
         }
     }
 
-    fn row_to_entry(&self, row: &rusqlite::Row) -> rusqlite::Result<ClipboardEntry> {
+    fn parse_row(&self, row: &rusqlite::Row) -> rusqlite::Result<RowData> {
         let content_raw: String = row.get(1)?;
         let content_type: String = row.get(2)?;
         let tags_str: String = row.get(7)?;
@@ -42,27 +61,25 @@ impl ClipboardRepo {
         let is_sensitive: i32 = row.get(11).unwrap_or(0);
         let html_raw: Option<String> = row.get(12).unwrap_or(None);
 
-        let content = self.maybe_decrypt_text(&content_raw);
-        let preview_raw: String = row.get(5)?;
-        let preview = self.maybe_decrypt_text(&preview_raw);
-        let html_content = html_raw.map(|h| self.maybe_decrypt_text(&h));
-
         if is_sensitive == 1 && !tags.iter().any(|t| t.eq_ignore_ascii_case("sensitive")) {
             tags.push("sensitive".to_string());
         }
 
-        Ok(ClipboardEntry {
+        let html_content = html_raw.map(|h| self.maybe_decrypt_text(&h));
+        let preview_raw: String = row.get(5)?;
+        let preview_decrypted = self.maybe_decrypt_text(&preview_raw);
+
+        Ok(RowData {
             id: row.get(0)?,
-            content: truncate_content(&content, &content_type),
+            content_raw,
             content_type,
             source_app: row.get(3)?,
             timestamp: row.get(4)?,
-            preview,
+            preview_raw: preview_decrypted,
             content_hash: row.get(6)?,
             tags,
             is_pinned: row.get::<_, i32>(8)? == 1,
             use_count: row.get(9)?,
-            is_external: is_image_content(&content_raw),
             rich_content,
             is_sensitive: is_sensitive == 1,
             html_content,
@@ -72,41 +89,51 @@ impl ClipboardRepo {
         })
     }
 
+    fn row_to_entry(&self, row: &rusqlite::Row) -> rusqlite::Result<ClipboardEntry> {
+        let d = self.parse_row(row)?;
+        let content = self.maybe_decrypt_text(&d.content_raw);
+        Ok(ClipboardEntry {
+            id: d.id,
+            content: truncate_content(&content, &d.content_type),
+            content_type: d.content_type,
+            source_app: d.source_app,
+            timestamp: d.timestamp,
+            preview: d.preview_raw,
+            content_hash: d.content_hash,
+            tags: d.tags,
+            is_pinned: d.is_pinned,
+            use_count: d.use_count,
+            is_external: is_image_content(&d.content_raw),
+            rich_content: d.rich_content,
+            is_sensitive: d.is_sensitive,
+            html_content: d.html_content,
+            link_title: d.link_title,
+            favicon_url: d.favicon_url,
+            created_at: d.created_at,
+        })
+    }
+
     fn row_to_detail(&self, row: &rusqlite::Row) -> rusqlite::Result<ClipboardDetail> {
-        let content_raw: String = row.get(1)?;
-        let tags_str: String = row.get(7)?;
-        let mut tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
-        let rich_content: String = row.get(10).unwrap_or_default();
-        let is_sensitive: i32 = row.get(11).unwrap_or(0);
-        let html_raw: Option<String> = row.get(12).unwrap_or(None);
-
-        let content = self.maybe_decrypt_text(&content_raw);
-        let preview_raw: String = row.get(5)?;
-        let preview = self.maybe_decrypt_text(&preview_raw);
-        let html_content = html_raw.map(|h| self.maybe_decrypt_text(&h));
-
-        if is_sensitive == 1 && !tags.iter().any(|t| t.eq_ignore_ascii_case("sensitive")) {
-            tags.push("sensitive".to_string());
-        }
-
+        let d = self.parse_row(row)?;
+        let content = self.maybe_decrypt_text(&d.content_raw);
         Ok(ClipboardDetail {
-            id: row.get(0)?,
+            id: d.id,
             content: content.clone(),
-            content_type: row.get(2)?,
-            source_app: row.get(3)?,
-            timestamp: row.get(4)?,
-            preview,
-            content_hash: row.get(6)?,
-            tags,
-            is_pinned: row.get::<_, i32>(8)? == 1,
-            use_count: row.get(9)?,
-            is_external: is_image_content(&content_raw),
-            rich_content,
-            is_sensitive: is_sensitive == 1,
-            html_content,
-            link_title: row.get(13).unwrap_or_default(),
-            favicon_url: row.get(14).unwrap_or_default(),
-            created_at: row.get(15).unwrap_or_else(|_| row.get::<_, i64>(4).unwrap_or(0)),
+            content_type: d.content_type,
+            source_app: d.source_app,
+            timestamp: d.timestamp,
+            preview: d.preview_raw,
+            content_hash: d.content_hash,
+            tags: d.tags,
+            is_pinned: d.is_pinned,
+            use_count: d.use_count,
+            is_external: is_image_content(&d.content_raw),
+            rich_content: d.rich_content,
+            is_sensitive: d.is_sensitive,
+            html_content: d.html_content,
+            link_title: d.link_title,
+            favicon_url: d.favicon_url,
+            created_at: d.created_at,
         })
     }
 

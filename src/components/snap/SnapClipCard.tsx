@@ -1,0 +1,190 @@
+import { useState, useCallback, memo } from 'react';
+import { Pin, Code2, ExternalLink, Eye, EyeOff, ClipboardCopy, Trash2, Link } from 'lucide-react';
+import type { ClipboardEntry } from '../../types';
+import { useImageSrc } from '../../hooks/useImageCache';
+import AppIcon from '../AppIcon';
+import UrlPreview from '../UrlPreview';
+import { isSensitiveEntry, formatSensitivePreview } from '../../utils/privacyMask';
+import { sanitizeHtml } from '../../utils/repairHtml';
+import * as api from '../../hooks/useApi';
+import { formatTime } from '../../utils/format';
+import { TYPE_LABELS } from './constants';
+
+export const SnapClipCard = memo(function SnapClipCard({
+  item,
+  selected,
+  focused,
+  panelPinned,
+  onSelect,
+  onCopy,
+  onPaste,
+  onTogglePin,
+  onDelete,
+  horizontal = false,
+}: {
+  item: ClipboardEntry;
+  selected: boolean;
+  focused: boolean;
+  panelPinned: boolean;
+  onSelect: (id: number) => void;
+  onCopy: (id: number) => void;
+  onPaste: (id: number, panelPinned: boolean) => void;
+  onTogglePin: (id: number, pinned: boolean) => void;
+  onDelete: (id: number) => void;
+  horizontal?: boolean;
+}) {
+  const imageSrc = useImageSrc(item.content_type === 'image' ? item.content : null);
+  const isImage = item.content_type === 'image' && imageSrc;
+  const isCode = item.content_type === 'code';
+  const isUrl = item.content_type === 'url';
+  const isRichText = item.content_type === 'rich_text';
+  const isFile = item.content_type === 'file';
+  const isColor = item.content_type === 'color';
+  const isSensitive = item.is_sensitive || isSensitiveEntry(item.tags);
+  const shouldMask = isSensitive;
+
+  const [showRich, setShowRich] = useState(false);
+  const [showUrlPreview, setShowUrlPreview] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  const maskedText = formatSensitivePreview(item.preview || item.content, item.content_type);
+  const realText = item.preview || item.content;
+  const displayText = (shouldMask && !revealed) ? maskedText : realText;
+
+  const handleOpen = useCallback(() => {
+    if (isUrl) {
+      api.openContent(item.content, 'url').catch(e => console.error('打开链接失败:', e));
+    } else if (isFile) {
+      const path = item.content.split('\n')[0].trim();
+      api.openContent(path, 'file').catch(e => console.error('打开文件失败:', e));
+    } else {
+      api.openContent(item.content, item.content_type).catch(e => console.error('打开内容失败:', e));
+    }
+  }, [item.content, item.content_type, isUrl, isFile]);
+
+  const urlTitle = (shouldMask && !revealed) ? maskedText : ((item.link_title && isUrl) ? item.link_title : realText);
+
+  const renderContent = () => {
+    if (isImage && !(shouldMask && !revealed) && !imgFailed) {
+      return (
+        <div className="snap-card-image">
+          <img src={imageSrc} alt="" onError={() => setImgFailed(true)} />
+        </div>
+      );
+    }
+
+    if (isColor && !(shouldMask && !revealed)) {
+      return (
+        <div className="snap-card-color">
+          <span className="snap-color-swatch" style={{ background: item.content }} />
+          <span className="snap-color-value">{displayText}</span>
+        </div>
+      );
+    }
+
+    if (isRichText && !(shouldMask && !revealed)) {
+      return (
+        <div className="snap-card-content-toggle">
+          {showRich && item.html_content ? (
+            <div className="snap-card-rich" dangerouslySetInnerHTML={{ __html: sanitizeHtml(item.html_content) }} />
+          ) : (
+            <div className="snap-card-text">{displayText}</div>
+          )}
+          <button
+            className="snap-toggle-btn"
+            title={showRich ? '显示源码' : '渲染预览'}
+            onClick={e => { e.stopPropagation(); setShowRich(r => !r); }}
+          >
+            {showRich ? <Code2 size={13} /> : <Eye size={13} />}
+          </button>
+        </div>
+      );
+    }
+
+    if (isUrl) {
+      return (
+        <div className="snap-card-url-wrap">
+          <div className="snap-card-url">
+            {item.favicon_url && !(shouldMask && !revealed) && (
+              <img className="snap-url-favicon" src={item.favicon_url} alt=""
+                onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }} />
+            )}
+            <div className="snap-url-info">
+              <span className="snap-url-title">{urlTitle}</span>
+            </div>
+          </div>
+          {showUrlPreview && !(shouldMask && !revealed) && (
+            <UrlPreview url={item.content} linkTitle={item.link_title} faviconUrl={item.favicon_url} webPreview={showUrlPreview} />
+          )}
+          <button
+            className="snap-toggle-btn"
+            title={showUrlPreview ? '收起预览' : '链接预览'}
+            onClick={e => { e.stopPropagation(); setShowUrlPreview(p => !p); }}
+          >
+            <Link size={13} />
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <div className="snap-card-content-toggle">
+        <div className={`snap-card-text${isCode ? ' code' : ''}`}>{displayText}</div>
+        {shouldMask && (
+          <button
+            className="snap-toggle-btn"
+            title={revealed ? '隐藏内容' : '显示内容'}
+            onClick={e => { e.stopPropagation(); setRevealed(r => !r); }}
+          >
+            {revealed ? <EyeOff size={13} /> : <Eye size={13} />}
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      data-snap-card-id={item.id}
+      className={`snap-card${horizontal ? ' snap-card-h' : ''}${selected ? ' selected' : ''}${focused ? ' keyboard-focused' : ''}`}
+      onClick={() => onSelect(item.id)}
+      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPaste(item.id, panelPinned); } }}
+      onDoubleClick={() => onPaste(item.id, panelPinned)}
+    >
+      <div className="snap-card-meta">
+        <div className="snap-card-meta-left">
+          <AppIcon app={item.source_app || '未知'} size={14} />
+          <span className="snap-card-source">{(item.source_app || '未知').substring(0, 20)}</span>
+        </div>
+        <div className="snap-card-actions">
+          <button className="snap-card-btn" title="打开" onClick={e => { e.stopPropagation(); handleOpen(); }}>
+            <ExternalLink size={13} />
+          </button>
+          <button className="snap-card-btn" title="复制" onClick={e => { e.stopPropagation(); onCopy(item.id); }}>
+            <ClipboardCopy size={13} />
+          </button>
+          <button className={`snap-card-btn${item.is_pinned ? ' pinned' : ''}`} title={item.is_pinned ? '取消固定' : '固定'}
+            onClick={e => { e.stopPropagation(); onTogglePin(item.id, !item.is_pinned); }}>
+            <Pin size={13} fill={item.is_pinned ? 'currentColor' : 'none'} />
+          </button>
+          <button className="snap-card-btn snap-card-btn-delete" title="删除" onClick={e => { e.stopPropagation(); onDelete(item.id); }}>
+            <Trash2 size={13} />
+          </button>
+        </div>
+      </div>
+
+      {renderContent()}
+
+      <div className="snap-card-footer">
+        <span className="snap-card-type" data-type={item.content_type}>
+          {TYPE_LABELS[item.content_type] || TYPE_LABELS.other}
+        </span>
+        <span className="snap-meta-dot" />
+        <span>{formatTime(item.timestamp)}</span>
+      </div>
+    </div>
+  );
+});
