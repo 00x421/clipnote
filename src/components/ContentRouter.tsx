@@ -1,5 +1,7 @@
+import { useCallback } from 'react';
 import { Search, Trash2 } from 'lucide-react';
-import type { TabType, ClipboardEntry, SnippetGroup, Snippet, FileGroup, FileFavorite, Settings } from '../types';
+import type { TabType, ClipboardEntry } from '../types';
+import type { AppAction } from '../store/AppContext';
 import ClipboardList from './ClipboardList';
 import SnippetList from './SnippetList';
 import FileList from './FileList';
@@ -7,9 +9,7 @@ import TagManager from './TagManager';
 import SettingsPanel from './SettingsPanel';
 import * as api from '../hooks/useApi';
 
-interface ContentRouterProps {
-  activeTab: TabType;
-  // History tab
+interface HistoryTabProps {
   filteredHistory: ClipboardEntry[];
   selectedIds: Set<number>;
   focusedIndex: number;
@@ -23,44 +23,53 @@ interface ContentRouterProps {
   onDelete: (id: number) => void;
   onOpen: (id: number) => void;
   onDoubleClick: (id: number) => void;
-  endReached?: () => void;
   loadMore?: () => void;
   hasActiveFilter: boolean;
-  // Search
   searchQuery: string;
   onSearchChange: (query: string) => void;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
-  // Delete selected
   selectedCount: number;
   onDeleteSelected: () => void;
-  // Snippets
-  snippetGroups: SnippetGroup[];
-  snippets: Snippet[];
-  dispatch: React.Dispatch<any>;
-  // Files
-  fileGroups: FileGroup[];
-  fileFavorites: FileFavorite[];
-  // Tags
+}
+
+interface ContentRouterProps {
+  activeTab: TabType;
+  historyProps: HistoryTabProps;
+  // Shared state from AppContext
+  snippetGroups: any[];
+  snippets: any[];
+  fileGroups: any[];
+  fileFavorites: any[];
   clipboardHistory: ClipboardEntry[];
+  settings: any;
+  dispatch: React.Dispatch<AppAction>;
   showToast: (msg: string) => void;
-  // Settings
-  settings: Settings;
   onUpdateSetting: (key: string, value: string) => void;
   onEnterSnap: () => void;
 }
 
-export default function ContentRouter(props: ContentRouterProps) {
-  const {
-    activeTab, filteredHistory, selectedIds, focusedIndex, virtuosoRef,
-    onSelect, onContextMenu, maskOptions, onUpdateTags, onCopy, onTogglePin,
-    onDelete, onOpen, onDoubleClick, loadMore, hasActiveFilter,
-    searchQuery, onSearchChange, searchInputRef,
-    selectedCount, onDeleteSelected,
-    snippetGroups, snippets, dispatch,
-    fileGroups, fileFavorites,
-    clipboardHistory, showToast,
-    settings, onUpdateSetting, onEnterSnap,
-  } = props;
+export default function ContentRouter({
+  activeTab, historyProps,
+  snippetGroups, snippets, fileGroups, fileFavorites,
+  clipboardHistory, settings, dispatch, showToast,
+  onUpdateSetting, onEnterSnap,
+}: ContentRouterProps) {
+  const refreshSnippetGroups = useCallback(
+    () => api.getSnippetGroups().then(d => dispatch({ type: 'SET_SNIPPET_GROUPS', payload: d })),
+    [dispatch],
+  );
+  const refreshSnippets = useCallback(
+    () => api.getSnippets().then(d => dispatch({ type: 'SET_SNIPPETS', payload: d })),
+    [dispatch],
+  );
+  const refreshFileGroups = useCallback(
+    () => api.getFileGroups().then(d => dispatch({ type: 'SET_FILE_GROUPS', payload: d })),
+    [dispatch],
+  );
+  const refreshFileFavorites = useCallback(
+    () => api.getFileFavorites().then(d => dispatch({ type: 'SET_FILE_FAVORITES', payload: d })),
+    [dispatch],
+  );
 
   return (
     <>
@@ -69,15 +78,15 @@ export default function ContentRouter(props: ContentRouterProps) {
           <Search size={14} />
           <input
             type="text"
-            ref={searchInputRef}
+            ref={historyProps.searchInputRef}
             placeholder="搜索剪贴板..."
-            value={searchQuery}
-            onChange={e => onSearchChange(e.target.value)}
+            value={historyProps.searchQuery}
+            onChange={e => historyProps.onSearchChange(e.target.value)}
           />
         </div>
-        <button className="del-btn" title="删除选中" onClick={onDeleteSelected} style={{ position: 'relative' }}>
+        <button className="del-btn" title="删除选中" onClick={historyProps.onDeleteSelected} style={{ position: 'relative' }}>
           <Trash2 size={14} />
-          {selectedCount > 1 && <span className="del-count">{selectedCount}</span>}
+          {historyProps.selectedCount > 1 && <span className="del-count">{historyProps.selectedCount}</span>}
         </button>
       </div>}
       <div className="tab-content" key={activeTab}>
@@ -91,20 +100,20 @@ export default function ContentRouter(props: ContentRouterProps) {
       case 'history':
         return (
           <ClipboardList
-            items={filteredHistory}
-            selectedIds={selectedIds}
-            focusedIndex={focusedIndex}
-            virtuosoRef={virtuosoRef}
-            onSelect={onSelect}
-            onContextMenu={onContextMenu}
-            maskOptions={maskOptions}
-            onUpdateTags={onUpdateTags}
-            onCopy={onCopy}
-            onTogglePin={onTogglePin}
-            onDelete={onDelete}
-            onOpen={onOpen}
-            onDoubleClick={onDoubleClick}
-            endReached={hasActiveFilter ? undefined : loadMore}
+            items={historyProps.filteredHistory}
+            selectedIds={historyProps.selectedIds}
+            focusedIndex={historyProps.focusedIndex}
+            virtuosoRef={historyProps.virtuosoRef}
+            onSelect={historyProps.onSelect}
+            onContextMenu={historyProps.onContextMenu}
+            maskOptions={historyProps.maskOptions}
+            onUpdateTags={historyProps.onUpdateTags}
+            onCopy={historyProps.onCopy}
+            onTogglePin={historyProps.onTogglePin}
+            onDelete={historyProps.onDelete}
+            onOpen={historyProps.onOpen}
+            onDoubleClick={historyProps.onDoubleClick}
+            endReached={historyProps.hasActiveFilter ? undefined : historyProps.loadMore}
           />
         );
       case 'snippets':
@@ -112,27 +121,11 @@ export default function ContentRouter(props: ContentRouterProps) {
           <SnippetList
             groups={snippetGroups}
             snippets={snippets}
-            onCreateGroup={async (name) => {
-              await api.createSnippetGroup(name);
-              dispatch({ type: 'SET_SNIPPET_GROUPS', payload: await api.getSnippetGroups() });
-            }}
-            onDeleteGroup={async (id) => {
-              await api.deleteSnippetGroup(id);
-              dispatch({ type: 'SET_SNIPPET_GROUPS', payload: await api.getSnippetGroups() });
-              dispatch({ type: 'SET_SNIPPETS', payload: await api.getSnippets() });
-            }}
-            onRenameGroup={async (id, name) => {
-              await api.renameSnippetGroup(id, name);
-              dispatch({ type: 'SET_SNIPPET_GROUPS', payload: await api.getSnippetGroups() });
-            }}
-            onCreateSnippet={async (groupId, content, title) => {
-              await api.createSnippet(groupId, content, title);
-              dispatch({ type: 'SET_SNIPPETS', payload: await api.getSnippets() });
-            }}
-            onDeleteSnippet={async (id) => {
-              await api.deleteSnippet(id);
-              dispatch({ type: 'SET_SNIPPETS', payload: await api.getSnippets() });
-            }}
+            onCreateGroup={async (name) => { await api.createSnippetGroup(name); await refreshSnippetGroups(); }}
+            onDeleteGroup={async (id) => { await api.deleteSnippetGroup(id); await refreshSnippetGroups(); await refreshSnippets(); }}
+            onRenameGroup={async (id, name) => { await api.renameSnippetGroup(id, name); await refreshSnippetGroups(); }}
+            onCreateSnippet={async (groupId, content, title) => { await api.createSnippet(groupId, content, title); await refreshSnippets(); }}
+            onDeleteSnippet={async (id) => { await api.deleteSnippet(id); await refreshSnippets(); }}
             onCopy={() => showToast('已复制到剪贴板')}
           />
         );
@@ -141,39 +134,17 @@ export default function ContentRouter(props: ContentRouterProps) {
           <FileList
             groups={fileGroups}
             files={fileFavorites}
-            onCreateGroup={async (name) => {
-              await api.createFileGroup(name);
-              dispatch({ type: 'SET_FILE_GROUPS', payload: await api.getFileGroups() });
-            }}
-            onDeleteGroup={async (id) => {
-              await api.deleteFileGroup(id);
-              dispatch({ type: 'SET_FILE_GROUPS', payload: await api.getFileGroups() });
-              dispatch({ type: 'SET_FILE_FAVORITES', payload: await api.getFileFavorites() });
-            }}
-            onRenameGroup={async (id, name) => {
-              await api.renameFileGroup(id, name);
-              dispatch({ type: 'SET_FILE_GROUPS', payload: await api.getFileGroups() });
-            }}
-            onAddFile={async (groupId, path, name, isFolder) => {
-              await api.addFileFavorite(groupId, path, name, isFolder);
-              dispatch({ type: 'SET_FILE_FAVORITES', payload: await api.getFileFavorites() });
-            }}
-            onRemoveFile={async (id) => {
-              await api.removeFileFavorite(id);
-              dispatch({ type: 'SET_FILE_FAVORITES', payload: await api.getFileFavorites() });
-            }}
+            onCreateGroup={async (name) => { await api.createFileGroup(name); await refreshFileGroups(); }}
+            onDeleteGroup={async (id) => { await api.deleteFileGroup(id); await refreshFileGroups(); await refreshFileFavorites(); }}
+            onRenameGroup={async (id, name) => { await api.renameFileGroup(id, name); await refreshFileGroups(); }}
+            onAddFile={async (groupId, path, n, isFolder) => { await api.addFileFavorite(groupId, path, n, isFolder); await refreshFileFavorites(); }}
+            onRemoveFile={async (id) => { await api.removeFileFavorite(id); await refreshFileFavorites(); }}
           />
         );
       case 'tags':
         return <TagManager entries={clipboardHistory} onCopy={() => showToast('已复制到剪贴板')} onError={showToast} />;
       case 'settings':
-        return (
-          <SettingsPanel
-            settings={settings}
-            onUpdateSetting={onUpdateSetting}
-            onEnterSnap={onEnterSnap}
-          />
-        );
+        return <SettingsPanel settings={settings} onUpdateSetting={onUpdateSetting} onEnterSnap={onEnterSnap} />;
       default:
         return null;
     }

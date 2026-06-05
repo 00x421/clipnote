@@ -1,64 +1,9 @@
-import { useState, useCallback, useMemo, useEffect, useRef, memo } from 'react';
+import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
-import {
-  Pin,
-  X,
-  Search,
-  Code2,
-  ExternalLink,
-  Eye,
-  EyeOff,
-  ClipboardCopy,
-  Trash2,
-  Inbox,
-  Link,
-  ChevronsDown,
-  ChevronsUp,
-} from 'lucide-react';
+import { Pin, X, Search, Inbox, ChevronsDown, ChevronsUp } from 'lucide-react';
 import type { ClipboardEntry } from '../types';
-import { useImageSrc } from '../hooks/useImageCache';
-import AppIcon from './AppIcon';
-import UrlPreview from './UrlPreview';
-import { isSensitiveEntry, formatSensitivePreview } from '../utils/privacyMask';
-import { sanitizeHtml } from '../utils/repairHtml';
-import * as api from '../hooks/useApi';
-
-import { formatTime } from '../utils/format';
-
-const TYPE_LABELS: Record<string, string> = {
-  text: '文本',
-  url: '链接',
-  image: '图片',
-  code: '代码',
-  video: '视频',
-  audio: '音频',
-  color: '颜色',
-  file: '文件',
-  email: '邮件',
-  phone: '电话',
-  rich_text: '富文本',
-  other: '其他',
-};
-
-const PRIMARY_FILTERS = [
-  { id: 'all', label: '全部' },
-  { id: 'text', label: '文本' },
-  { id: 'url', label: '链接' },
-  { id: 'image', label: '图片' },
-];
-
-const MORE_FILTERS = [
-  { id: 'code', label: '代码' },
-  { id: 'file', label: '文件' },
-  { id: 'video', label: '视频' },
-  { id: 'audio', label: '音频' },
-  { id: 'color', label: '颜色' },
-  { id: 'email', label: '邮件' },
-  { id: 'phone', label: '电话' },
-  { id: 'rich_text', label: '富文本' },
-];
-
-const ALL_FILTERS = [...PRIMARY_FILTERS, ...MORE_FILTERS];
+import { SnapClipCard } from './snap/SnapClipCard';
+import { PRIMARY_FILTERS, MORE_FILTERS, ALL_FILTERS } from './snap/constants';
 
 interface SnapPanelProps {
   items: ClipboardEntry[];
@@ -74,16 +19,8 @@ interface SnapPanelProps {
 }
 
 export default function SnapPanel({
-  items,
-  onCopy,
-  onPaste,
-  onTogglePin,
-  onDelete,
-  onCollapse,
-  onExpand,
-  onExitSnap,
-  collapsed,
-  edge,
+  items, onCopy, onPaste, onTogglePin, onDelete,
+  onCollapse, onExpand, onExitSnap, collapsed, edge,
 }: SnapPanelProps) {
   const isHorizontal = edge === 'bottom' || edge === 'top';
   const [searchQuery, setSearchQuery] = useState('');
@@ -135,7 +72,6 @@ export default function SnapPanel({
     return result;
   }, [pinnedItems, recentItems]);
 
-  // Map filteredItems index → Virtuoso allItems index (skipping section headers)
   const itemToVirtuosoIndex = useMemo(() => {
     const map: number[] = [];
     let vi = 0;
@@ -152,7 +88,6 @@ export default function SnapPanel({
     return filteredItems[focusedIndex].id;
   }, [filteredItems, focusedIndex]);
 
-  // Keyboard navigation
   useEffect(() => {
     if (collapsed) return;
     const prevKey = isHorizontal ? 'ArrowLeft' : 'ArrowUp';
@@ -211,18 +146,14 @@ export default function SnapPanel({
         }
         case 'Escape': {
           e.preventDefault();
-          if (snapPinned) {
-            onExitSnap();
-          } else {
-            onCollapse();
-          }
+          if (snapPinned) onExitSnap();
+          else onCollapse();
           break;
         }
         case '/': {
           if (!e.ctrlKey && !e.altKey && !e.shiftKey) {
             e.preventDefault();
-            const input = document.querySelector<HTMLInputElement>('.snap-search-input');
-            input?.focus();
+            document.querySelector<HTMLInputElement>('.snap-search-input')?.focus();
           }
           break;
         }
@@ -232,10 +163,8 @@ export default function SnapPanel({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [collapsed, focusedIndex, filteredItems, itemToVirtuosoIndex, snapPinned, onPaste, onDelete, onCollapse, onExitSnap, isHorizontal]);
 
-  // Reset focus when filter/search changes
   useEffect(() => { setFocusedIndex(-1); }, [activeFilter, searchQuery]);
 
-  // Horizontal mode: translate vertical wheel to horizontal scroll
   useEffect(() => {
     if (!isHorizontal) return;
     const el = horizontalListRef.current;
@@ -251,12 +180,9 @@ export default function SnapPanel({
   }, [isHorizontal]);
 
   const handleRootMouseEnter = useCallback(() => {
-    if (collapsed) {
-      onExpand();
-    }
+    if (collapsed) onExpand();
   }, [collapsed, onExpand]);
 
-  // ── Render: Filter chips (shared between vertical and horizontal) ──
   const renderFilters = (compact = false) => (
     <>
       {(compact ? ALL_FILTERS : PRIMARY_FILTERS).map(f => (
@@ -280,7 +206,6 @@ export default function SnapPanel({
     </>
   );
 
-  // ── Horizontal layout (bottom/top) ──
   if (isHorizontal) {
     return (
       <div
@@ -289,7 +214,6 @@ export default function SnapPanel({
         onMouseLeave={handleMouseLeave}
         onMouseEnter={handleRootMouseEnter}
       >
-        {/* Compact toolbar */}
         <div className="snap-h-toolbar">
           <div className="snap-title-group">
             <div className="snap-title-dot" />
@@ -323,7 +247,6 @@ export default function SnapPanel({
           </div>
         </div>
 
-        {/* Horizontal card list */}
         <div className="snap-h-list-wrap">
           {filteredItems.length === 0 ? (
             <div className="snap-empty">
@@ -354,7 +277,6 @@ export default function SnapPanel({
     );
   }
 
-  // ── Vertical layout (right edge, original) ──
   return (
     <div
       className={`snap-panel${collapsed ? ' snap-collapsed' : ''}`}
@@ -362,7 +284,6 @@ export default function SnapPanel({
       onMouseLeave={handleMouseLeave}
       onMouseEnter={handleRootMouseEnter}
     >
-      {/* Header */}
       <div className="snap-header">
         <div className="snap-title-group">
           <div className="snap-title-dot" />
@@ -383,7 +304,6 @@ export default function SnapPanel({
         </div>
       </div>
 
-      {/* Search */}
       <div className="snap-search">
         <Search className="snap-search-icon" size={14} />
         <input
@@ -395,7 +315,6 @@ export default function SnapPanel({
         />
       </div>
 
-      {/* Filters */}
       <div className="snap-filters">
         {renderFilters()}
       </div>
@@ -413,7 +332,6 @@ export default function SnapPanel({
         </div>
       )}
 
-      {/* Clip List */}
       <div className="snap-clip-list">
         {filteredItems.length === 0 ? (
           <div className="snap-empty">
@@ -450,7 +368,6 @@ export default function SnapPanel({
         )}
       </div>
 
-      {/* Footer */}
       <div className="snap-footer">
         <span className="snap-footer-stats">共 <strong>{filteredItems.length}</strong> 条</span>
         <div className="snap-footer-hint">
@@ -460,182 +377,3 @@ export default function SnapPanel({
     </div>
   );
 }
-
-const SnapClipCard = memo(function SnapClipCard({
-  item,
-  selected,
-  focused,
-  panelPinned,
-  onSelect,
-  onCopy,
-  onPaste,
-  onTogglePin,
-  onDelete,
-  horizontal = false,
-}: {
-  item: ClipboardEntry;
-  selected: boolean;
-  focused: boolean;
-  panelPinned: boolean;
-  onSelect: (id: number) => void;
-  onCopy: (id: number) => void;
-  onPaste: (id: number, panelPinned: boolean) => void;
-  onTogglePin: (id: number, pinned: boolean) => void;
-  onDelete: (id: number) => void;
-  horizontal?: boolean;
-}) {
-  const imageSrc = useImageSrc(item.content_type === 'image' ? item.content : null);
-  const isImage = item.content_type === 'image' && imageSrc;
-  const isCode = item.content_type === 'code';
-  const isUrl = item.content_type === 'url';
-  const isRichText = item.content_type === 'rich_text';
-  const isFile = item.content_type === 'file';
-  const isColor = item.content_type === 'color';
-  const isSensitive = item.is_sensitive || isSensitiveEntry(item.tags);
-  const shouldMask = isSensitive;
-
-  const [showRich, setShowRich] = useState(false);
-  const [showUrlPreview, setShowUrlPreview] = useState(false);
-  const [revealed, setRevealed] = useState(false);
-  const [imgFailed, setImgFailed] = useState(false);
-
-  const maskedText = formatSensitivePreview(item.preview || item.content, item.content_type);
-  const realText = item.preview || item.content;
-  const displayText = (shouldMask && !revealed) ? maskedText : realText;
-
-  const handleOpen = useCallback(() => {
-    if (isUrl) {
-      api.openContent(item.content, 'url').catch(e => console.error('打开链接失败:', e));
-    } else if (isFile) {
-      const path = item.content.split('\n')[0].trim();
-      api.openContent(path, 'file').catch(e => console.error('打开文件失败:', e));
-    } else {
-      api.openContent(item.content, item.content_type).catch(e => console.error('打开内容失败:', e));
-    }
-  }, [item.content, item.content_type, isUrl, isFile]);
-
-  const urlTitle = (shouldMask && !revealed) ? maskedText : ((item.link_title && isUrl) ? item.link_title : realText);
-
-  const renderContent = () => {
-    if (isImage && !(shouldMask && !revealed) && !imgFailed) {
-      return (
-        <div className="snap-card-image">
-          <img src={imageSrc} alt="" onError={() => setImgFailed(true)} />
-        </div>
-      );
-    }
-
-    if (isColor && !(shouldMask && !revealed)) {
-      return (
-        <div className="snap-card-color">
-          <span className="snap-color-swatch" style={{ background: item.content }} />
-          <span className="snap-color-value">{displayText}</span>
-        </div>
-      );
-    }
-
-    if (isRichText && !(shouldMask && !revealed)) {
-      return (
-        <div className="snap-card-content-toggle">
-          {showRich && item.html_content ? (
-            <div className="snap-card-rich" dangerouslySetInnerHTML={{ __html: sanitizeHtml(item.html_content) }} />
-          ) : (
-            <div className="snap-card-text">{displayText}</div>
-          )}
-          <button
-            className="snap-toggle-btn"
-            title={showRich ? '显示源码' : '渲染预览'}
-            onClick={e => { e.stopPropagation(); setShowRich(r => !r); }}
-          >
-            {showRich ? <Code2 size={13} /> : <Eye size={13} />}
-          </button>
-        </div>
-      );
-    }
-
-    if (isUrl) {
-      return (
-        <div className="snap-card-url-wrap">
-          <div className="snap-card-url">
-            {item.favicon_url && !(shouldMask && !revealed) && (
-              <img className="snap-url-favicon" src={item.favicon_url} alt=""
-                onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }} />
-            )}
-            <div className="snap-url-info">
-              <span className="snap-url-title">{urlTitle}</span>
-            </div>
-          </div>
-          {showUrlPreview && !(shouldMask && !revealed) && (
-            <UrlPreview url={item.content} linkTitle={item.link_title} faviconUrl={item.favicon_url} webPreview={showUrlPreview} />
-          )}
-          <button
-            className="snap-toggle-btn"
-            title={showUrlPreview ? '收起预览' : '链接预览'}
-            onClick={e => { e.stopPropagation(); setShowUrlPreview(p => !p); }}
-          >
-            <Link size={13} />
-          </button>
-        </div>
-      );
-    }
-
-    return (
-      <div className="snap-card-content-toggle">
-        <div className={`snap-card-text${isCode ? ' code' : ''}`}>{displayText}</div>
-        {shouldMask && (
-          <button
-            className="snap-toggle-btn"
-            title={revealed ? '隐藏内容' : '显示内容'}
-            onClick={e => { e.stopPropagation(); setRevealed(r => !r); }}
-          >
-            {revealed ? <EyeOff size={13} /> : <Eye size={13} />}
-          </button>
-        )}
-      </div>
-    );
-  };
-
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      data-snap-card-id={item.id}
-      className={`snap-card${horizontal ? ' snap-card-h' : ''}${selected ? ' selected' : ''}${focused ? ' keyboard-focused' : ''}`}
-      onClick={() => onSelect(item.id)}
-      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPaste(item.id, panelPinned); } }}
-      onDoubleClick={() => onPaste(item.id, panelPinned)}
-    >
-      <div className="snap-card-meta">
-        <div className="snap-card-meta-left">
-          <AppIcon app={item.source_app || '未知'} size={14} />
-          <span className="snap-card-source">{(item.source_app || '未知').substring(0, 20)}</span>
-        </div>
-        <div className="snap-card-actions">
-          <button className="snap-card-btn" title="打开" onClick={e => { e.stopPropagation(); handleOpen(); }}>
-            <ExternalLink size={13} />
-          </button>
-          <button className="snap-card-btn" title="复制" onClick={e => { e.stopPropagation(); onCopy(item.id); }}>
-            <ClipboardCopy size={13} />
-          </button>
-          <button className={`snap-card-btn${item.is_pinned ? ' pinned' : ''}`} title={item.is_pinned ? '取消固定' : '固定'}
-            onClick={e => { e.stopPropagation(); onTogglePin(item.id, !item.is_pinned); }}>
-            <Pin size={13} fill={item.is_pinned ? 'currentColor' : 'none'} />
-          </button>
-          <button className="snap-card-btn snap-card-btn-delete" title="删除" onClick={e => { e.stopPropagation(); onDelete(item.id); }}>
-            <Trash2 size={13} />
-          </button>
-        </div>
-      </div>
-
-      {renderContent()}
-
-      <div className="snap-card-footer">
-        <span className="snap-card-type" data-type={item.content_type}>
-          {TYPE_LABELS[item.content_type] || TYPE_LABELS.other}
-        </span>
-        <span className="snap-meta-dot" />
-        <span>{formatTime(item.timestamp)}</span>
-      </div>
-    </div>
-  );
-});

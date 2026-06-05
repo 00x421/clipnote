@@ -1,0 +1,194 @@
+import { useState, useEffect, memo } from 'react';
+import { Pin, Eye, EyeOff, ClipboardCopy, Trash2, ExternalLink, ChevronDown } from 'lucide-react';
+import type { ClipboardEntry } from '../../types';
+import type { MaskOptions } from '../../utils/privacyMask';
+import AppIcon from '../AppIcon';
+import { detectLanguage } from '../CodeBlock';
+import { ClipPreview } from './ClipPreview';
+import { ExpandedContent } from './ExpandedContent';
+import { QuickActions } from './QuickActions';
+import { TagRow } from './TagRow';
+import { getAppShort, isImagePath, getTypeLabel, formatByteSize } from './helpers';
+import { formatTime, formatFullTime } from '../../utils/format';
+
+export interface ClipItemProps {
+  entry: ClipboardEntry;
+  isExpanded: boolean;
+  isSelected: boolean;
+  isFocused: boolean;
+  isMasked: boolean;
+  isRevealed: boolean;
+  showActions: boolean;
+  expandedDetail: ClipboardEntry | null;
+  formatted: boolean;
+  imageDims: { w: number; h: number } | null;
+  maskOptions?: MaskOptions;
+  onSelect: (id: number, e?: React.MouseEvent) => void;
+  onContextMenu?: (e: React.MouseEvent, id: number) => void;
+  onUpdateTags?: (id: number, tags: string[]) => void;
+  onCopy?: (id: number) => void;
+  onTogglePin?: (id: number, pinned: boolean) => void;
+  onDelete?: (id: number) => void;
+  onOpen?: (id: number) => void;
+  onDoubleClick?: (id: number) => void;
+  onToggleExpand: () => void;
+  onToggleReveal: () => void;
+  onImageLoad: (w: number, h: number) => void;
+  onToggleFormat: () => void;
+  onPrefetch: () => void;
+}
+
+export const ClipItem = memo(function ClipItem({
+  entry, isExpanded, isSelected, isFocused, isMasked, isRevealed, showActions,
+  expandedDetail, formatted, imageDims, maskOptions,
+  onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onOpen, onDoubleClick,
+  onToggleExpand, onToggleReveal, onImageLoad, onToggleFormat, onPrefetch,
+}: ClipItemProps) {
+  const [expandOpen, setExpandOpen] = useState(false);
+
+  useEffect(() => {
+    if (isExpanded) {
+      const raf = requestAnimationFrame(() => setExpandOpen(true));
+      return () => cancelAnimationFrame(raf);
+    }
+    setExpandOpen(false);
+  }, [isExpanded]);
+
+  const isImage = entry.content_type === 'image' || isImagePath(entry.content);
+  const content = isExpanded ? (expandedDetail?.content ?? entry.content) : entry.content;
+  const isTextLike = !isImage && entry.content_type !== 'url' && entry.content_type !== 'email' && entry.content_type !== 'phone';
+  const createdAt = entry.created_at || 0;
+
+  const handleDragStart = (e: React.DragEvent) => {
+    const text = entry.content || entry.preview;
+    e.dataTransfer.setData('text/plain', text);
+    e.dataTransfer.effectAllowed = 'copy';
+  };
+
+  const handleCopyAsText = () => {
+    const html = expandedDetail?.html_content ?? entry.html_content;
+    if (html) {
+      const div = document.createElement('div');
+      div.innerHTML = html;
+      navigator.clipboard.writeText(div.textContent || '');
+    }
+  };
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      className={`clip-item ${isSelected ? 'selected' : ''} ${isFocused ? 'keyboard-focused' : ''} ${entry.is_pinned ? 'pinned' : ''} ${isExpanded ? 'expanded' : ''}`}
+      draggable={!isExpanded}
+      onDragStart={handleDragStart}
+      onClick={(e) => onSelect(entry.id, e)}
+      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(entry.id); } }}
+      onDoubleClick={() => onDoubleClick?.(entry.id)}
+      onContextMenu={e => onContextMenu?.(e, entry.id)}
+      onMouseEnter={onPrefetch}
+    >
+      <div className="clip-meta-bar">
+        <div className="clip-meta-left">
+          {entry.is_pinned && <Pin size={10} className="pin-indicator" />}
+          <AppIcon app={entry.source_app} size={13} />
+          <span className="clip-source">{getAppShort(entry.source_app)}</span>
+          <span className="clip-dot">·</span>
+          <span className="clip-time">{formatTime(entry.timestamp)}</span>
+        </div>
+        <div className="clip-acts">
+          <button className={`icon-btn expand-btn${isExpanded ? ' active' : ''}`} title={isExpanded ? '收起' : '展开'} onClick={e => { e.stopPropagation(); onToggleExpand(); }}>
+            <ChevronDown size={12} style={{ transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s ease' }} />
+          </button>
+          {isMasked && (
+            <button className="icon-btn" title={isRevealed ? '隐藏' : '显示'} onClick={e => { e.stopPropagation(); onToggleReveal(); }}>
+              {isRevealed ? <EyeOff size={12} /> : <Eye size={12} />}
+            </button>
+          )}
+          {showActions && <>
+            <button className="icon-btn" title="打开" onClick={e => { e.stopPropagation(); onOpen?.(entry.id); }}>
+              <ExternalLink size={12} />
+            </button>
+            <button className="icon-btn" title="复制" onClick={e => { e.stopPropagation(); onCopy?.(entry.id); }}>
+              <ClipboardCopy size={12} />
+            </button>
+            <button className={`icon-btn pin-btn ${entry.is_pinned ? 'active' : ''}`} title={entry.is_pinned ? '取消置顶' : '置顶'} onClick={e => { e.stopPropagation(); onTogglePin?.(entry.id, !entry.is_pinned); }}>
+              <Pin size={12} />
+            </button>
+            <button className="icon-btn" title="删除" onClick={e => { e.stopPropagation(); onDelete?.(entry.id); }}>
+              <Trash2 size={12} />
+            </button>
+          </>}
+        </div>
+      </div>
+
+      {isExpanded ? (
+        <div className={`expanded-section${expandOpen ? ' open' : ''}`}>
+          <div className="expanded-inner">
+            <div className="expanded-content" key={expandedDetail ? 'loaded' : 'loading'}>
+              {expandedDetail ? (
+                <ExpandedContent
+                  entry={entry}
+                  detail={expandedDetail}
+                  masked={isMasked && !isRevealed}
+                  maskOptions={maskOptions}
+                  onImageLoad={onImageLoad}
+                  formatted={formatted}
+                />
+              ) : (
+                <div className="expanded-skeleton">
+                  <div className="skeleton-line" style={{ width: '60%' }} />
+                  <div className="skeleton-line" style={{ width: '80%' }} />
+                  <div className="skeleton-line" style={{ width: '40%' }} />
+                </div>
+              )}
+            </div>
+            <div className="expanded-meta">
+            <span className="expanded-type-pill">{getTypeLabel(entry.content_type)}</span>
+            {entry.content_type === 'code' && (() => {
+              const lang = detectLanguage(content);
+              if (!lang) return null;
+              return <>
+                <span className="expanded-meta-dot">·</span>
+                <span className="expanded-meta-item expanded-meta-lang">{lang}</span>
+              </>;
+            })()}
+            {isImage && imageDims && <>
+              <span className="expanded-meta-dot">·</span>
+              <span className="expanded-meta-item">{imageDims.w} × {imageDims.h}</span>
+            </>}
+            {isTextLike && content.includes('\n') && <>
+              <span className="expanded-meta-dot">·</span>
+              <span className="expanded-meta-item">{content.split('\n').length} 行</span>
+            </>}
+            {isTextLike && <>
+              <span className="expanded-meta-dot">·</span>
+              <span className="expanded-meta-item">{formatByteSize(new Blob([content]).size)}</span>
+            </>}
+            <span className="expanded-meta-dot">·</span>
+            <span className="expanded-meta-item">{formatFullTime(createdAt || entry.timestamp)}</span>
+            <span className="expanded-meta-dot">·</span>
+            <span className="expanded-meta-item">{entry.use_count} 次</span>
+            <QuickActions
+              entry={entry}
+              content={content}
+              formatted={formatted}
+              onToggleFormat={onToggleFormat}
+              onCopyAsText={handleCopyAsText}
+              {...(isImage && content && !content.startsWith('data:') ? { onCopyPath: () => { navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([content], { type: 'text/plain' }) })]); } } : {})}
+            />
+          </div>
+          </div>
+        </div>
+      ) : (
+        <div className="clip-preview">
+          <ClipPreview
+            entry={entry}
+            masked={isMasked && !isRevealed}
+            maskOptions={maskOptions}
+          />
+        </div>
+      )}
+      <TagRow item={entry} onUpdateTags={onUpdateTags} />
+    </div>
+  );
+});

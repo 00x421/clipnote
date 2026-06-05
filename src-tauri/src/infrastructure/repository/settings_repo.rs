@@ -180,3 +180,80 @@ fn validate_setting(key: &str, value: &str) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_theme_valid() {
+        assert!(validate_setting("theme", "system").is_ok());
+        assert!(validate_setting("theme", "light").is_ok());
+        assert!(validate_setting("theme", "dark").is_ok());
+    }
+
+    #[test]
+    fn validate_theme_invalid() {
+        assert!(validate_setting("theme", "neon").is_err());
+    }
+
+    #[test]
+    fn validate_style_valid() {
+        assert!(validate_setting("style", "mica").is_ok());
+        assert!(validate_setting("style", "acrylic").is_ok());
+    }
+
+    #[test]
+    fn validate_retention_days_bounds() {
+        assert!(validate_setting("retention_days", "0").is_err());
+        assert!(validate_setting("retention_days", "1").is_ok());
+        assert!(validate_setting("retention_days", "365").is_ok());
+        assert!(validate_setting("retention_days", "366").is_err());
+    }
+
+    #[test]
+    fn validate_max_history_bounds() {
+        assert!(validate_setting("max_history", "99").is_err());
+        assert!(validate_setting("max_history", "100").is_ok());
+        assert!(validate_setting("max_history", "10000").is_ok());
+        assert!(validate_setting("max_history", "10001").is_err());
+    }
+
+    #[test]
+    fn validate_boolean_settings() {
+        for key in &["autostart", "deduplicate", "privacy_protection", "clipboard_monitoring"] {
+            assert!(validate_setting(key, "true").is_ok());
+            assert!(validate_setting(key, "false").is_ok());
+            assert!(validate_setting(key, "yes").is_err());
+        }
+    }
+
+    #[test]
+    fn validate_snap_edge() {
+        assert!(validate_setting("snap_edge", "right").is_ok());
+        assert!(validate_setting("snap_edge", "bottom").is_ok());
+        assert!(validate_setting("snap_edge", "top").is_ok());
+        assert!(validate_setting("snap_edge", "left").is_err());
+    }
+
+    #[test]
+    fn validate_unknown_key() {
+        assert!(validate_setting("nonexistent", "value").is_err());
+    }
+
+    #[test]
+    fn validate_surface_opacity_bounds() {
+        assert!(validate_setting("surface_opacity", "19").is_err());
+        assert!(validate_setting("surface_opacity", "20").is_ok());
+        assert!(validate_setting("surface_opacity", "200").is_ok());
+        assert!(validate_setting("surface_opacity", "201").is_err());
+    }
+
+    #[test]
+    fn validate_privacy_visible_bounds() {
+        assert!(validate_setting("privacy_prefix_visible", "0").is_err());
+        assert!(validate_setting("privacy_prefix_visible", "1").is_ok());
+        assert!(validate_setting("privacy_prefix_visible", "20").is_ok());
+        assert!(validate_setting("privacy_prefix_visible", "21").is_err());
+    }
+}
