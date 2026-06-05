@@ -1,15 +1,12 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
-import { getCurrentWindow } from '@tauri-apps/api/window';
-import { Pin, Settings, Minus, Maximize2, X, ClipboardCopy, Lock, Unlock, Trash2, Check, Search, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { AppProvider, useAppState } from './store/AppContext';
 import Sidebar from './components/Sidebar';
-import ClipboardList from './components/ClipboardList';
-import SnippetList from './components/SnippetList';
-import FileList from './components/FileList';
-import TagManager from './components/TagManager';
-import SettingsPanel from './components/SettingsPanel';
 import ErrorBoundary from './components/ErrorBoundary';
 import SnapPanel from './components/SnapPanel';
+import TitleBar from './components/TitleBar';
+import ContentRouter from './components/ContentRouter';
+import ContextMenu from './components/ContextOverlay';
+import ToastMessage from './components/ToastMessage';
 import * as api from './hooks/useApi';
 import { useClipboardEvents } from './hooks/useClipboardEvents';
 import { useThemeApply } from './hooks/useThemeApply';
@@ -21,9 +18,8 @@ import { useClipboardActions } from './hooks/useClipboardActions';
 import { useWindowManager } from './hooks/useWindowManager';
 import { useSnapMode } from './hooks/useSnapMode';
 import { useContextMenu } from './hooks/useContextMenu';
+import { useGlobalError } from './hooks/useGlobalError';
 import type { ClipboardEntry } from './types';
-
-const appWindow = getCurrentWindow();
 
 function AppContent() {
   const { state, dispatch } = useAppState();
@@ -34,10 +30,9 @@ function AppContent() {
     titleCompact, windowPinned, setWindowPinned, togglePinWindow,
   } = useWindowManager();
   const { text: toastText, visible: toastVisible, show: showToast } = useToast();
-  const settingsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingSettingsRef = useRef<Record<string, string>>({});
 
   useThemeApply(state.settings.theme, state.settings.style, state.settings.surface_opacity);
+  useGlobalError(showToast);
 
   const setHistory = useCallback((items: ClipboardEntry[]) => {
     dispatch({ type: 'SET_CLIPBOARD_HISTORY', payload: items });
@@ -47,11 +42,7 @@ function AppContent() {
     dispatch({ type: 'APPEND_CLIPBOARD_HISTORY', payload: items });
   }, [dispatch]);
 
-  const { fetchHistory, loadMore } = useHistoryFetch({
-    setHistory,
-    appendHistory,
-    pageSize: 50,
-  });
+  const { fetchHistory, loadMore } = useHistoryFetch({ setHistory, appendHistory, pageSize: 50 });
 
   useEffect(() => {
     const loadData = async () => {
@@ -111,11 +102,8 @@ function AppContent() {
     }
   }, []);
 
-  // ── Snap mode ───────────────────────────────
   const { windowMode, enterSnap, collapseToPill, expandFromPill, exitSnap } = useSnapMode({
-    windowPinned,
-    setWindowPinned,
-    dispatch,
+    windowPinned, setWindowPinned, dispatch,
   });
 
   const actions = useClipboardActions({ dispatch, showToast, windowPinned });
@@ -148,7 +136,10 @@ function AppContent() {
     setSelectedIds(new Set());
   }, [selectedIds, actions]);
 
-  const handleUpdateSetting = (key: string, value: string) => {
+  const settingsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSettingsRef = useRef<Record<string, string>>({});
+
+  const handleUpdateSetting = useCallback((key: string, value: string) => {
     dispatch({ type: 'SET_SETTING', payload: { key, value } });
     pendingSettingsRef.current[key] = value;
     if (settingsTimerRef.current) clearTimeout(settingsTimerRef.current);
@@ -157,7 +148,7 @@ function AppContent() {
       pendingSettingsRef.current = {};
       Object.entries(pending).forEach(([k, v]) => api.setSetting(k, v).catch(e => console.error(`Failed to persist setting ${k}:`, e)));
     }, 200);
-  };
+  }, [dispatch]);
 
   const hasActiveFilter = !!(state.searchQuery.trim() || contentTypeFilter || state.sourceAppFilter);
 
@@ -221,107 +212,12 @@ function AppContent() {
     enabled: state.activeTab === 'history',
   });
 
-  const renderContent = () => {
-    switch (state.activeTab) {
-      case 'history':
-        return (
-          <ClipboardList
-            items={filteredHistory}
-            selectedIds={selectedIds}
-            focusedIndex={focusedIndex}
-            virtuosoRef={virtuosoRef}
-            onSelect={handleSelect}
-            onContextMenu={handleContextMenu}
-            maskOptions={{ prefixVisible: state.settings.privacy_prefix_visible, suffixVisible: state.settings.privacy_suffix_visible, maskEmailDomain: state.settings.privacy_mask_email_domain }}
-            onUpdateTags={actions.updateTags}
-            onCopy={actions.copyItem}
-            onTogglePin={actions.togglePin}
-            onDelete={handleDeleteClipboard}
-            onOpen={actions.openItem}
-            onDoubleClick={actions.pasteItem}
-            endReached={hasActiveFilter ? undefined : loadMore}
-          />
-        );
-      case 'snippets':
-        return (
-          <SnippetList
-            groups={state.snippetGroups}
-            snippets={state.snippets}
-            onCreateGroup={async (name) => {
-              await api.createSnippetGroup(name);
-              dispatch({ type: 'SET_SNIPPET_GROUPS', payload: await api.getSnippetGroups() });
-            }}
-            onDeleteGroup={async (id) => {
-              await api.deleteSnippetGroup(id);
-              dispatch({ type: 'SET_SNIPPET_GROUPS', payload: await api.getSnippetGroups() });
-              dispatch({ type: 'SET_SNIPPETS', payload: await api.getSnippets() });
-            }}
-            onRenameGroup={async (id, name) => {
-              await api.renameSnippetGroup(id, name);
-              dispatch({ type: 'SET_SNIPPET_GROUPS', payload: await api.getSnippetGroups() });
-            }}
-            onCreateSnippet={async (groupId, content, title) => {
-              await api.createSnippet(groupId, content, title);
-              dispatch({ type: 'SET_SNIPPETS', payload: await api.getSnippets() });
-            }}
-            onDeleteSnippet={async (id) => {
-              await api.deleteSnippet(id);
-              dispatch({ type: 'SET_SNIPPETS', payload: await api.getSnippets() });
-            }}
-            onCopy={() => showToast('已复制到剪贴板')}
-          />
-        );
-      case 'files':
-        return (
-          <FileList
-            groups={state.fileGroups}
-            files={state.fileFavorites}
-            onCreateGroup={async (name) => {
-              await api.createFileGroup(name);
-              dispatch({ type: 'SET_FILE_GROUPS', payload: await api.getFileGroups() });
-            }}
-            onDeleteGroup={async (id) => {
-              await api.deleteFileGroup(id);
-              dispatch({ type: 'SET_FILE_GROUPS', payload: await api.getFileGroups() });
-              dispatch({ type: 'SET_FILE_FAVORITES', payload: await api.getFileFavorites() });
-            }}
-            onRenameGroup={async (id, name) => {
-              await api.renameFileGroup(id, name);
-              dispatch({ type: 'SET_FILE_GROUPS', payload: await api.getFileGroups() });
-            }}
-            onAddFile={async (groupId, path, name, isFolder) => {
-              await api.addFileFavorite(groupId, path, name, isFolder);
-              dispatch({ type: 'SET_FILE_FAVORITES', payload: await api.getFileFavorites() });
-            }}
-            onRemoveFile={async (id) => {
-              await api.removeFileFavorite(id);
-              dispatch({ type: 'SET_FILE_FAVORITES', payload: await api.getFileFavorites() });
-            }}
-          />
-        );
-      case 'tags':
-        return <TagManager entries={state.clipboardHistory} onCopy={() => showToast('已复制到剪贴板')} onError={showToast} />;
-      case 'settings':
-        return (
-          <SettingsPanel
-            settings={state.settings}
-            onUpdateSetting={handleUpdateSetting}
-            onEnterSnap={enterSnap}
-          />
-        );
-      default:
-        return null;
-    }
-  };
-
-  // Snap mode renders (must be after handleDeleteClipboard/handleTogglePin)
   const handleSnapPaste = useCallback(async (id: number, panelPinned: boolean) => {
     await actions.snapPaste(id, panelPinned);
-    if (!panelPinned) {
-      collapseToPill();
-    }
+    if (!panelPinned) collapseToPill();
   }, [actions, collapseToPill]);
 
+  // Snap mode renders
   if (windowMode === 'pill' || windowMode === 'snap') {
     return (
       <div className="snap-root">
@@ -343,45 +239,16 @@ function AppContent() {
 
   return (
     <div className={`app-window${windowPinned ? ' pinned' : ''}`}>
-      {/* Titlebar */}
-      <div className="titlebar" onMouseDown={e => {
-        if ((e.target as HTMLElement).closest('.tb-right')) return;
-        if (e.detail > 1) return;
-        e.preventDefault();
-        appWindow.startDragging();
-      }} onDoubleClick={e => {
-        if ((e.target as HTMLElement).closest('.tb-right')) return;
-        appWindow.toggleMaximize();
-      }}>
-        <div className="tb-left">
-          <div className="tb-title">
-            <span>{titleCompact ? 'ClipNote' : 'ClipNote 剪记'}</span>
-          </div>
-        </div>
-        <div className="tb-center" />
-        <div className="tb-right">
-          <button className={`tb-btn ${sidebarCollapsed ? '' : 'active'}`} title={sidebarCollapsed ? '显示侧边栏' : '隐藏侧边栏'} onClick={() => { sidebarManualRef.current = true; setSidebarCollapsed(prev => !prev); }}>
-            {sidebarCollapsed ? <PanelLeftOpen size={10} /> : <PanelLeftClose size={10} />}
-          </button>
-          <button className={`tb-btn ${windowPinned ? 'active' : ''}`} title={windowPinned ? '取消置顶' : '置顶窗口'} onClick={togglePinWindow}>
-            {windowPinned ? <Lock size={10} /> : <Unlock size={10} />}
-          </button>
-          <button className={`tb-btn ${state.activeTab === 'settings' ? 'active' : ''}`} title="设置" onClick={() => dispatch({ type: 'SET_TAB', payload: state.activeTab === 'settings' ? 'history' : 'settings' })}>
-            <Settings size={10} />
-          </button>
-          <button className="tb-btn" title="最小化" onClick={() => appWindow.minimize()}>
-            <Minus size={10} />
-          </button>
-          <button className="tb-btn" title="最大化" onClick={() => appWindow.toggleMaximize()}>
-            <Maximize2 size={10} />
-          </button>
-          <button className="tb-btn close" title="关闭" onClick={() => appWindow.hide()}>
-            <X size={10} />
-          </button>
-        </div>
-      </div>
+      <TitleBar
+        sidebarCollapsed={sidebarCollapsed}
+        onToggleSidebar={() => { sidebarManualRef.current = true; setSidebarCollapsed(prev => !prev); }}
+        windowPinned={windowPinned}
+        onTogglePin={togglePinWindow}
+        activeTab={state.activeTab}
+        onTabChange={(tab) => dispatch({ type: 'SET_TAB', payload: tab })}
+        titleCompact={titleCompact}
+      />
 
-      {/* Main Three-Column Layout */}
       <div className="main-body">
         <Sidebar
           collapsed={sidebarCollapsed}
@@ -393,23 +260,6 @@ function AppContent() {
           if ((e.target as HTMLElement).closest('.clip-item, .content-header, .search-box, button')) return;
           setSelectedIds(new Set());
         }} onScroll={() => { if (ctxMenu) closeContextMenu(); }}>
-          {state.activeTab === 'history' && <div className="content-header">
-            <div className="search-box" role="search">
-              <Search size={14} />
-              <input
-                type="text"
-                ref={searchInputRef}
-                placeholder="搜索剪贴板..."
-                value={state.searchQuery}
-                onChange={e => dispatch({ type: 'SET_SEARCH_QUERY', payload: e.target.value })}
-              />
-            </div>
-            <button className="del-btn" title="删除选中" onClick={handleDeleteSelected} style={{ position: 'relative' }}>
-              <Trash2 size={14} />
-              {selectedIds.size > 1 && <span className="del-count">{selectedIds.size}</span>}
-            </button>
-          </div>}
-
           {state.isLoading ? (
             <div className="loading-skeleton">
               {Array.from({ length: 6 }).map((_, i) => (
@@ -424,53 +274,65 @@ function AppContent() {
               ))}
             </div>
           ) : (
-            <div className="tab-content" key={state.activeTab}>
-              {renderContent()}
-            </div>
+            <ContentRouter
+              activeTab={state.activeTab}
+              filteredHistory={filteredHistory}
+              selectedIds={selectedIds}
+              focusedIndex={focusedIndex}
+              virtuosoRef={virtuosoRef}
+              onSelect={handleSelect}
+              onContextMenu={handleContextMenu}
+              maskOptions={{ prefixVisible: state.settings.privacy_prefix_visible, suffixVisible: state.settings.privacy_suffix_visible, maskEmailDomain: state.settings.privacy_mask_email_domain }}
+              onUpdateTags={actions.updateTags}
+              onCopy={actions.copyItem}
+              onTogglePin={actions.togglePin}
+              onDelete={handleDeleteClipboard}
+              onOpen={actions.openItem}
+              onDoubleClick={actions.pasteItem}
+              loadMore={loadMore}
+              hasActiveFilter={hasActiveFilter}
+              searchQuery={state.searchQuery}
+              onSearchChange={(q) => dispatch({ type: 'SET_SEARCH_QUERY', payload: q })}
+              searchInputRef={searchInputRef}
+              selectedCount={selectedIds.size}
+              onDeleteSelected={handleDeleteSelected}
+              snippetGroups={state.snippetGroups}
+              snippets={state.snippets}
+              dispatch={dispatch}
+              fileGroups={state.fileGroups}
+              fileFavorites={state.fileFavorites}
+              clipboardHistory={state.clipboardHistory}
+              showToast={showToast}
+              settings={state.settings}
+              onUpdateSetting={handleUpdateSetting}
+              onEnterSnap={enterSnap}
+            />
           )}
         </div>
       </div>
 
-      {/* Context Menu */}
       {ctxMenu && (
-        <>
-          <div className="ctx-overlay" onClick={closeContextMenu} />
-          <div className="ctx-menu" role="menu" style={{ left: ctxMenu.x, top: ctxMenu.y }}>
-            {selectedIds.size <= 1 && <>
-              <div className="ctx-item" role="menuitem" onClick={async () => {
-                await actions.copyItem(ctxMenu.itemId);
-                closeContextMenu();
-              }}>
-                <ClipboardCopy size={14} className="ctx-icon" /> <span>复制</span>
-              </div>
-              <div className="ctx-div" />
-              <div className="ctx-item" role="menuitem" onClick={() => {
-                actions.togglePin(ctxMenu.itemId, !isPinned);
-                showToast(isPinned ? '已取消置顶' : '已置顶');
-                closeContextMenu();
-              }}>
-                <Pin size={14} className="ctx-icon" /> <span>{isPinned ? '取消置顶' : '置顶'}</span>
-              </div>
-              <div className="ctx-div" />
-            </>}
-            <div className="ctx-item danger" role="menuitem" onClick={() => {
-              if (selectedIds.size > 1) {
-                handleDeleteSelected();
-              } else {
-                handleDeleteClipboard(ctxMenu.itemId);
-              }
-              closeContextMenu();
-            }}>
-              <Trash2 size={14} className="ctx-icon" /> <span>{selectedIds.size > 1 ? `删除 ${selectedIds.size} 条` : '删除'}</span>
-            </div>
-          </div>
-        </>
+        <ContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          selectedCount={selectedIds.size}
+          isPinned={isPinned}
+          onCopy={async () => { await actions.copyItem(ctxMenu.itemId); closeContextMenu(); }}
+          onTogglePin={() => {
+            actions.togglePin(ctxMenu.itemId, !isPinned);
+            showToast(isPinned ? '已取消置顶' : '已置顶');
+            closeContextMenu();
+          }}
+          onDelete={() => {
+            if (selectedIds.size > 1) handleDeleteSelected();
+            else handleDeleteClipboard(ctxMenu.itemId);
+            closeContextMenu();
+          }}
+          onClose={closeContextMenu}
+        />
       )}
 
-      <div className={`toast ${toastVisible ? 'show' : ''}`} role="status" aria-live="polite">
-        <Check size={14} />
-        <span>{toastText}</span>
-      </div>
+      <ToastMessage text={toastText} visible={toastVisible} />
     </div>
   );
 }

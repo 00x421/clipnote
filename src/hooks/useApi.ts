@@ -1,204 +1,262 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { ClipboardEntry, ClipboardDetail, SnippetGroup, Snippet, FileGroup, FileFavorite, Settings } from '../types';
 
+const CMD_LABELS: Record<string, string> = {
+  get_history: '加载历史',
+  get_clipboard_detail: '获取详情',
+  delete_clipboard: '删除',
+  toggle_pin: '置顶',
+  search_history: '搜索',
+  update_tags: '更新标签',
+  increment_use_count: '更新',
+  set_clipboard_content: '写入剪贴板',
+  set_clipboard_image: '写入剪贴板',
+  paste_content: '粘贴',
+  set_setting: '保存设置',
+  get_settings: '加载设置',
+  open_content: '打开',
+  open_file: '打开文件',
+  play_sound: '播放音效',
+  get_snippet_groups: '加载分组',
+  create_snippet_group: '创建分组',
+  delete_snippet_group: '删除分组',
+  rename_snippet_group: '重命名分组',
+  get_snippets: '加载片段',
+  create_snippet: '创建片段',
+  delete_snippet: '删除片段',
+  get_file_groups: '加载文件分组',
+  create_file_group: '创建文件分组',
+  delete_file_group: '删除文件分组',
+  rename_file_group: '重命名文件分组',
+  get_file_favorites: '加载收藏',
+  add_file_favorite: '添加收藏',
+  remove_file_favorite: '移除收藏',
+  snap_enter: '进入贴靠',
+  snap_collapse: '折叠',
+  snap_restore: '恢复窗口',
+  register_hotkey: '注册快捷键',
+  get_all_tags: '加载标签',
+  create_tag: '创建标签',
+  rename_tag_globally: '重命名标签',
+  delete_tag_globally: '删除标签',
+  cleanup_expired: '清理过期',
+};
+
+function formatError(e: unknown, cmd: string): string {
+  const raw = e instanceof Error ? e.message : typeof e === 'string' ? e : String(e);
+  const label = CMD_LABELS[cmd];
+  if (label) return `${label}失败`;
+  return raw;
+}
+
+async function safeInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(cmd, args);
+  } catch (e) {
+    const msg = formatError(e, cmd);
+    window.dispatchEvent(new CustomEvent('app-error', { detail: msg }));
+    throw e;
+  }
+}
+
 export async function getHistory(limit = 100, offset = 0, contentType?: string, sourceApp?: string, pinnedOnly?: boolean): Promise<ClipboardEntry[]> {
-  return invoke('get_history', { limit, offset, contentType, sourceApp, pinnedOnly });
+  return safeInvoke('get_history', { limit, offset, contentType, sourceApp, pinnedOnly });
 }
 
 export async function getClipboardDetail(id: number): Promise<ClipboardDetail> {
-  return invoke('get_clipboard_detail', { id });
+  return safeInvoke('get_clipboard_detail', { id });
 }
 
 export async function deleteClipboard(id: number): Promise<void> {
-  return invoke('delete_clipboard', { id });
+  return safeInvoke('delete_clipboard', { id });
 }
 
 export async function togglePin(id: number, pinned: boolean): Promise<void> {
-  return invoke('toggle_pin', { id, pinned });
+  return safeInvoke('toggle_pin', { id, pinned });
 }
 
 export async function searchHistory(query: string, limit = 50, contentType?: string, sourceApp?: string): Promise<ClipboardEntry[]> {
-  return invoke('search_history', { query, limit, contentType, sourceApp });
+  return safeInvoke('search_history', { query, limit, contentType, sourceApp });
 }
 
 export async function cleanupExpired(retentionDays: number): Promise<number> {
-  return invoke('cleanup_expired', { retentionDays });
+  return safeInvoke('cleanup_expired', { retentionDays });
 }
 
 export async function updateTags(id: number, tags: string[]): Promise<void> {
-  return invoke('update_tags', { id, tags });
+  return safeInvoke('update_tags', { id, tags });
 }
 
 export async function incrementUseCount(id: number): Promise<void> {
-  return invoke('increment_use_count', { id });
+  return safeInvoke('increment_use_count', { id });
 }
 
 // Tag management
 export async function getAllTags(): Promise<Record<string, number>> {
-  return invoke('get_all_tags');
+  return safeInvoke('get_all_tags');
 }
 
 export async function createTag(name: string): Promise<void> {
-  return invoke('create_tag', { name });
+  return safeInvoke('create_tag', { name });
 }
 
 export async function renameTagGlobally(oldName: string, newName: string): Promise<void> {
-  return invoke('rename_tag_globally', { oldName, newName });
+  return safeInvoke('rename_tag_globally', { oldName, newName });
 }
 
 export async function deleteTagGlobally(name: string): Promise<void> {
-  return invoke('delete_tag_globally', { name });
+  return safeInvoke('delete_tag_globally', { name });
 }
 
 export async function setTagColor(name: string, color: string | null): Promise<void> {
-  return invoke('set_tag_color', { name, color });
+  return safeInvoke('set_tag_color', { name, color });
 }
 
 export async function getTagColors(): Promise<Record<string, string>> {
-  return invoke('get_tag_colors');
+  return safeInvoke('get_tag_colors');
 }
 
 export async function getEntriesByTag(tag: string): Promise<ClipboardEntry[]> {
-  return invoke('get_entries_by_tag', { tag });
+  return safeInvoke('get_entries_by_tag', { tag });
 }
 
 // Paste queue
 export async function getPasteQueue(): Promise<number[]> {
-  return invoke('get_paste_queue');
+  return safeInvoke('get_paste_queue');
 }
 
 export async function setPasteQueue(itemIds: number[]): Promise<void> {
-  return invoke('set_paste_queue', { itemIds });
+  return safeInvoke('set_paste_queue', { itemIds });
 }
 
 export async function pasteNextStep(): Promise<void> {
-  return invoke('paste_next_step');
+  return safeInvoke('paste_next_step');
 }
 
 // 快捷短语
 export async function getSnippetGroups(): Promise<SnippetGroup[]> {
-  return invoke('get_snippet_groups');
+  return safeInvoke('get_snippet_groups');
 }
 
 export async function createSnippetGroup(name: string): Promise<number> {
-  return invoke('create_snippet_group', { name });
+  return safeInvoke('create_snippet_group', { name });
 }
 
 export async function deleteSnippetGroup(id: number): Promise<void> {
-  return invoke('delete_snippet_group', { id });
+  return safeInvoke('delete_snippet_group', { id });
 }
 
 export async function renameSnippetGroup(id: number, name: string): Promise<void> {
-  return invoke('rename_snippet_group', { id, name });
+  return safeInvoke('rename_snippet_group', { id, name });
 }
 
 export async function getSnippets(groupId?: number): Promise<Snippet[]> {
-  return invoke('get_snippets', { groupId });
+  return safeInvoke('get_snippets', { groupId });
 }
 
 export async function createSnippet(groupId: number, content: string, title: string): Promise<number> {
-  return invoke('create_snippet', { groupId, content, title });
+  return safeInvoke('create_snippet', { groupId, content, title });
 }
 
 export async function deleteSnippet(id: number): Promise<void> {
-  return invoke('delete_snippet', { id });
+  return safeInvoke('delete_snippet', { id });
 }
 
 // 文件收藏
 export async function getFileGroups(): Promise<FileGroup[]> {
-  return invoke('get_file_groups');
+  return safeInvoke('get_file_groups');
 }
 
 export async function createFileGroup(name: string): Promise<number> {
-  return invoke('create_file_group', { name });
+  return safeInvoke('create_file_group', { name });
 }
 
 export async function deleteFileGroup(id: number): Promise<void> {
-  return invoke('delete_file_group', { id });
+  return safeInvoke('delete_file_group', { id });
 }
 
 export async function renameFileGroup(id: number, name: string): Promise<void> {
-  return invoke('rename_file_group', { id, name });
+  return safeInvoke('rename_file_group', { id, name });
 }
 
 export async function getFileFavorites(groupId?: number): Promise<FileFavorite[]> {
-  return invoke('get_file_favorites', { groupId });
+  return safeInvoke('get_file_favorites', { groupId });
 }
 
 export async function addFileFavorite(groupId: number, path: string, name: string, isFolder: boolean): Promise<number> {
-  return invoke('add_file_favorite', { groupId, path, name, isFolder });
+  return safeInvoke('add_file_favorite', { groupId, path, name, isFolder });
 }
 
 export async function removeFileFavorite(id: number): Promise<void> {
-  return invoke('remove_file_favorite', { id });
+  return safeInvoke('remove_file_favorite', { id });
 }
 
 // 设置
 export async function getSettings(): Promise<Settings> {
-  return invoke('get_settings');
+  return safeInvoke('get_settings');
 }
 
 export async function setSetting(key: string, value: string): Promise<void> {
-  return invoke('set_setting', { key, value });
+  return safeInvoke('set_setting', { key, value });
 }
 
 // 系统
 export async function setClipboardContent(content: string): Promise<void> {
-  return invoke('set_clipboard_content', { content });
+  return safeInvoke('set_clipboard_content', { content });
 }
 
 export async function setClipboardImage(dataUrl: string): Promise<void> {
-  return invoke('set_clipboard_image', { dataUrl });
+  return safeInvoke('set_clipboard_image', { dataUrl });
 }
 
 export async function openFile(path: string): Promise<void> {
-  return invoke('open_file', { path });
+  return safeInvoke('open_file', { path });
 }
 
 export async function openContent(content: string, contentType: string): Promise<void> {
-  return invoke('open_content', { content, contentType });
+  return safeInvoke('open_content', { content, contentType });
 }
 
 export async function getAppIconPath(appName: string): Promise<string | null> {
-  return invoke('get_app_icon_path', { appName });
+  return safeInvoke('get_app_icon_path', { appName });
 }
 
 // 统一粘贴：写入剪贴板 + 恢复前台窗口 + 模拟 Ctrl+V
 export async function pasteContent(content: string, contentType: string, pinned: boolean): Promise<void> {
-  return invoke('paste_content', { content, contentType, pinned });
+  return safeInvoke('paste_content', { content, contentType, pinned });
 }
 
 // 设置窗口置顶模式（always_on_top + WS_EX_NOACTIVATE）
 export async function setWindowPinned(pinned: boolean): Promise<void> {
-  return invoke('set_window_pinned', { pinned });
+  return safeInvoke('set_window_pinned', { pinned });
 }
 
 export async function playSound(): Promise<void> {
-  return invoke('play_sound');
+  return safeInvoke('play_sound');
 }
 
 // 贴靠模式
 export async function snapEnter(edge: string = 'right'): Promise<void> {
-  return invoke('snap_enter', { edge });
+  return safeInvoke('snap_enter', { edge });
 }
 
 export async function snapCollapse(edge: string = 'right'): Promise<void> {
-  return invoke('snap_collapse', { edge });
+  return safeInvoke('snap_collapse', { edge });
 }
 
 export async function snapRestore(): Promise<void> {
-  return invoke('snap_restore');
+  return safeInvoke('snap_restore');
 }
 
 export async function getScreenInfo(): Promise<{ width: number; height: number }> {
-  return invoke('get_screen_info');
+  return safeInvoke('get_screen_info');
 }
 
 // 快捷键
 export async function registerHotkey(hotkey: string): Promise<void> {
-  return invoke('register_hotkey', { hotkey });
+  return safeInvoke('register_hotkey', { hotkey });
 }
 
 export async function testHotkeyAvailable(hotkey: string): Promise<boolean> {
-  return invoke('test_hotkey_available', { hotkey });
+  return safeInvoke('test_hotkey_available', { hotkey });
 }

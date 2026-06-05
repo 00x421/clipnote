@@ -45,15 +45,16 @@ impl Default for Settings {
 
 pub struct SettingsRepo {
     db: Arc<Mutex<Connection>>,
+    read_db: Arc<Mutex<Connection>>,
 }
 
 impl SettingsRepo {
-    pub fn new(db: Arc<Mutex<Connection>>) -> Self {
-        Self { db }
+    pub fn new(db: Arc<Mutex<Connection>>, read_db: Arc<Mutex<Connection>>) -> Self {
+        Self { db, read_db }
     }
 
     pub fn get_settings(&self) -> Result<Settings, String> {
-        let conn = self.db.lock().map_err(|e| e.to_string())?;
+        let conn = self.read_db.lock().map_err(|e| e.to_string())?;
         let mut settings = Settings::default();
         let mut stmt = conn
             .prepare("SELECT key, value FROM settings")
@@ -88,8 +89,7 @@ impl SettingsRepo {
     }
 
     pub fn get(&self, key: &str) -> Result<Option<String>, String> {
-        let conn = self.db.lock().map_err(|e| e.to_string())?;
-        let result = conn.query_row(
+        let result = self.read_db.lock().map_err(|e| e.to_string())?.query_row(
             "SELECT value FROM settings WHERE key = ?",
             [key],
             |row| row.get(0),
