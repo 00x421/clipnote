@@ -32,7 +32,8 @@ dirs = "6"
 uuid = { version = "1", features = ["v4"] }
 reqwest = { version = "0.12", features = ["blocking"] }
 scraper = "0.22"
-url = "2"                                                
+url = "2"
+regex = "1"                                                
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [

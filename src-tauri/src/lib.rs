@@ -240,6 +240,9 @@ pub fn run() {
                 let state = app.state::<AppState>();
                 if let Ok(settings) = state.settings_repo.get_settings() {
                     services::clipboard_listener::set_listener_paused(!settings.clipboard_monitoring);
+                    if !settings.custom_sensitive_patterns.is_empty() {
+                        global_state::set_custom_sensitive_patterns(&settings.custom_sensitive_patterns);
+                    }
                 }
             }
 

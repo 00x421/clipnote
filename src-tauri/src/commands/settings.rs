@@ -12,5 +12,8 @@ pub fn set_setting(state: tauri::State<AppState>, key: String, value: String) ->
     if key == "clipboard_monitoring" {
         crate::services::clipboard_listener::set_listener_paused(value != "true");
     }
+    if key == "custom_sensitive_patterns" {
+        crate::global_state::set_custom_sensitive_patterns(&value);
+    }
     Ok(())
 }

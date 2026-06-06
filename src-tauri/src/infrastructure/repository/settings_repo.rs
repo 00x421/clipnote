@@ -19,6 +19,8 @@ pub struct Settings {
     pub sequential_mode: bool,
     pub clipboard_monitoring: bool,
     pub snap_edge: String,
+    #[serde(default)]
+    pub custom_sensitive_patterns: String,
 }
 
 impl Default for Settings {
@@ -39,6 +41,7 @@ impl Default for Settings {
             sequential_mode: false,
             clipboard_monitoring: true,
             snap_edge: "right".to_string(),
+            custom_sensitive_patterns: "[]".to_string(),
         }
     }
 }
@@ -128,6 +131,7 @@ const VALID_KEYS: &[&str] = &[
     "sequential_mode",
     "clipboard_monitoring",
     "snap_edge",
+    "custom_sensitive_patterns",
 ];
 
 fn validate_setting(key: &str, value: &str) -> Result<(), String> {
@@ -175,6 +179,20 @@ fn validate_setting(key: &str, value: &str) -> Result<(), String> {
         }
         "snap_edge" if !["right", "bottom", "top"].contains(&value) => {
             return Err("snap_edge must be right, bottom, or top".into());
+        }
+        "custom_sensitive_patterns" => {
+            let patterns: Vec<String> = serde_json::from_str(value)
+                .map_err(|_| "custom_sensitive_patterns must be a JSON array of strings")?;
+            if patterns.len() > 20 {
+                return Err("最多支持 20 条自定义规则".into());
+            }
+            for p in &patterns {
+                if p.len() > 200 {
+                    return Err("每条规则不能超过 200 字符".into());
+                }
+                regex::Regex::new(p)
+                    .map_err(|e| format!("无效正则 '{}': {}", p, e))?;
+            }
         }
         _ => {}
     }
