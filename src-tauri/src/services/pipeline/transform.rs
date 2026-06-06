@@ -271,9 +271,7 @@ fn save_clipboard_image(
     width: usize,
     height: usize,
 ) -> Result<(String, usize, usize), String> {
-    let data_dir = dirs::data_local_dir()
-        .unwrap_or_else(|| std::path::PathBuf::from("."))
-        .join("ClipNote");
+    let data_dir = crate::global_state::get_current_data_dir();
     let attachments_dir = data_dir.join("attachments");
     std::fs::create_dir_all(&attachments_dir).map_err(|e| e.to_string())?;
 
@@ -350,12 +348,9 @@ fn get_source_app() -> String {
     "System".to_string()
 }
 
-/// Icons directory path (kept in sync with the original).
+/// Icons directory path (uses dynamic data dir).
 pub fn get_icons_dir() -> std::path::PathBuf {
-    dirs::data_local_dir()
-        .unwrap_or_else(|| std::path::PathBuf::from("."))
-        .join("ClipNote")
-        .join("icons")
+    crate::global_state::get_current_data_dir().join("icons")
 }
 
 /// Cache app icon (extract exe icon -> save as 32x32 PNG).

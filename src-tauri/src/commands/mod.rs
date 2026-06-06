@@ -8,4 +8,5 @@ pub mod quick_panel;
 pub mod tag;
 pub mod snap;
 pub mod hotkey;
+pub mod data_path;
 
