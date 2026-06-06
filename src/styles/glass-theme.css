@@ -363,6 +363,8 @@
   background: var(--g-panel);
   backdrop-filter: var(--g-shell-backdrop);
   -webkit-backdrop-filter: var(--g-shell-backdrop);
+  position: relative;
+  z-index: 1;
 }
 [data-style="mica"] .titlebar, [data-style="acrylic"] .titlebar { border-bottom: 1px solid var(--g-panel-border); box-shadow: inset 0 0.5px 0 var(--g-highlight); }
 [data-style="mica"] .sidebar, [data-style="acrylic"] .sidebar { border-right: 1px solid var(--g-panel-border); box-shadow: inset 0.5px 0 0 var(--g-highlight); }
@@ -428,3 +430,19 @@
 [data-style="mica"] .empty-state svg, [data-style="acrylic"] .empty-state svg { opacity: var(--g-empty-opacity); }
 [data-style="mica"]:not(.dark) .win-btn.accent, [data-style="acrylic"]:not(.dark) .win-btn.accent { color: var(--accent); }
 [data-style="mica"]:not(.dark) .toast, [data-style="acrylic"]:not(.dark) .toast { color: #fff; }
+
+/* =================================================================
+   BACKGROUND IMAGE — semi-transparent panels to reveal bg
+   ================================================================= */
+.app-window[data-has-bg="true"] .titlebar,
+.app-window[data-has-bg="true"] .sidebar,
+.app-window[data-has-bg="true"] .content-pane,
+.app-window[data-has-bg="true"] .detail-pane {
+  background: rgba(255,255,255,0.48) !important;
+}
+.dark .app-window[data-has-bg="true"] .titlebar,
+.dark .app-window[data-has-bg="true"] .sidebar,
+.dark .app-window[data-has-bg="true"] .content-pane,
+.dark .app-window[data-has-bg="true"] .detail-pane {
+  background: rgba(18,18,22,0.52) !important;
+}

@@ -2,6 +2,10 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 
+fn default_background_opacity() -> i32 {
+    100
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Settings {
     pub theme: String,
@@ -21,6 +25,10 @@ pub struct Settings {
     pub snap_edge: String,
     #[serde(default)]
     pub custom_sensitive_patterns: String,
+    #[serde(default)]
+    pub background_image: String,
+    #[serde(default = "default_background_opacity")]
+    pub background_opacity: i32,
 }
 
 impl Default for Settings {
@@ -42,6 +50,8 @@ impl Default for Settings {
             clipboard_monitoring: true,
             snap_edge: "right".to_string(),
             custom_sensitive_patterns: "[]".to_string(),
+            background_image: String::new(),
+            background_opacity: 100,
         }
     }
 }
@@ -85,6 +95,8 @@ impl SettingsRepo {
                 "sequential_mode" => settings.sequential_mode = value == "true",
                 "clipboard_monitoring" => settings.clipboard_monitoring = value == "true",
                 "snap_edge" => settings.snap_edge = value,
+                "background_image" => settings.background_image = value,
+                "background_opacity" => settings.background_opacity = value.parse().unwrap_or(100),
                 _ => {}
             }
         }
@@ -132,6 +144,8 @@ const VALID_KEYS: &[&str] = &[
     "clipboard_monitoring",
     "snap_edge",
     "custom_sensitive_patterns",
+    "background_image",
+    "background_opacity",
 ];
 
 fn validate_setting(key: &str, value: &str) -> Result<(), String> {
@@ -179,6 +193,12 @@ fn validate_setting(key: &str, value: &str) -> Result<(), String> {
         }
         "snap_edge" if !["right", "bottom", "top"].contains(&value) => {
             return Err("snap_edge must be right, bottom, or top".into());
+        }
+        "background_opacity" => {
+            let v: i32 = value.parse().map_err(|_| "background_opacity must be a number")?;
+            if v < 0 || v > 100 {
+                return Err("background_opacity must be between 0 and 100".into());
+            }
         }
         "custom_sensitive_patterns" => {
             let patterns: Vec<String> = serde_json::from_str(value)

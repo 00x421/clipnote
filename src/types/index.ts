@@ -70,6 +70,8 @@ export interface Settings {
   clipboard_monitoring: boolean;
   snap_edge: string;
   custom_sensitive_patterns: string;
+  background_image: string;
+  background_opacity: number;
 }
 
 export type TabType = 'history' | 'snippets' | 'files' | 'tags' | 'settings';

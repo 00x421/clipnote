@@ -9,4 +9,5 @@ pub mod tag;
 pub mod snap;
 pub mod hotkey;
 pub mod data_path;
+pub mod background;
 
