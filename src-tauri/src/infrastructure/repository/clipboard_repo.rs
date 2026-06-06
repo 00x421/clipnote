@@ -57,7 +57,7 @@ impl ClipboardRepo {
         let content_type: String = row.get(2)?;
         let tags_str: String = row.get(7)?;
         let mut tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
-        let rich_content: String = row.get(10).unwrap_or_default();
+        let rich_raw: String = row.get(10).unwrap_or_default();
         let is_sensitive: i32 = row.get(11).unwrap_or(0);
         let html_raw: Option<String> = row.get(12).unwrap_or(None);
 
@@ -66,6 +66,7 @@ impl ClipboardRepo {
         }
 
         let html_content = html_raw.map(|h| self.maybe_decrypt_text(&h));
+        let rich_content = if rich_raw.is_empty() { String::new() } else { self.maybe_decrypt_text(&rich_raw) };
         let preview_raw: String = row.get(5)?;
         let preview_decrypted = self.maybe_decrypt_text(&preview_raw);
 
@@ -89,36 +90,12 @@ impl ClipboardRepo {
         })
     }
 
-    fn row_to_entry(&self, row: &rusqlite::Row) -> rusqlite::Result<ClipboardEntry> {
+    fn row_to_entry(&self, row: &rusqlite::Row, truncate: bool) -> rusqlite::Result<ClipboardEntry> {
         let d = self.parse_row(row)?;
         let content = self.maybe_decrypt_text(&d.content_raw);
         Ok(ClipboardEntry {
             id: d.id,
-            content: truncate_content(&content, &d.content_type),
-            content_type: d.content_type,
-            source_app: d.source_app,
-            timestamp: d.timestamp,
-            preview: d.preview_raw,
-            content_hash: d.content_hash,
-            tags: d.tags,
-            is_pinned: d.is_pinned,
-            use_count: d.use_count,
-            is_external: is_image_content(&d.content_raw),
-            rich_content: d.rich_content,
-            is_sensitive: d.is_sensitive,
-            html_content: d.html_content,
-            link_title: d.link_title,
-            favicon_url: d.favicon_url,
-            created_at: d.created_at,
-        })
-    }
-
-    fn row_to_detail(&self, row: &rusqlite::Row) -> rusqlite::Result<ClipboardDetail> {
-        let d = self.parse_row(row)?;
-        let content = self.maybe_decrypt_text(&d.content_raw);
-        Ok(ClipboardDetail {
-            id: d.id,
-            content: content.clone(),
+            content: if truncate { truncate_content(&content, &d.content_type) } else { content },
             content_type: d.content_type,
             source_app: d.source_app,
             timestamp: d.timestamp,
@@ -187,7 +164,7 @@ impl ClipboardRepo {
             param_values.iter().map(|p| p.as_ref()).collect();
 
         let entries: Vec<ClipboardEntry> = stmt
-            .query_map(param_refs.as_slice(), |row| self.row_to_entry(row))
+            .query_map(param_refs.as_slice(), |row| self.row_to_entry(row, true))
             .map_err(|e| e.to_string())?
             .filter_map(|r| { if r.is_err() { log::warn!("Failed to parse history row: {:?}", r); } r.ok() })
             .collect();
@@ -199,17 +176,18 @@ impl ClipboardRepo {
         let conn = self.db.lock().map_err(|e| e.to_string())?;
 
         // Determine if encryption is needed
-        let _tags: Vec<String> = Vec::new();
         let should_encrypt = request.is_sensitive.unwrap_or(false);
 
         let mut final_content = request.content.clone();
         let mut final_preview = request.preview.clone();
         let mut final_html = request.html_content.clone();
+        let mut final_rich = request.rich_content.clone();
 
         if should_encrypt {
             final_content = self.maybe_encrypt_text(&final_content);
             final_preview = self.maybe_encrypt_text(&final_preview);
             final_html = final_html.map(|h| self.maybe_encrypt_text(&h));
+            final_rich = final_rich.map(|r| self.maybe_encrypt_text(&r));
         }
 
         let hash = if request.content_type == "image" {
@@ -236,7 +214,7 @@ impl ClipboardRepo {
             return Ok(id);
         }
 
-        let rich = request.rich_content.as_deref().unwrap_or("");
+        let rich = final_rich.as_deref().unwrap_or("");
         let sensitive = if request.is_sensitive.unwrap_or(false) { 1 } else { 0 };
 
         conn.execute(
@@ -410,7 +388,7 @@ impl ClipboardRepo {
 
         let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
         let entries: Vec<ClipboardEntry> = stmt
-            .query_map(param_refs.as_slice(), |row| self.row_to_entry(row))
+            .query_map(param_refs.as_slice(), |row| self.row_to_entry(row, true))
             .map_err(|e| e.to_string())?
             .filter_map(|r| { if r.is_err() { log::warn!("Failed to parse FTS search row: {:?}", r); } r.ok() })
             .collect();
@@ -459,7 +437,7 @@ impl ClipboardRepo {
 
         let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
         let entries = stmt
-            .query_map(param_refs.as_slice(), |row| self.row_to_entry(row))
+            .query_map(param_refs.as_slice(), |row| self.row_to_entry(row, true))
             .map_err(|e| e.to_string())?
             .filter_map(|r| { if r.is_err() { log::warn!("Failed to parse LIKE search row: {:?}", r); } r.ok() })
             .collect();
@@ -481,13 +459,13 @@ impl ClipboardRepo {
         Ok(())
     }
 
-    pub fn get_clipboard_detail(&self, id: i64) -> Result<ClipboardDetail, String> {
+    pub fn get_clipboard_detail(&self, id: i64) -> Result<ClipboardEntry, String> {
         let detail = self.read_db.lock().map_err(|e| e.to_string())?
             .query_row(
                 "SELECT id, content, content_type, source_app, timestamp, preview, content_hash, tags, is_pinned, use_count, rich_content, is_sensitive, html_content, link_title, favicon_url, created_at
                  FROM clipboard_history WHERE id = ?1",
                 params![id],
-                |row| self.row_to_detail(row),
+                |row| self.row_to_entry(row, false),
             )
             .map_err(|e| e.to_string())?;
         if detail.content_type == "image"
@@ -534,7 +512,8 @@ impl ClipboardRepo {
         let cutoff = now_timestamp() - (retention_days * 86400000);
         let conn = self.db.lock().map_err(|e| e.to_string())?;
 
-        let deleted_rows: Vec<String> = conn
+        // Collect image paths to clean up
+        let image_paths: Vec<String> = conn
             .prepare(
                 "SELECT content FROM clipboard_history
                  WHERE is_pinned = 0 AND timestamp < ?1 AND content_type = 'image'",
@@ -542,38 +521,56 @@ impl ClipboardRepo {
             .map_err(|e| e.to_string())?
             .query_map(params![cutoff], |row| row.get(0))
             .map_err(|e| e.to_string())?
-            .filter_map(|r| { if r.is_err() { log::warn!("Failed to parse cleanup image path row: {:?}", r); } r.ok() })
+            .filter_map(|r| r.ok())
             .collect();
 
-        for path in &deleted_rows {
+        // Batch delete expired entries (100 per batch)
+        let mut total_deleted: u64 = 0;
+        const BATCH_SIZE: usize = 100;
+
+        loop {
+            let expired_ids: Vec<i64> = conn
+                .prepare(
+                    "SELECT id FROM clipboard_history
+                     WHERE is_pinned = 0 AND timestamp < ?1
+                     LIMIT ?2",
+                )
+                .map_err(|e| e.to_string())?
+                .query_map(params![cutoff, BATCH_SIZE as i64], |row| row.get(0))
+                .map_err(|e| e.to_string())?
+                .filter_map(|r| r.ok())
+                .collect();
+
+            if expired_ids.is_empty() { break; }
+
+            for id in &expired_ids {
+                let _ = conn.execute("DELETE FROM entry_tags WHERE entry_id = ?", params![id]);
+            }
+
+            let placeholders: Vec<String> = expired_ids.iter().enumerate()
+                .map(|(i, _)| format!("?{}", i + 1))
+                .collect();
+            let sql = format!(
+                "DELETE FROM clipboard_history WHERE id IN ({})",
+                placeholders.join(",")
+            );
+            let params: Vec<Box<dyn rusqlite::types::ToSql>> = expired_ids.iter()
+                .map(|id| Box::new(*id) as Box<dyn rusqlite::types::ToSql>)
+                .collect();
+            let refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+
+            let deleted = conn.execute(&sql, refs.as_slice()).map_err(|e| e.to_string())?;
+            total_deleted += deleted as u64;
+        }
+
+        // Clean up image files
+        for path in &image_paths {
             let decrypted = self.maybe_decrypt_text(path);
             let p = std::path::Path::new(&decrypted);
             if p.exists() {
                 let _ = std::fs::remove_file(p);
             }
         }
-
-        // Delete expired entries and their tags
-        let expired_ids: Vec<i64> = {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT id FROM clipboard_history WHERE is_pinned = 0 AND timestamp < ?1",
-                )
-                .map_err(|e| e.to_string())?;
-            let rows = stmt.query_map(params![cutoff], |row| row.get(0)).map_err(|e| e.to_string())?;
-            rows.filter_map(|r| { if r.is_err() { log::warn!("Failed to parse cleanup expired id row: {:?}", r); } r.ok() }).collect()
-        };
-
-        for id in &expired_ids {
-            let _ = conn.execute("DELETE FROM entry_tags WHERE entry_id = ?", params![id]);
-        }
-
-        let count = conn
-            .execute(
-                "DELETE FROM clipboard_history WHERE is_pinned = 0 AND timestamp < ?1",
-                params![cutoff],
-            )
-            .map_err(|e| e.to_string())?;
 
         // Clean up orphaned attachment files
         let data_dir = crate::global_state::get_current_data_dir().join("attachments");
@@ -583,7 +580,7 @@ impl ClipboardRepo {
                 .map_err(|e| e.to_string())?
                 .query_map([], |row| row.get(0))
                 .map_err(|e| e.to_string())?
-                .filter_map(|r| { if r.is_err() { log::warn!("Failed to parse orphan image path row: {:?}", r); } r.ok() })
+                .filter_map(|r| r.ok())
                 .collect();
 
             if let Ok(entries) = std::fs::read_dir(&data_dir) {
@@ -599,7 +596,7 @@ impl ClipboardRepo {
             }
         }
 
-        Ok(count as u64)
+        Ok(total_deleted)
     }
 
     // ── Encryption alignment helpers ──────────────────────
@@ -626,44 +623,49 @@ impl ClipboardRepo {
         id: i64,
         encrypt: bool,
     ) -> Result<(), String> {
-        let (content_raw, preview_raw, html_raw, content_type, content_hash): (
+        let (content_raw, preview_raw, html_raw, rich_raw, content_type, content_hash): (
             String,
             String,
             Option<String>,
             String,
+            String,
             i64,
         ) = conn
             .query_row(
-                "SELECT content, preview, html_content, content_type, content_hash FROM clipboard_history WHERE id = ?",
+                "SELECT content, preview, html_content, rich_content, content_type, content_hash FROM clipboard_history WHERE id = ?",
                 params![id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2).ok(), row.get(3)?, row.get(4)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2).ok(), row.get(3).unwrap_or_default(), row.get(4)?, row.get(5)?)),
             )
             .map_err(|e| e.to_string())?;
 
         if encrypt {
             let already_encrypted = content_raw.starts_with(ENCRYPT_PREFIX)
                 && preview_raw.starts_with(ENCRYPT_PREFIX)
-                && html_raw.as_ref().map(|h| h.starts_with(ENCRYPT_PREFIX)).unwrap_or(true);
+                && html_raw.as_ref().map(|h| h.starts_with(ENCRYPT_PREFIX)).unwrap_or(true)
+                && (rich_raw.is_empty() || rich_raw.starts_with(ENCRYPT_PREFIX));
             if already_encrypted { return Ok(()); }
         } else {
             let any_encrypted = content_raw.starts_with(ENCRYPT_PREFIX)
                 || preview_raw.starts_with(ENCRYPT_PREFIX)
-                || html_raw.as_ref().map(|h| h.starts_with(ENCRYPT_PREFIX)).unwrap_or(false);
+                || html_raw.as_ref().map(|h| h.starts_with(ENCRYPT_PREFIX)).unwrap_or(false)
+                || rich_raw.starts_with(ENCRYPT_PREFIX);
             if !any_encrypted { return Ok(()); }
         }
 
         let content_plain = self.maybe_decrypt_text(&content_raw);
         let preview_plain = self.maybe_decrypt_text(&preview_raw);
         let html_plain = html_raw.map(|h| self.maybe_decrypt_text(&h));
+        let rich_plain = if rich_raw.is_empty() { String::new() } else { self.maybe_decrypt_text(&rich_raw) };
 
-        let (content_out, preview_out, html_out) = if encrypt {
+        let (content_out, preview_out, html_out, rich_out) = if encrypt {
             (
                 self.maybe_encrypt_text(&content_plain),
                 self.maybe_encrypt_text(&preview_plain),
                 html_plain.as_ref().map(|h| self.maybe_encrypt_text(h)),
+                if rich_plain.is_empty() { String::new() } else { self.maybe_encrypt_text(&rich_plain) },
             )
         } else {
-            (content_plain, preview_plain, html_plain)
+            (content_plain, preview_plain, html_plain, rich_plain)
         };
 
         let new_hash = if content_type != "image" {
@@ -673,8 +675,8 @@ impl ClipboardRepo {
         };
 
         conn.execute(
-            "UPDATE clipboard_history SET content = ?, preview = ?, html_content = ?, content_hash = ? WHERE id = ?",
-            params![content_out, preview_out, html_out, new_hash, id],
+            "UPDATE clipboard_history SET content = ?, preview = ?, html_content = ?, rich_content = ?, content_hash = ? WHERE id = ?",
+            params![content_out, preview_out, html_out, rich_out, new_hash, id],
         )
         .map_err(|e| e.to_string())?;
         Ok(())

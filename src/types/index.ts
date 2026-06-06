@@ -18,8 +18,6 @@ export interface ClipboardEntry {
   created_at?: number;
 }
 
-export type ClipboardDetail = ClipboardEntry;
-
 export interface SnippetGroup {
   id: number;
   name: string;

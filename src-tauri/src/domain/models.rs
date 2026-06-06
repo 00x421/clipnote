@@ -42,35 +42,6 @@ pub struct ClipboardEntry {
     pub created_at: i64,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct ClipboardDetail {
-    pub id: i64,
-    pub content: String,
-    pub content_type: String,
-    pub source_app: String,
-    pub timestamp: i64,
-    pub preview: String,
-    pub content_hash: i64,
-    #[serde(default)]
-    pub tags: Vec<String>,
-    pub is_pinned: bool,
-    pub use_count: i32,
-    #[serde(default)]
-    pub is_external: bool,
-    #[serde(default)]
-    pub rich_content: String,
-    #[serde(default)]
-    pub is_sensitive: bool,
-    #[serde(default)]
-    pub html_content: Option<String>,
-    #[serde(default)]
-    pub link_title: String,
-    #[serde(default)]
-    pub favicon_url: String,
-    #[serde(default)]
-    pub created_at: i64,
-}
-
 #[derive(Debug, Deserialize)]
 pub struct AddClipboardRequest {
     pub content: String,

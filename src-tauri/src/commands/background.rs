@@ -1,7 +1,5 @@
-use std::io::Read;
 use std::path::PathBuf;
 
-use base64::Engine;
 use crate::AppState;
 
 /// Opens a file picker dialog for selecting a background image,
@@ -111,31 +109,4 @@ pub fn get_background_image_path(state: tauri::State<'_, AppState>) -> Result<St
     } else {
         Ok(String::new())
     }
-}
-
-/// Returns the background image as a base64 data URL, or empty string if none.
-#[tauri::command]
-pub fn get_background_image_data_url(state: tauri::State<'_, AppState>) -> Result<String, String> {
-    let filename = state.settings_repo.get("background_image")?.unwrap_or_default();
-    if filename.is_empty() {
-        return Ok(String::new());
-    }
-    let data_dir = state.data_dir.lock().map_err(|e| e.to_string())?.clone();
-    let path = data_dir.join(&filename);
-    if !path.exists() {
-        return Ok(String::new());
-    }
-    let mime = match path.extension().and_then(|e| e.to_str()) {
-        Some("jpg") | Some("jpeg") => "image/jpeg",
-        Some("png") => "image/png",
-        Some("webp") => "image/webp",
-        _ => "image/png",
-    };
-    let mut buf = Vec::new();
-    std::fs::File::open(&path)
-        .map_err(|e| format!("读取图片失败: {}", e))?
-        .read_to_end(&mut buf)
-        .map_err(|e| format!("读取图片失败: {}", e))?;
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&buf);
-    Ok(format!("data:{};base64,{}", mime, b64))
 }

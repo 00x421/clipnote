@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { ClipboardEntry, ClipboardDetail, SnippetGroup, Snippet, FileGroup, FileFavorite, Settings } from '../types';
+import type { ClipboardEntry, SnippetGroup, Snippet, FileGroup, FileFavorite, Settings } from '../types';
 
 const CMD_LABELS: Record<string, string> = {
   get_history: '加载历史',
@@ -63,7 +63,7 @@ export async function getHistory(limit = 100, offset = 0, contentType?: string, 
   return safeInvoke('get_history', { limit, offset, contentType, sourceApp, pinnedOnly });
 }
 
-export async function getClipboardDetail(id: number): Promise<ClipboardDetail> {
+export async function getClipboardDetail(id: number): Promise<ClipboardEntry> {
   return safeInvoke('get_clipboard_detail', { id });
 }
 
@@ -289,8 +289,4 @@ export async function removeBackgroundImage(): Promise<void> {
 
 export async function getBackgroundImagePath(): Promise<string> {
   return safeInvoke('get_background_image_path');
-}
-
-export async function getBackgroundImageDataUrl(): Promise<string> {
-  return safeInvoke('get_background_image_data_url');
 }

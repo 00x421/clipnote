@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { Search, Trash2 } from 'lucide-react';
-import type { TabType, ClipboardEntry } from '../types';
+import type { TabType, ClipboardEntry, SnippetGroup, Snippet, FileGroup, FileFavorite, Settings } from '../types';
 import type { AppAction } from '../store/AppContext';
 import ClipboardList from './ClipboardList';
 import SnippetList from './SnippetList';
@@ -36,12 +36,12 @@ interface ContentRouterProps {
   activeTab: TabType;
   historyProps: HistoryTabProps;
   // Shared state from AppContext
-  snippetGroups: any[];
-  snippets: any[];
-  fileGroups: any[];
-  fileFavorites: any[];
+  snippetGroups: SnippetGroup[];
+  snippets: Snippet[];
+  fileGroups: FileGroup[];
+  fileFavorites: FileFavorite[];
   clipboardHistory: ClipboardEntry[];
-  settings: any;
+  settings: Settings;
   dispatch: React.Dispatch<AppAction>;
   showToast: (msg: string) => void;
   onUpdateSetting: (key: string, value: string) => void;

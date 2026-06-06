@@ -50,7 +50,7 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
         if (firstKey !== undefined) detailCache.current.delete(firstKey);
       }
       detailCache.current.set(id, d);
-    }).catch(() => {});
+    }).catch(e => console.warn('prefetch detail:', e));
   }, []);
 
   useEffect(() => {

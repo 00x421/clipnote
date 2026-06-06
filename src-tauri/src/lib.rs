@@ -228,7 +228,6 @@ pub fn run() {
             commands::background::pick_background_image,
             commands::background::remove_background_image,
             commands::background::get_background_image_path,
-            commands::background::get_background_image_data_url,
         ])
         .setup(|app| {
             info!("ClipNote setup...");
