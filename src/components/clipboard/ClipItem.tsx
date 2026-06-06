@@ -8,7 +8,7 @@ import { ClipPreview } from './ClipPreview';
 import { ExpandedContent } from './ExpandedContent';
 import { QuickActions } from './QuickActions';
 import { TagRow } from './TagRow';
-import { getAppShort, isImagePath, getTypeLabel, formatByteSize } from './helpers';
+import { getAppShort, isImagePath, getTypeLabel, formatByteSize, byteSize } from './helpers';
 import { formatTime, formatFullTime } from '../../utils/format';
 
 export interface ClipItemProps {
@@ -154,7 +154,7 @@ export const ClipItem = memo(function ClipItem({
             </>}
             {isTextLike && <>
               <span className="expanded-meta-dot">·</span>
-              <span className="expanded-meta-item">{formatByteSize(new Blob([content]).size)}</span>
+              <span className="expanded-meta-item">{formatByteSize(byteSize(content))}</span>
             </>}
             <span className="expanded-meta-dot">·</span>
             <span className="expanded-meta-item">{formatFullTime(createdAt || entry.timestamp)}</span>

@@ -201,9 +201,17 @@ pub fn detect_sensitive_with_custom(content: &str, patterns: &[String]) -> bool 
         return true;
     }
     for pattern in patterns {
-        if let Ok(re) = regex::Regex::new(pattern) {
-            if re.is_match(content) {
-                return true;
+        match regex::RegexBuilder::new(pattern)
+            .size_limit(1_000_000)
+            .build()
+        {
+            Ok(re) => {
+                if re.is_match(content) {
+                    return true;
+                }
+            }
+            Err(e) => {
+                log::warn!("Custom sensitive pattern failed to compile: {} ({})", pattern, e);
             }
         }
     }

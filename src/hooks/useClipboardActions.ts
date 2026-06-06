@@ -50,19 +50,19 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
 
   const togglePin = useCallback(async (id: number, pinned: boolean) => {
     await api.togglePin(id, pinned);
-    dispatch({
-      type: 'SET_CLIPBOARD_HISTORY',
-      payload: historyRef.current.map(e => e.id === id ? { ...e, is_pinned: pinned } : e),
-    });
-  }, [dispatch, showToast]);
+    const entry = historyRef.current.find(e => e.id === id);
+    if (entry) {
+      dispatch({ type: 'UPDATE_CLIPBOARD_ENTRY', payload: { ...entry, is_pinned: pinned } });
+    }
+  }, [dispatch]);
 
   const updateTags = useCallback(async (id: number, tags: string[]) => {
     await api.updateTags(id, tags);
-    dispatch({
-      type: 'SET_CLIPBOARD_HISTORY',
-      payload: historyRef.current.map(e => e.id === id ? { ...e, tags: [...tags] } : e),
-    });
-  }, [dispatch, showToast]);
+    const entry = historyRef.current.find(e => e.id === id);
+    if (entry) {
+      dispatch({ type: 'UPDATE_CLIPBOARD_ENTRY', payload: { ...entry, tags: [...tags] } });
+    }
+  }, [dispatch]);
 
   const snapPaste = useCallback(async (id: number, pinned: boolean) => {
     const d = await api.getClipboardDetail(id);

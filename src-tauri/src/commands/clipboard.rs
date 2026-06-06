@@ -1,5 +1,5 @@
 use crate::AppState;
-use crate::domain::models::{ClipboardEntry, ClipboardDetail};
+use crate::domain::models::ClipboardEntry;
 
 #[tauri::command]
 pub fn get_history(
@@ -65,7 +65,7 @@ pub fn increment_use_count(state: tauri::State<AppState>, id: i64) -> Result<(),
 pub fn get_clipboard_detail(
     state: tauri::State<AppState>,
     id: i64,
-) -> Result<ClipboardDetail, String> {
+) -> Result<ClipboardEntry, String> {
     state.clipboard_repo.get_clipboard_detail(id)
 }
 

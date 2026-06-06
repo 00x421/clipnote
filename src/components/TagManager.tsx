@@ -26,7 +26,7 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
     try {
       const d = await getClipboardDetail(id);
       await setClipboardContent(d.content);
-      incrementUseCount(id).catch(() => {});
+      incrementUseCount(id).catch(e => console.warn('incrementUseCount:', e));
       onCopy?.();
     } catch (e) {
       console.error('TagManager copy failed:', e);

@@ -15,7 +15,7 @@ export function useClipboardEvents({ onNewEntry, onLinkMetadataUpdated }: UseCli
         try {
           const entry = await api.getClipboardDetail(event.payload.id);
           onNewEntry(entry);
-          api.playSound().catch(() => {});
+          api.playSound().catch(e => console.warn('playSound:', e));
         } catch (error) {
           console.error('Failed to save clipboard:', error);
         }
