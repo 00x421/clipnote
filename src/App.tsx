@@ -276,34 +276,36 @@ function AppContent() {
           ) : (
             <ContentRouter
               activeTab={state.activeTab}
-              filteredHistory={filteredHistory}
-              selectedIds={selectedIds}
-              focusedIndex={focusedIndex}
-              virtuosoRef={virtuosoRef}
-              onSelect={handleSelect}
-              onContextMenu={handleContextMenu}
-              maskOptions={{ prefixVisible: state.settings.privacy_prefix_visible, suffixVisible: state.settings.privacy_suffix_visible, maskEmailDomain: state.settings.privacy_mask_email_domain }}
-              onUpdateTags={actions.updateTags}
-              onCopy={actions.copyItem}
-              onTogglePin={actions.togglePin}
-              onDelete={handleDeleteClipboard}
-              onOpen={actions.openItem}
-              onDoubleClick={actions.pasteItem}
-              loadMore={loadMore}
-              hasActiveFilter={hasActiveFilter}
-              searchQuery={state.searchQuery}
-              onSearchChange={(q) => dispatch({ type: 'SET_SEARCH_QUERY', payload: q })}
-              searchInputRef={searchInputRef}
-              selectedCount={selectedIds.size}
-              onDeleteSelected={handleDeleteSelected}
+              historyProps={{
+                filteredHistory,
+                selectedIds,
+                focusedIndex,
+                virtuosoRef,
+                onSelect: handleSelect,
+                onContextMenu: handleContextMenu,
+                maskOptions: { prefixVisible: state.settings.privacy_prefix_visible, suffixVisible: state.settings.privacy_suffix_visible, maskEmailDomain: state.settings.privacy_mask_email_domain },
+                onUpdateTags: actions.updateTags,
+                onCopy: actions.copyItem,
+                onTogglePin: actions.togglePin,
+                onDelete: handleDeleteClipboard,
+                onOpen: actions.openItem,
+                onDoubleClick: actions.pasteItem,
+                loadMore,
+                hasActiveFilter,
+                searchQuery: state.searchQuery,
+                onSearchChange: (q) => dispatch({ type: 'SET_SEARCH_QUERY', payload: q }),
+                searchInputRef,
+                selectedCount: selectedIds.size,
+                onDeleteSelected: handleDeleteSelected,
+              }}
               snippetGroups={state.snippetGroups}
               snippets={state.snippets}
-              dispatch={dispatch}
               fileGroups={state.fileGroups}
               fileFavorites={state.fileFavorites}
               clipboardHistory={state.clipboardHistory}
-              showToast={showToast}
               settings={state.settings}
+              dispatch={dispatch}
+              showToast={showToast}
               onUpdateSetting={handleUpdateSetting}
               onEnterSnap={enterSnap}
             />

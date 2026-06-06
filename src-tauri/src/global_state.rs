@@ -6,3 +6,25 @@ pub static LAST_ACTIVE_HWND: AtomicUsize = AtomicUsize::new(0);
 
 /// Saved window geometry before entering snap mode: (x, y, width, height) in logical pixels
 pub static PRE_SNAP_GEOMETRY: Mutex<Option<(f64, f64, f64, f64)>> = Mutex::new(None);
+
+/// Current data directory, initialized at startup and updated on migration.
+pub static DATA_DIR: Mutex<Option<String>> = Mutex::new(None);
+
+/// Returns the current data directory path, falling back to the default.
+pub fn get_current_data_dir() -> std::path::PathBuf {
+    if let Ok(guard) = DATA_DIR.lock() {
+        if let Some(ref dir) = *guard {
+            return std::path::PathBuf::from(dir);
+        }
+    }
+    dirs::data_local_dir()
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join("ClipNote")
+}
+
+/// Updates the global data directory (called during migration).
+pub fn set_current_data_dir(path: &std::path::Path) {
+    if let Ok(mut guard) = DATA_DIR.lock() {
+        *guard = Some(path.to_string_lossy().to_string());
+    }
+}

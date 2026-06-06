@@ -18,6 +18,7 @@ pub use services::*;
 pub struct AppState {
     pub db: Arc<Mutex<rusqlite::Connection>>,
     pub read_db: Arc<Mutex<rusqlite::Connection>>,
+    pub data_dir: Arc<Mutex<std::path::PathBuf>>,
     pub clipboard_repo: ClipboardRepo,
     pub settings_repo: SettingsRepo,
     pub tag_repo: TagRepo,
@@ -33,12 +34,27 @@ fn setup_logging() {
 }
 
 fn get_data_dir() -> std::path::PathBuf {
-    dirs::data_local_dir()
+    let default_dir = dirs::data_local_dir()
         .unwrap_or_else(|| std::path::PathBuf::from("."))
-        .join("ClipNote")
+        .join("ClipNote");
+
+    // Check for custom path redirect
+    let redirect_file = default_dir.join("datapath.txt");
+    if let Ok(content) = std::fs::read_to_string(&redirect_file) {
+        let custom_path = content.trim();
+        if !custom_path.is_empty() {
+            let custom_dir = std::path::PathBuf::from(custom_path);
+            if custom_dir.exists() {
+                info!("Using custom data directory: {:?}", custom_dir);
+                return custom_dir;
+            }
+        }
+    }
+
+    default_dir
 }
 
-fn init_database() -> Result<(rusqlite::Connection, rusqlite::Connection), String> {
+fn init_database() -> Result<(rusqlite::Connection, rusqlite::Connection, std::path::PathBuf), String> {
     let data_dir = get_data_dir();
     std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
 
@@ -75,25 +91,32 @@ fn init_database() -> Result<(rusqlite::Connection, rusqlite::Connection), Strin
         .map_err(|e| e.to_string())?;
 
     info!("Database initialized successfully (read-write + read-only connections)");
-    Ok((conn, read_conn))
+    Ok((conn, read_conn, data_dir))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     setup_logging();
 
-    let (db_conn, read_conn) = match init_database() {
-        Ok((write, read)) => (Arc::new(Mutex::new(write)), Arc::new(Mutex::new(read))),
+    let (db_conn, read_conn, data_dir) = match init_database() {
+        Ok((write, read, dir)) => (Arc::new(Mutex::new(write)), Arc::new(Mutex::new(read)), Arc::new(Mutex::new(dir))),
         Err(e) => {
             error!("Failed to initialize database: {}", e);
             panic!("Database initialization failed: {}", e);
         }
     };
 
+    // Initialize global data dir for use by pipeline/transform
+    {
+        let dir = data_dir.lock().expect("data_dir lock");
+        crate::global_state::set_current_data_dir(&dir);
+    }
+
     let tag_repo = TagRepo::new(db_conn.clone(), read_conn.clone());
     let app_state = AppState {
         db: db_conn.clone(),
         read_db: read_conn.clone(),
+        data_dir,
         clipboard_repo: ClipboardRepo::new(db_conn.clone(), read_conn.clone(), tag_repo.clone()),
         settings_repo: SettingsRepo::new(db_conn.clone(), read_conn.clone()),
         tag_repo,
@@ -196,6 +219,11 @@ pub fn run() {
             // Hotkey commands
             commands::hotkey::register_hotkey,
             commands::hotkey::test_hotkey_available,
+            // Data path commands
+            commands::data_path::get_data_path,
+            commands::data_path::open_data_folder,
+            commands::data_path::pick_data_folder,
+            commands::data_path::change_data_path,
         ])
         .setup(|app| {
             info!("ClipNote setup...");

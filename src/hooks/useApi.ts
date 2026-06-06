@@ -260,3 +260,20 @@ export async function registerHotkey(hotkey: string): Promise<void> {
 export async function testHotkeyAvailable(hotkey: string): Promise<boolean> {
   return safeInvoke('test_hotkey_available', { hotkey });
 }
+
+// 数据管理
+export async function getDataPath(): Promise<string> {
+  return safeInvoke('get_data_path');
+}
+
+export async function pickDataFolder(): Promise<string | null> {
+  return safeInvoke('pick_data_folder');
+}
+
+export async function changeDataPath(newPath: string): Promise<string> {
+  return safeInvoke('change_data_path', { newPath });
+}
+
+export async function openDataFolder(): Promise<void> {
+  return safeInvoke('open_data_folder');
+}
