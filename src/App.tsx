@@ -112,23 +112,6 @@ function AppContent() {
     actions.syncHistory(state.clipboardHistory);
   }, [state.clipboardHistory, actions]);
 
-  const handleDeleteClipboard = async (id: number) => {
-    const list = filteredHistory;
-    const idx = list.findIndex(e => e.id === id);
-    await actions.deleteItem(id);
-    setSelectedIds(prev => {
-      const next = new Set(prev);
-      next.delete(id);
-      if (next.size === 0) {
-        const remaining = list.filter(e => e.id !== id);
-        if (remaining.length > 0 && idx >= 0) {
-          return new Set([remaining[Math.min(idx, remaining.length - 1)].id]);
-        }
-      }
-      return next;
-    });
-  };
-
   const handleDeleteSelected = useCallback(async () => {
     const ids = [...selectedIds];
     if (ids.length === 0) return;
@@ -191,6 +174,23 @@ function AppContent() {
     return sortPinnedFirst(result);
   }, [hasActiveFilter, state.clipboardHistory, state.searchQuery, contentTypeFilter, state.sourceAppFilter, searchResults]);
 
+  const handleDeleteClipboard = useCallback(async (id: number) => {
+    const list = filteredHistory;
+    const idx = list.findIndex(e => e.id === id);
+    await actions.deleteItem(id);
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      next.delete(id);
+      if (next.size === 0) {
+        const remaining = list.filter(e => e.id !== id);
+        if (remaining.length > 0 && idx >= 0) {
+          return new Set([remaining[Math.min(idx, remaining.length - 1)].id]);
+        }
+      }
+      return next;
+    });
+  }, [filteredHistory, actions]);
+
   const { ctxMenu, openContextMenu: handleContextMenu, closeContextMenu, isPinned } = useContextMenu({
     selectedIds, setSelectedIds,
   });
@@ -223,7 +223,7 @@ function AppContent() {
       <div className="snap-root">
         <SnapPanel
           items={state.clipboardHistory}
-          onCopy={actions.snapCopy}
+          onCopy={actions.copyItem}
           onPaste={handleSnapPaste}
           onTogglePin={actions.togglePin}
           onDelete={handleDeleteClipboard}

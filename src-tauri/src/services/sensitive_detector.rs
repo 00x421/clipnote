@@ -125,3 +125,102 @@ fn luhn_check(number: &str) -> bool {
     }
     sum.is_multiple_of(10)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ── detect_sensitive ──
+
+    #[test]
+    fn private_key_detected() {
+        assert!(detect_sensitive("-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgk"));
+        assert!(detect_sensitive("-----BEGIN RSA PRIVATE KEY-----\nabc123"));
+        assert!(detect_sensitive("-----BEGIN OPENSSH PRIVATE KEY-----\ndata"));
+        assert!(detect_sensitive("-----BEGIN PGP PRIVATE KEY BLOCK-----\ndata"));
+    }
+
+    #[test]
+    fn secret_patterns_detected() {
+        assert!(detect_sensitive("sk-1234567890abcdef"));
+        assert!(detect_sensitive("ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ"));
+        assert!(detect_sensitive("api_key=sk_test_1234567890abcdef"));
+        assert!(detect_sensitive("token=eyJhbGciOiJIUzI1NiJ9.payload"));
+    }
+
+    #[test]
+    fn short_values_not_detected() {
+        assert!(!detect_sensitive("sk-123"));
+        assert!(!detect_sensitive("ghp_AB"));
+    }
+
+    #[test]
+    fn jwt_detected() {
+        assert!(detect_sensitive("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig"));
+    }
+
+    #[test]
+    fn plain_text_not_sensitive() {
+        assert!(!detect_sensitive("Hello World"));
+        assert!(!detect_sensitive("This is a normal sentence."));
+        assert!(!detect_sensitive("The quick brown fox jumps over the lazy dog"));
+    }
+
+    // ── is_email ──
+
+    #[test]
+    fn valid_emails() {
+        assert!(is_email("user@example.com"));
+        assert!(is_email("test.name+tag@domain.co.uk"));
+        assert!(is_email("a@b.cn"));
+    }
+
+    #[test]
+    fn invalid_emails() {
+        assert!(!is_email("plaintext"));
+        assert!(!is_email("@domain.com"));
+        assert!(!is_email("user@"));
+        assert!(!is_email("user@domain.c"));
+    }
+
+    // ── is_phone_number ──
+
+    #[test]
+    fn chinese_mobile() {
+        assert!(is_phone_number("13812345678"));
+        assert!(is_phone_number("15999999999"));
+        assert!(is_phone_number("18600001111"));
+    }
+
+    #[test]
+    fn international_phone() {
+        assert!(is_phone_number("+8613812345678"));
+        assert!(is_phone_number("+1234567890"));
+    }
+
+    #[test]
+    fn invalid_phone() {
+        assert!(!is_phone_number("12345"));
+        assert!(!is_phone_number("abcdefghijk"));
+    }
+
+    // ── luhn_check ──
+
+    #[test]
+    fn valid_luhn() {
+        // Known valid test card numbers
+        assert!(luhn_check("4111111111111111"));
+        assert!(luhn_check("4242424242424242"));
+    }
+
+    #[test]
+    fn invalid_luhn() {
+        assert!(!luhn_check("4111111111111112"));
+    }
+
+    #[test]
+    fn luhn_length_check() {
+        assert!(!luhn_check("12345678"));     // too short
+        assert!(!luhn_check("12345678901234567890")); // too long
+    }
+}

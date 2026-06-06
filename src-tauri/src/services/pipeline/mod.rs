@@ -3,6 +3,9 @@ pub mod transform;
 pub mod validation;
 pub mod persistence;
 pub mod distribution;
+pub mod content_detect;
+pub mod html;
+pub mod image;
 
 use log::{info, error};
 use tauri::AppHandle;
