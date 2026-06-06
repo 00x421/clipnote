@@ -23,7 +23,10 @@ fn transform_text(content: &str) -> Option<TransformedContent> {
 
     let source_app = super::image::get_source_app();
     let rich_content = super::html::get_clipboard_html();
-    let is_sensitive = sensitive_detector::detect_sensitive(content);
+    let is_sensitive = {
+        let patterns = crate::global_state::get_custom_sensitive_patterns();
+        sensitive_detector::detect_sensitive_with_custom(content, &patterns)
+    };
 
     let final_type = if rich_content.is_some() && content_type == "text" {
         "rich_text".to_string()

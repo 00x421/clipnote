@@ -28,3 +28,25 @@ pub fn set_current_data_dir(path: &std::path::Path) {
         *guard = Some(path.to_string_lossy().to_string());
     }
 }
+
+/// Cached custom sensitive detection patterns (JSON string).
+pub static CUSTOM_SENSITIVE_PATTERNS: Mutex<Option<String>> = Mutex::new(None);
+
+/// Returns cached custom sensitive patterns as a Vec<String>.
+pub fn get_custom_sensitive_patterns() -> Vec<String> {
+    if let Ok(guard) = CUSTOM_SENSITIVE_PATTERNS.lock() {
+        if let Some(ref json) = *guard {
+            if let Ok(patterns) = serde_json::from_str::<Vec<String>>(json) {
+                return patterns;
+            }
+        }
+    }
+    Vec::new()
+}
+
+/// Updates the cached custom sensitive patterns.
+pub fn set_custom_sensitive_patterns(json: &str) {
+    if let Ok(mut guard) = CUSTOM_SENSITIVE_PATTERNS.lock() {
+        *guard = Some(json.to_string());
+    }
+}

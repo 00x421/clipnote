@@ -69,6 +69,7 @@ export interface Settings {
   sequential_mode: boolean;
   clipboard_monitoring: boolean;
   snap_edge: string;
+  custom_sensitive_patterns: string;
 }
 
 export type TabType = 'history' | 'snippets' | 'files' | 'tags' | 'settings';

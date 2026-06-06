@@ -65,6 +65,21 @@ pub fn detect_sensitive(content: &str) -> bool {
         return true;
     }
 
+    // Chinese Resident ID (身份证号, 18-digit)
+    if is_chinese_id(content.trim()) {
+        return true;
+    }
+
+    // IP address (only when content IS an IP, not embedded)
+    if is_ipv4(content.trim()) {
+        return true;
+    }
+
+    // Standalone password-like string
+    if is_password_like(content.trim()) {
+        return true;
+    }
+
     false
 }
 
@@ -124,6 +139,75 @@ fn luhn_check(number: &str) -> bool {
         double = !double;
     }
     sum.is_multiple_of(10)
+}
+
+fn is_chinese_id(s: &str) -> bool {
+    if s.len() != 18 {
+        return false;
+    }
+    let bytes = s.as_bytes();
+    // First 17 must be digits, last is digit or X/x
+    if !bytes[..17].iter().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    if !bytes[17].is_ascii_digit() && bytes[17] != b'X' && bytes[17] != b'x' {
+        return false;
+    }
+    // Checksum: weighted sum mod 11
+    let weights = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
+    let check_chars = ['1', '0', 'X', '9', '8', '7', '6', '5', '4', '3', '2'];
+    let digits: Vec<u32> = s[..17].chars().filter_map(|c| c.to_digit(10)).collect();
+    let sum: u32 = digits.iter().zip(weights.iter()).map(|(d, w)| d * w).sum();
+    let check = check_chars[(sum as usize) % 11];
+    let last = s.chars().last().unwrap().to_ascii_uppercase();
+    last == check
+}
+
+fn is_ipv4(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('.').collect();
+    if parts.len() != 4 {
+        return false;
+    }
+    parts.iter().all(|p| {
+        if p.is_empty() || p.len() > 3 { return false; }
+        let Ok(n) = p.parse::<u8>() else { return false };
+        true
+    })
+}
+
+fn is_password_like(s: &str) -> bool {
+    let len = s.len();
+    if len < 8 || len > 32 {
+        return false;
+    }
+    // Must be a single token (no spaces, no newlines)
+    if s.contains(' ') || s.contains('\n') {
+        return false;
+    }
+    let has_upper = s.chars().any(|c| c.is_ascii_uppercase());
+    let has_lower = s.chars().any(|c| c.is_ascii_lowercase());
+    let has_digit = s.chars().any(|c| c.is_ascii_digit());
+    let has_special = s.chars().any(|c| !c.is_ascii_alphanumeric());
+
+    // At least 3 of 4 character classes
+    let classes = [has_upper, has_lower, has_digit, has_special].iter().filter(|&&x| x).count();
+    classes >= 3
+}
+
+/// Detect sensitive content with additional user-defined regex patterns.
+/// Patterns are applied to the full content string. Any match triggers detection.
+pub fn detect_sensitive_with_custom(content: &str, patterns: &[String]) -> bool {
+    if detect_sensitive(content) {
+        return true;
+    }
+    for pattern in patterns {
+        if let Ok(re) = regex::Regex::new(pattern) {
+            if re.is_match(content) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -222,5 +306,69 @@ mod tests {
     fn luhn_length_check() {
         assert!(!luhn_check("12345678"));     // too short
         assert!(!luhn_check("12345678901234567890")); // too long
+    }
+
+    // ── is_chinese_id ──
+
+    #[test]
+    fn valid_chinese_id() {
+        // Real-format test ID (not a real person)
+        assert!(is_chinese_id("11010519491231002X"));
+    }
+
+    #[test]
+    fn invalid_chinese_id() {
+        assert!(!is_chinese_id("110105194912310021")); // wrong checksum
+        assert!(!is_chinese_id("12345678901234567"));  // too short
+        assert!(!is_chinese_id("abcdefghijklmnopqr")); // non-digits
+    }
+
+    // ── is_ipv4 ──
+
+    #[test]
+    fn valid_ipv4() {
+        assert!(is_ipv4("192.168.1.1"));
+        assert!(is_ipv4("0.0.0.0"));
+        assert!(is_ipv4("255.255.255.255"));
+        assert!(is_ipv4("10.0.0.1"));
+    }
+
+    #[test]
+    fn invalid_ipv4() {
+        assert!(!is_ipv4("256.1.1.1"));
+        assert!(!is_ipv4("1.2.3"));
+        assert!(!is_ipv4("not.an.ip.address"));
+    }
+
+    // ── is_password_like ──
+
+    #[test]
+    fn strong_passwords() {
+        assert!(is_password_like("MyP@ss123"));
+        assert!(is_password_like("Abc123!@"));
+        assert!(is_password_like("P@ssw0rd"));
+    }
+
+    #[test]
+    fn not_passwords() {
+        assert!(!is_password_like("password"));     // only lowercase
+        assert!(!is_password_like("Hello World"));  // has space
+        assert!(!is_password_like("abc"));          // too short
+        assert!(!is_password_like("This is a normal sentence with mixed case"));
+    }
+
+    // ── detect_sensitive_with_custom ──
+
+    #[test]
+    fn custom_pattern_match() {
+        let patterns = vec!["CUSTOM-\\d{4}".to_string()];
+        assert!(detect_sensitive_with_custom("CUSTOM-1234", &patterns));
+        assert!(!detect_sensitive_with_custom("NORMAL TEXT", &patterns));
+    }
+
+    #[test]
+    fn custom_invalid_regex_ignored() {
+        let patterns = vec!["[invalid(".to_string()];
+        assert!(!detect_sensitive_with_custom("anything", &patterns));
     }
 }

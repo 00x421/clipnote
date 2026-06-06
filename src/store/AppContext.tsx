@@ -57,6 +57,7 @@ const initialState: AppState = {
     sequential_mode: false,
     clipboard_monitoring: true,
     snap_edge: 'right',
+    custom_sensitive_patterns: '[]',
   },
   searchQuery: '',
   sourceAppFilter: '',
