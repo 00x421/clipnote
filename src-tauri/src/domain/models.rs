@@ -95,8 +95,8 @@ pub fn now_timestamp() -> i64 {
 }
 
 pub fn is_image_content(content: &str) -> bool {
-    content.contains("attachments\\img_")
-        || content.contains("attachments/img_")
+    content.contains("attachments\\screenshot_")
+        || content.contains("attachments/screenshot_")
         || content.starts_with("data:image/")
 }
 
@@ -131,8 +131,8 @@ mod tests {
 
     #[test]
     fn is_image_content_paths() {
-        assert!(is_image_content("C:\\appdata\\attachments\\img_123.png"));
-        assert!(is_image_content("/home/user/attachments/img_456.png"));
+        assert!(is_image_content("C:\\appdata\\attachments\\screenshot_123.png"));
+        assert!(is_image_content("/home/user/attachments/screenshot_456.png"));
         assert!(is_image_content("data:image/png;base64,abc"));
         assert!(!is_image_content("plain text content"));
     }

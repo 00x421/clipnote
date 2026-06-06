@@ -192,7 +192,7 @@ impl ClipboardRepo {
             .filter_map(|r| { if r.is_err() { log::warn!("Failed to parse history row: {:?}", r); } r.ok() })
             .collect();
 
-        Ok(self.filter_missing_images(entries))
+        Ok(super::filter_missing_images(entries, &self.db))
     }
 
     pub fn add_clipboard(&self, request: &AddClipboardRequest) -> Result<i64, String> {
@@ -361,7 +361,7 @@ impl ClipboardRepo {
             self.search_with_like(query, limit, content_type, source_app)?
         };
 
-        Ok(self.filter_missing_images(entries))
+        Ok(super::filter_missing_images(entries, &self.db))
     }
 
     fn search_with_fts(
@@ -576,10 +576,7 @@ impl ClipboardRepo {
             .map_err(|e| e.to_string())?;
 
         // Clean up orphaned attachment files
-        let data_dir = dirs::data_local_dir()
-            .unwrap_or_else(|| std::path::PathBuf::from("."))
-            .join("ClipNote")
-            .join("attachments");
+        let data_dir = crate::global_state::get_current_data_dir().join("attachments");
         if data_dir.exists() {
             let existing_paths: HashSet<String> = conn
                 .prepare("SELECT content FROM clipboard_history WHERE content_type = 'image'")
@@ -605,32 +602,6 @@ impl ClipboardRepo {
         Ok(count as u64)
     }
 
-    // ── Image self-healing ───────────────────────────────
-
-    /// Remove entries whose referenced image file no longer exists on disk.
-    /// Deletes stale DB records as a side-effect (best-effort; errors logged, not propagated).
-    fn filter_missing_images(&self, entries: Vec<ClipboardEntry>) -> Vec<ClipboardEntry> {
-        entries
-            .into_iter()
-            .filter(|e| {
-                if e.content_type != "image" { return true; }
-                if e.content.starts_with("data:") || e.content.starts_with("dpapi:") { return true; }
-                let path = std::path::Path::new(&e.content);
-                if path.is_absolute() && path.exists() { return true; }
-                log::warn!("Removing stale image entry id={}: file not found", e.id);
-                if let Ok(conn) = self.db.lock() {
-                    if let Err(err) = conn.execute("DELETE FROM entry_tags WHERE entry_id = ?", params![e.id]) {
-                        log::error!("Failed to delete entry_tags for stale image {}: {}", e.id, err);
-                    }
-                    if let Err(err) = conn.execute("DELETE FROM clipboard_history WHERE id = ?", params![e.id]) {
-                        log::error!("Failed to delete stale image entry {}: {}", e.id, err);
-                    }
-                }
-                false
-            })
-            .collect()
-    }
-
     // ── Encryption alignment helpers ──────────────────────
 
     pub fn encrypt_entry_with_conn(
@@ -638,63 +609,22 @@ impl ClipboardRepo {
         conn: &Connection,
         id: i64,
     ) -> Result<(), String> {
-        let (content_raw, preview_raw, html_raw, content_type, content_hash): (
-            String,
-            String,
-            Option<String>,
-            String,
-            i64,
-        ) = conn
-            .query_row(
-                "SELECT content, preview, html_content, content_type, content_hash FROM clipboard_history WHERE id = ?",
-                params![id],
-                |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2).ok(),
-                        row.get(3)?,
-                        row.get(4)?,
-                    ))
-                },
-            )
-            .map_err(|e| e.to_string())?;
-
-        let already_encrypted = content_raw.starts_with(ENCRYPT_PREFIX)
-            && preview_raw.starts_with(ENCRYPT_PREFIX)
-            && html_raw
-                .as_ref()
-                .map(|h| h.starts_with(ENCRYPT_PREFIX))
-                .unwrap_or(true);
-        if already_encrypted {
-            return Ok(());
-        }
-
-        let content_plain = self.maybe_decrypt_text(&content_raw);
-        let preview_plain = self.maybe_decrypt_text(&preview_raw);
-        let html_plain = html_raw.map(|h| self.maybe_decrypt_text(&h));
-
-        let content_enc = self.maybe_encrypt_text(&content_plain);
-        let preview_enc = self.maybe_encrypt_text(&preview_plain);
-        let html_enc = html_plain.as_ref().map(|h| self.maybe_encrypt_text(h));
-        let new_hash = if content_type != "image" {
-            calc_hash(&content_plain)
-        } else {
-            content_hash
-        };
-
-        conn.execute(
-            "UPDATE clipboard_history SET content = ?, preview = ?, html_content = ?, content_hash = ? WHERE id = ?",
-            params![content_enc, preview_enc, html_enc, new_hash, id],
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(())
+        self.transform_entry_encryption(conn, id, true)
     }
 
     pub fn decrypt_entry_with_conn(
         &self,
         conn: &Connection,
         id: i64,
+    ) -> Result<(), String> {
+        self.transform_entry_encryption(conn, id, false)
+    }
+
+    fn transform_entry_encryption(
+        &self,
+        conn: &Connection,
+        id: i64,
+        encrypt: bool,
     ) -> Result<(), String> {
         let (content_raw, preview_raw, html_raw, content_type, content_hash): (
             String,
@@ -706,40 +636,45 @@ impl ClipboardRepo {
             .query_row(
                 "SELECT content, preview, html_content, content_type, content_hash FROM clipboard_history WHERE id = ?",
                 params![id],
-                |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2).ok(),
-                        row.get(3)?,
-                        row.get(4)?,
-                    ))
-                },
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2).ok(), row.get(3)?, row.get(4)?)),
             )
             .map_err(|e| e.to_string())?;
 
-        let any_encrypted = content_raw.starts_with(ENCRYPT_PREFIX)
-            || preview_raw.starts_with(ENCRYPT_PREFIX)
-            || html_raw
-                .as_ref()
-                .map(|h| h.starts_with(ENCRYPT_PREFIX))
-                .unwrap_or(false);
-        if !any_encrypted {
-            return Ok(());
+        if encrypt {
+            let already_encrypted = content_raw.starts_with(ENCRYPT_PREFIX)
+                && preview_raw.starts_with(ENCRYPT_PREFIX)
+                && html_raw.as_ref().map(|h| h.starts_with(ENCRYPT_PREFIX)).unwrap_or(true);
+            if already_encrypted { return Ok(()); }
+        } else {
+            let any_encrypted = content_raw.starts_with(ENCRYPT_PREFIX)
+                || preview_raw.starts_with(ENCRYPT_PREFIX)
+                || html_raw.as_ref().map(|h| h.starts_with(ENCRYPT_PREFIX)).unwrap_or(false);
+            if !any_encrypted { return Ok(()); }
         }
 
         let content_plain = self.maybe_decrypt_text(&content_raw);
         let preview_plain = self.maybe_decrypt_text(&preview_raw);
         let html_plain = html_raw.map(|h| self.maybe_decrypt_text(&h));
+
+        let (content_out, preview_out, html_out) = if encrypt {
+            (
+                self.maybe_encrypt_text(&content_plain),
+                self.maybe_encrypt_text(&preview_plain),
+                html_plain.as_ref().map(|h| self.maybe_encrypt_text(h)),
+            )
+        } else {
+            (content_plain, preview_plain, html_plain)
+        };
+
         let new_hash = if content_type != "image" {
-            calc_hash(&content_plain)
+            calc_hash(&self.maybe_decrypt_text(&content_raw))
         } else {
             content_hash
         };
 
         conn.execute(
             "UPDATE clipboard_history SET content = ?, preview = ?, html_content = ?, content_hash = ? WHERE id = ?",
-            params![content_plain, preview_plain, html_plain, new_hash, id],
+            params![content_out, preview_out, html_out, new_hash, id],
         )
         .map_err(|e| e.to_string())?;
         Ok(())

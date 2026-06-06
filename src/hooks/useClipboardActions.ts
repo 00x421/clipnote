@@ -9,7 +9,7 @@ interface UseClipboardActionsParams {
   windowPinned: boolean;
 }
 
-function bumpUseCount(historyRef: React.MutableRefObject<ClipboardEntry[]>, dispatch: React.Dispatch<any>, id: number) {
+function bumpUseCount(historyRef: React.MutableRefObject<ClipboardEntry[]>, dispatch: React.Dispatch<AppAction>, id: number) {
   const entry = historyRef.current.find(e => e.id === id);
   if (entry) {
     dispatch({
@@ -29,28 +29,24 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
     } else {
       await api.setClipboardContent(d.content);
     }
-    api.incrementUseCount(id).catch(() => {});
+    api.incrementUseCount(id).catch(e => console.warn('incrementUseCount failed:', e));
     bumpUseCount(historyRef, dispatch, id);
     showToast('已复制');
-    api.playSound().catch(() => {});
+    api.playSound().catch(e => console.warn('playSound failed:', e));
   }, [showToast, dispatch]);
-
-  const snapCopy = useCallback(async (id: number) => {
-    await copyItem(id);
-  }, [copyItem]);
 
   const pasteItem = useCallback(async (id: number) => {
     const d = await api.getClipboardDetail(id);
     await api.pasteContent(d.content, d.content_type, windowPinned);
-    api.incrementUseCount(id).catch(() => {});
+    api.incrementUseCount(id).catch(e => console.warn('incrementUseCount failed:', e));
     bumpUseCount(historyRef, dispatch, id);
-    api.playSound().catch(() => {});
-  }, [windowPinned, dispatch, showToast]);
+    api.playSound().catch(e => console.warn('playSound failed:', e));
+  }, [windowPinned, dispatch]);
 
   const openItem = useCallback(async (id: number) => {
     const d = await api.getClipboardDetail(id);
     await api.openContent(d.content, d.content_type);
-  }, [showToast]);
+  }, []);
 
   const togglePin = useCallback(async (id: number, pinned: boolean) => {
     await api.togglePin(id, pinned);
@@ -71,9 +67,9 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
   const snapPaste = useCallback(async (id: number, pinned: boolean) => {
     const d = await api.getClipboardDetail(id);
     await api.pasteContent(d.content, d.content_type, pinned);
-    api.incrementUseCount(id).catch(() => {});
+    api.incrementUseCount(id).catch(e => console.warn('incrementUseCount failed:', e));
     bumpUseCount(historyRef, dispatch, id);
-    api.playSound().catch(() => {});
+    api.playSound().catch(e => console.warn('playSound failed:', e));
   }, [dispatch, showToast]);
 
   const deleteItem = useCallback(async (id: number) => {
@@ -92,5 +88,5 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
     historyRef.current = history;
   }, []);
 
-  return { copyItem, pasteItem, openItem, togglePin, updateTags, snapCopy, snapPaste, deleteItem, deleteSelected, syncHistory };
+  return { copyItem, pasteItem, openItem, togglePin, updateTags, snapPaste, deleteItem, deleteSelected, syncHistory };
 }
