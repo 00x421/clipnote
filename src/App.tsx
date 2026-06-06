@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
+import { convertFileSrc } from '@tauri-apps/api/core';
 import { AppProvider, useAppState } from './store/AppContext';
 import Sidebar from './components/Sidebar';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -30,8 +31,19 @@ function AppContent() {
     titleCompact, windowPinned, setWindowPinned, togglePinWindow,
   } = useWindowManager();
   const { text: toastText, visible: toastVisible, show: showToast } = useToast();
+  const [bgImageUrl, setBgImageUrl] = useState('');
 
   useThemeApply(state.settings.theme, state.settings.style, state.settings.surface_opacity);
+
+  useEffect(() => {
+    if (!state.settings.background_image) {
+      setBgImageUrl('');
+      return;
+    }
+    api.getBackgroundImagePath().then(path => {
+      setBgImageUrl(path ? convertFileSrc(path) : '');
+    }).catch(() => setBgImageUrl(''));
+  }, [state.settings.background_image]);
   useGlobalError(showToast);
 
   const setHistory = useCallback((items: ClipboardEntry[]) => {
@@ -238,7 +250,13 @@ function AppContent() {
   }
 
   return (
-    <div className={`app-window${windowPinned ? ' pinned' : ''}`}>
+    <div className={`app-window${windowPinned ? ' pinned' : ''}`} data-has-bg={bgImageUrl ? 'true' : undefined}>
+      {bgImageUrl && (
+        <div className="bg-layer" style={{
+          backgroundImage: `url(${bgImageUrl})`,
+          opacity: state.settings.background_opacity / 100,
+        }} />
+      )}
       <TitleBar
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={() => { sidebarManualRef.current = true; setSidebarCollapsed(prev => !prev); }}

@@ -277,3 +277,20 @@ export async function changeDataPath(newPath: string): Promise<string> {
 export async function openDataFolder(): Promise<void> {
   return safeInvoke('open_data_folder');
 }
+
+// 背景图
+export async function pickBackgroundImage(): Promise<string | null> {
+  return safeInvoke('pick_background_image');
+}
+
+export async function removeBackgroundImage(): Promise<void> {
+  return safeInvoke('remove_background_image');
+}
+
+export async function getBackgroundImagePath(): Promise<string> {
+  return safeInvoke('get_background_image_path');
+}
+
+export async function getBackgroundImageDataUrl(): Promise<string> {
+  return safeInvoke('get_background_image_data_url');
+}

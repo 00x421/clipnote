@@ -58,6 +58,8 @@ const initialState: AppState = {
     clipboard_monitoring: true,
     snap_edge: 'right',
     custom_sensitive_patterns: '[]',
+    background_image: '',
+    background_opacity: 100,
   },
   searchQuery: '',
   sourceAppFilter: '',
@@ -121,7 +123,7 @@ function appReducer(state: AppState, action: AppAction): AppState {
     case 'SET_SETTING': {
       const { key, value } = action.payload;
       const boolKeys = new Set(['autostart', 'deduplicate', 'privacy_protection', 'privacy_mask_email_domain', 'sequential_mode', 'clipboard_monitoring']);
-      const numKeys = new Set(['retention_days', 'max_history', 'surface_opacity', 'privacy_prefix_visible', 'privacy_suffix_visible']);
+      const numKeys = new Set(['retention_days', 'max_history', 'surface_opacity', 'privacy_prefix_visible', 'privacy_suffix_visible', 'background_opacity']);
       let parsed: string | number | boolean = value;
       if (boolKeys.has(key)) parsed = value === 'true';
       else if (numKeys.has(key)) parsed = Number(value) || 0;

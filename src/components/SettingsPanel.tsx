@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Sun, Moon, Monitor, Sparkles, Gem, ChevronDown, Palette, Settings, ClipboardList, Shield, RotateCw, Power, Keyboard, Copy, Timer, Hash, ListOrdered, ShieldCheck, Eye, Mail, Radio, Database, FolderOpen, Pencil, Plus, X } from 'lucide-react';
+import { Sun, Moon, Monitor, Sparkles, Gem, ChevronDown, Palette, Settings, ClipboardList, Shield, RotateCw, Power, Keyboard, Copy, Timer, Hash, ListOrdered, ShieldCheck, Eye, Mail, Radio, Database, FolderOpen, Pencil, Plus, X, Image, Trash2 } from 'lucide-react';
 import type { Settings as SettingsType } from '../types';
 import * as api from '../hooks/useApi';
 
@@ -302,6 +302,56 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
             </span>
           </div>
         </div>
+        <div className="setting-row">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="setting-row-icon"><Image size={14} /></span>
+            <div>
+              <div className="setting-label">背景图</div>
+              <div className="setting-sublabel">自定义窗口背景图片</div>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <button className="win-btn" style={{ height: 26, fontSize: 11, padding: '0 10px' }}
+              onClick={async () => {
+                const filename = await api.pickBackgroundImage();
+                if (filename) {
+                  onUpdateSetting('background_image', filename);
+                }
+              }}>
+              选择图片
+            </button>
+            {settings.background_image && (
+              <button className="win-btn" style={{ height: 26, fontSize: 11, padding: '0 8px' }}
+                onClick={async () => {
+                  try {
+                    await api.removeBackgroundImage();
+                    onUpdateSetting('background_image', '');
+                    onUpdateSetting('background_opacity', '100');
+                  } catch { /* ignore */ }
+                }}>
+                <Trash2 size={12} />
+              </button>
+            )}
+          </div>
+        </div>
+        {settings.background_image && (
+          <div className="setting-row">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span className="setting-row-icon"><Palette size={14} /></span>
+              <div>
+                <div className="setting-label">背景图透明度</div>
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <input type="range" min="70" max="100" value={settings.background_opacity}
+                className="settings-slider"
+                onChange={e => onUpdateSetting('background_opacity', e.target.value)} />
+              <span style={{ fontSize: 11, color: 'var(--text-2)', minWidth: 28, textAlign: 'right' }}>
+                {settings.background_opacity}%
+              </span>
+            </div>
+          </div>
+        )}
       </SettingsGroup>
 
       <SettingsGroup title="通用" icon={<Settings size={14} />} defaultOpen={true}>
