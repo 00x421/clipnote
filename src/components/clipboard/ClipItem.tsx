@@ -59,12 +59,6 @@ export const ClipItem = memo(function ClipItem({
   const isTextLike = !isImage && entry.content_type !== 'url' && entry.content_type !== 'email' && entry.content_type !== 'phone';
   const createdAt = entry.created_at || 0;
 
-  const handleDragStart = (e: React.DragEvent) => {
-    const text = entry.content || entry.preview;
-    e.dataTransfer.setData('text/plain', text);
-    e.dataTransfer.effectAllowed = 'copy';
-  };
-
   const handleCopyAsText = () => {
     const html = expandedDetail?.html_content ?? entry.html_content;
     if (html) {
@@ -79,8 +73,6 @@ export const ClipItem = memo(function ClipItem({
       role="button"
       tabIndex={0}
       className={`clip-item ${isSelected ? 'selected' : ''} ${isFocused ? 'keyboard-focused' : ''} ${entry.is_pinned ? 'pinned' : ''} ${isExpanded ? 'expanded' : ''}`}
-      draggable={!isExpanded}
-      onDragStart={handleDragStart}
       onClick={(e) => onSelect(entry.id, e)}
       onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(entry.id); } }}
       onDoubleClick={() => onDoubleClick?.(entry.id)}
