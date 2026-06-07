@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { groupEntries, getVirtuosoIndex } from '../groupEntries';
 import type { ClipboardEntry } from '../../types';
 
@@ -13,6 +13,7 @@ const makeEntry = (id: number, overrides: Partial<ClipboardEntry> = {}): Clipboa
   source_app: 'test',
   preview: `item-${id}`,
   timestamp: now,
+  content_hash: 0,
   is_pinned: false,
   is_sensitive: false,
   tags: [],
