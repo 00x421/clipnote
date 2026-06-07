@@ -32,7 +32,9 @@ export function useSettingsManager({ settings, dispatch }: UseSettingsManagerPar
       const batch = new Map(pendingRef.current);
       pendingRef.current.clear();
       for (const [k, v] of batch) {
-        api.setSetting(k, v).catch(e => console.warn(`persist ${k}:`, e));
+        api.setSetting(k, v).catch(() => {
+          api.getSettings().then(s => dispatch({ type: 'SET_SETTINGS', payload: s }));
+        });
       }
     }, 200);
   }, [dispatch]);
