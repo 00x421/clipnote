@@ -128,6 +128,11 @@ describe('appReducer', () => {
     expect(next.searchQuery).toBe('test');
   });
 
+  it('SET_CONTENT_TYPE_FILTER', () => {
+    const next = appReducer(freshState(), { type: 'SET_CONTENT_TYPE_FILTER', payload: 'image' });
+    expect(next.contentTypeFilter).toBe('image');
+  });
+
   it('SET_LOADING', () => {
     const next = appReducer(freshState(), { type: 'SET_LOADING', payload: false });
     expect(next.isLoading).toBe(false);

@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { AppProvider, useAppState } from './store/AppContext';
 import Sidebar from './components/Sidebar';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -6,29 +7,47 @@ import TitleBar from './components/TitleBar';
 import ContentRouter from './components/ContentRouter';
 import ContextMenu from './components/ContextOverlay';
 import ToastMessage from './components/ToastMessage';
-import { useAppLogic } from './hooks/useAppLogic';
+import { useDataLayer } from './hooks/useDataLayer';
+import { useHistoryView } from './hooks/useHistoryView';
+import { useClipboardActions } from './hooks/useClipboardActions';
+import { useWindowManager } from './hooks/useWindowManager';
+import { useSnapMode } from './hooks/useSnapMode';
+import { useSettingsManager } from './hooks/useSettingsManager';
+import { useToast } from './hooks/useToast';
+import { useGlobalError } from './hooks/useGlobalError';
 
 function AppContent() {
-  const {
-    state, selectedIds, contentTypeFilter, setContentTypeFilter,
-    filteredHistory, bgImageUrl,
-    windowMode, enterSnap, collapseToPill, expandFromPill, exitSnap,
-    sidebarCollapsed, setSidebarCollapsed, sidebarManualRef,
-    titleCompact, windowPinned, togglePinWindow,
-    actions,
-    handleSelect, handleContextMenu, closeContextMenu,
-    handleDeleteClipboard, handleDeleteSelected,
-    handleSnapPaste, handleUpdateSetting,
-    clearSelection,
-    ctxMenu, isPinned,
-    toastText, toastVisible, showToast,
-    focusedIndex, virtuosoRef, searchInputRef,
-    loadMore, hasActiveFilter,
-  } = useAppLogic();
+  const { state, dispatch } = useAppState();
+  const { sidebarCollapsed, setSidebarCollapsed, sidebarManualRef,
+    titleCompact, windowPinned, setWindowPinned, togglePinWindow } = useWindowManager();
+  const { text: toastText, visible: toastVisible, show: showToast } = useToast();
 
-  const { dispatch } = useAppState();
+  useGlobalError(showToast);
+  const { loadMore } = useDataLayer();
 
-  // Snap mode renders
+  const { bgImageUrl, updateSetting: handleUpdateSetting } = useSettingsManager({
+    settings: state.settings,
+    dispatch,
+  });
+
+  const actions = useClipboardActions({ dispatch, showToast, windowPinned });
+
+  const history = useHistoryView({ actions, windowPinned });
+
+  const { windowMode, enterSnap, collapseToPill, expandFromPill, exitSnap } = useSnapMode({
+    windowPinned, setWindowPinned, dispatch,
+  });
+
+  const handleSnapPaste = useCallback(async (id: number, panelPinned: boolean) => {
+    await actions.snapPaste(id, panelPinned);
+    if (!panelPinned) collapseToPill();
+  }, [actions, collapseToPill]);
+
+  // Sync clipboard history ref for actions
+  // (useCallback wrapper to avoid adding history as dependency of actions)
+  const syncRef = useCallback((h: typeof state.clipboardHistory) => actions.syncHistory(h), [actions]);
+  syncRef(state.clipboardHistory);
+
   if (windowMode === 'pill' || windowMode === 'snap') {
     return (
       <div className="snap-root">
@@ -37,7 +56,7 @@ function AppContent() {
           onCopy={actions.copyItem}
           onPaste={handleSnapPaste}
           onTogglePin={actions.togglePin}
-          onDelete={handleDeleteClipboard}
+          onDelete={history.handleDeleteClipboard}
           onCollapse={collapseToPill}
           onExpand={expandFromPill}
           onExitSnap={exitSnap}
@@ -67,16 +86,12 @@ function AppContent() {
       />
 
       <div className="main-body">
-        <Sidebar
-          collapsed={sidebarCollapsed}
-          contentTypeFilter={contentTypeFilter}
-          onContentTypeChange={setContentTypeFilter}
-        />
+        <Sidebar collapsed={sidebarCollapsed} />
 
         <div className="content-pane" onClick={(e) => {
           if ((e.target as HTMLElement).closest('.clip-item, .content-header, .search-box, button')) return;
-          clearSelection();
-        }} onScroll={() => { if (ctxMenu) closeContextMenu(); }}>
+          history.clearSelection();
+        }} onScroll={() => { if (history.ctxMenu) history.closeContextMenu(); }}>
           {state.isLoading ? (
             <div className="loading-skeleton">
               {Array.from({ length: 6 }).map((_, i) => (
@@ -94,26 +109,26 @@ function AppContent() {
             <ContentRouter
               activeTab={state.activeTab}
               historyProps={{
-                filteredHistory,
-                selectedIds,
-                focusedIndex,
-                virtuosoRef,
-                onSelect: handleSelect,
-                onContextMenu: handleContextMenu,
+                filteredHistory: history.filteredHistory,
+                selectedIds: history.selectedIds,
+                focusedIndex: history.focusedIndex,
+                virtuosoRef: history.virtuosoRef,
+                onSelect: history.handleSelect,
+                onContextMenu: history.handleContextMenu,
                 maskOptions: { prefixVisible: state.settings.privacy_prefix_visible, suffixVisible: state.settings.privacy_suffix_visible, maskEmailDomain: state.settings.privacy_mask_email_domain },
                 onUpdateTags: actions.updateTags,
                 onCopy: actions.copyItem,
                 onTogglePin: actions.togglePin,
-                onDelete: handleDeleteClipboard,
+                onDelete: history.handleDeleteClipboard,
                 onOpen: actions.openItem,
                 onDoubleClick: actions.pasteItem,
                 loadMore,
-                hasActiveFilter,
+                hasActiveFilter: history.hasActiveFilter,
                 searchQuery: state.searchQuery,
                 onSearchChange: (q) => dispatch({ type: 'SET_SEARCH_QUERY', payload: q }),
-                searchInputRef,
-                selectedCount: selectedIds.size,
-                onDeleteSelected: handleDeleteSelected,
+                searchInputRef: history.searchInputRef,
+                selectedCount: history.selectedIds.size,
+                onDeleteSelected: history.handleDeleteSelected,
               }}
               snippetGroups={state.snippetGroups}
               snippets={state.snippets}
@@ -130,24 +145,24 @@ function AppContent() {
         </div>
       </div>
 
-      {ctxMenu && (
+      {history.ctxMenu && (
         <ContextMenu
-          x={ctxMenu.x}
-          y={ctxMenu.y}
-          selectedCount={selectedIds.size}
-          isPinned={isPinned}
-          onCopy={async () => { await actions.copyItem(ctxMenu.itemId); closeContextMenu(); }}
+          x={history.ctxMenu.x}
+          y={history.ctxMenu.y}
+          selectedCount={history.selectedIds.size}
+          isPinned={history.isPinned}
+          onCopy={async () => { await actions.copyItem(history.ctxMenu!.itemId); history.closeContextMenu(); }}
           onTogglePin={() => {
-            actions.togglePin(ctxMenu.itemId, !isPinned);
-            showToast(isPinned ? '已取消置顶' : '已置顶');
-            closeContextMenu();
+            actions.togglePin(history.ctxMenu!.itemId, !history.isPinned);
+            showToast(history.isPinned ? '已取消置顶' : '已置顶');
+            history.closeContextMenu();
           }}
           onDelete={() => {
-            if (selectedIds.size > 1) handleDeleteSelected();
-            else handleDeleteClipboard(ctxMenu.itemId);
-            closeContextMenu();
+            if (history.selectedIds.size > 1) history.handleDeleteSelected();
+            else history.handleDeleteClipboard(history.ctxMenu!.itemId);
+            history.closeContextMenu();
           }}
-          onClose={closeContextMenu}
+          onClose={history.closeContextMenu}
         />
       )}
 

@@ -6,8 +6,6 @@ import AppIcon from './AppIcon';
 
 interface SidebarProps {
   collapsed?: boolean;
-  contentTypeFilter: string;
-  onContentTypeChange: (type: string) => void;
 }
 
 function computeCounts(entries: ClipboardEntry[]): { total: number; pinned: number; byType: Record<string, number> } {
@@ -60,9 +58,11 @@ const handleKeyDown = (e: React.KeyboardEvent, handler: () => void) => {
   if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handler(); }
 };
 
-export default function Sidebar({ collapsed, contentTypeFilter, onContentTypeChange }: SidebarProps) {
+export default function Sidebar({ collapsed }: SidebarProps) {
   const { state, dispatch } = useAppState();
   const { clipboardHistory } = state;
+  const contentTypeFilter = state.contentTypeFilter;
+  const onContentTypeChange = (type: string) => dispatch({ type: 'SET_CONTENT_TYPE_FILTER', payload: type });
   const counts = useMemo(() => computeCounts(clipboardHistory), [clipboardHistory]);
   const apps = useMemo(() => collectApps(clipboardHistory), [clipboardHistory]);
   const [moreTypes, setMoreTypes] = useState(false);
