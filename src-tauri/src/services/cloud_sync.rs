@@ -1,0 +1,927 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use log::{info, error, warn};
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+use tauri::{Emitter, Manager};
+
+use crate::AppState;
+use super::webdav::{self, WebDavInfo};
+
+static SYNC_RUNNING: AtomicBool = AtomicBool::new(false);
+static SYNC_STOP: AtomicBool = AtomicBool::new(false);
+static SYNC_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+const DEFAULT_SYNC_FOLDER: &str = "clipnote_sync";
+const BATCH_SIZE: usize = 200;
+const TOMBSTONE_EXPIRY_DAYS: i64 = 7;
+
+// ── Types ──
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SyncStatus {
+    pub enabled: bool,
+    pub device_id: String,
+    pub device_name: String,
+    pub last_sync_ts: i64,
+    pub last_full_sync_ts: i64,
+    pub is_syncing: bool,
+    pub error: Option<String>,
+    pub entries_synced: i64,
+    pub remote_device_count: usize,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+struct SyncOp {
+    device_id: String,
+    seq: u64,
+    timestamp: i64,
+    entries: Vec<SyncEntry>,
+    deletions: Vec<SyncDeletion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    settings: Option<HashMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    saved_tags: Option<Vec<SyncSavedTag>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    snippet_groups: Option<Vec<SyncSnippetGroup>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    snippets: Option<Vec<SyncSnippet>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_groups: Option<Vec<SyncFileGroup>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_favorites: Option<Vec<SyncFileFavorite>>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+struct SyncEntry {
+    content: String,
+    content_type: String,
+    content_hash: i64,
+    source_app: String,
+    timestamp: i64,
+    preview: String,
+    is_pinned: bool,
+    use_count: i32,
+    rich_content: String,
+    html_content: Option<String>,
+    is_sensitive: bool,
+    link_title: String,
+    favicon_url: String,
+    tags: Vec<String>,
+    blob_hash: Option<String>,
+    blob_size: Option<u64>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+struct SyncDeletion {
+    content_hash: i64,
+    content_type: String,
+    deleted_at: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+struct SyncSavedTag {
+    name: String,
+    color: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+struct SyncSnippetGroup {
+    name: String,
+    sort_order: i32,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+struct SyncSnippet {
+    group_name: String,
+    content: String,
+    title: String,
+    sort_order: i32,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+struct SyncFileGroup {
+    name: String,
+    sort_order: i32,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+struct SyncFileFavorite {
+    group_name: String,
+    path: String,
+    name: String,
+    is_folder: bool,
+    sort_order: i32,
+}
+
+// ── Public API ──
+
+pub fn start_sync_loop(app: tauri::AppHandle) {
+    if SYNC_RUNNING.load(Ordering::SeqCst) {
+        return;
+    }
+    SYNC_RUNNING.store(true, Ordering::SeqCst);
+    SYNC_STOP.store(false, Ordering::SeqCst);
+
+    thread::spawn(move || {
+        info!("[sync] Sync loop started");
+        let state = app.state::<AppState>();
+        let mut full_cycle_counter: u32 = 0;
+
+        loop {
+            let settings = match state.settings_repo.get_settings() {
+                Ok(s) => s,
+                Err(e) => {
+                    error!("[sync] Failed to read settings: {}", e);
+                    thread::sleep(Duration::from_secs(30));
+                    continue;
+                }
+            };
+
+            if !settings.cloud_sync_enabled || settings.webdav_url.is_empty() {
+                thread::sleep(Duration::from_secs(5));
+                continue;
+            }
+
+            if SYNC_STOP.load(Ordering::SeqCst) {
+                break;
+            }
+
+            let interval = settings.cloud_sync_interval.max(30) as u64;
+
+            // Run incremental cycle
+            if let Err(e) = run_incremental_cycle(&app, &state) {
+                error!("[sync] Incremental sync failed: {}", e);
+                let _ = app.emit("sync-error", &e);
+            }
+
+            full_cycle_counter += 1;
+            let full_interval_cycles = (settings.cloud_sync_full_interval.max(600) as u64) / interval;
+            if full_cycle_counter as u64 >= full_interval_cycles {
+                full_cycle_counter = 0;
+                if let Err(e) = run_full_cycle(&app, &state) {
+                    error!("[sync] Full sync failed: {}", e);
+                }
+            }
+
+            // Wait for next interval or manual trigger
+            SYNC_REQUESTED.store(false, Ordering::SeqCst);
+            let start = std::time::Instant::now();
+            loop {
+                if SYNC_STOP.load(Ordering::SeqCst) { break; }
+                if SYNC_REQUESTED.load(Ordering::SeqCst) { break; }
+                if start.elapsed().as_secs() >= interval { break; }
+                thread::sleep(Duration::from_secs(1));
+            }
+        }
+
+        SYNC_RUNNING.store(false, Ordering::SeqCst);
+        info!("[sync] Sync loop stopped");
+    });
+}
+
+pub fn stop_sync_loop() {
+    SYNC_STOP.store(true, Ordering::SeqCst);
+}
+
+pub fn request_sync() {
+    SYNC_REQUESTED.store(true, Ordering::SeqCst);
+}
+
+pub fn is_sync_running() -> bool {
+    SYNC_RUNNING.load(Ordering::SeqCst)
+}
+
+pub fn get_status(state: &AppState) -> SyncStatus {
+    let settings = state.settings_repo.get_settings().unwrap_or_default();
+    let (device_id, device_name, last_inc, last_full, entries_synced) = {
+        let conn = match state.db.lock() {
+            Ok(c) => c,
+            Err(_) => return SyncStatus {
+                enabled: settings.cloud_sync_enabled,
+                device_id: String::new(),
+                device_name: String::new(),
+                last_sync_ts: 0,
+                last_full_sync_ts: 0,
+                is_syncing: SYNC_RUNNING.load(Ordering::SeqCst),
+                error: Some("DB lock failed".into()),
+                entries_synced: 0,
+                remote_device_count: 0,
+            },
+        };
+        let did: String = conn.query_row(
+            "SELECT device_id FROM sync_device WHERE id = 1", [],
+            |r| r.get(0),
+        ).unwrap_or_default();
+        let dn: String = conn.query_row(
+            "SELECT device_name FROM sync_device WHERE id = 1", [],
+            |r| r.get(0),
+        ).unwrap_or_default();
+        let li: i64 = conn.query_row(
+            "SELECT last_incremental_ts FROM sync_upload_state WHERE id = 1", [],
+            |r| r.get(0),
+        ).unwrap_or(0);
+        let lf: i64 = conn.query_row(
+            "SELECT last_full_sync_ts FROM sync_upload_state WHERE id = 1", [],
+            |r| r.get(0),
+        ).unwrap_or(0);
+        let ec: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM sync_applied_ops", [],
+            |r| r.get(0),
+        ).unwrap_or(0);
+        (did, dn, li, lf, ec)
+    };
+
+    SyncStatus {
+        enabled: settings.cloud_sync_enabled,
+        device_id,
+        device_name: if device_name.is_empty() { settings.cloud_sync_device_name } else { device_name },
+        last_sync_ts: last_inc,
+        last_full_sync_ts: last_full,
+        is_syncing: SYNC_RUNNING.load(Ordering::SeqCst),
+        error: None,
+        entries_synced: entries_synced,
+        remote_device_count: 0,
+    }
+}
+
+// ── Incremental Sync ──
+
+fn run_incremental_cycle(app: &tauri::AppHandle, state: &AppState) -> Result<(), String> {
+    let settings = state.settings_repo.get_settings().map_err(|e| e.to_string())?;
+    let info = WebDavInfo {
+        url: settings.webdav_url.clone(),
+        username: settings.webdav_username.clone(),
+        password: settings.webdav_password.clone(),
+    };
+    let data_dir = state.data_dir.lock().map_err(|e| e.to_string())?.clone();
+    let sync_images = settings.cloud_sync_images;
+    let sync_folder = if settings.cloud_sync_folder.is_empty() { DEFAULT_SYNC_FOLDER } else { &settings.cloud_sync_folder };
+    let device_name = if settings.cloud_sync_device_name.is_empty() {
+        hostname::get().map(|h| h.to_string_lossy().to_string()).unwrap_or_else(|_| "Unknown".into())
+    } else {
+        settings.cloud_sync_device_name.clone()
+    };
+
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    let device_id = ensure_device_id(&conn, &device_name)?;
+    drop(conn);
+
+    // Ensure remote directory structure
+    webdav::ensure_dirs(&info, &[sync_folder, "devices", &device_id, "ops"])?;
+    webdav::ensure_dirs(&info, &[sync_folder, "blobs"])?;
+
+    // Upload phase
+    upload_incremental(&state, &info, &data_dir, &device_id, sync_images, sync_folder)?;
+
+    // Download phase
+    download_incremental(app, &state, &info, &data_dir, &device_id, sync_images, sync_folder)?;
+
+    let _ = app.emit("sync-status-change", ());
+    Ok(())
+}
+
+fn upload_incremental(
+    state: &AppState,
+    info: &WebDavInfo,
+    data_dir: &PathBuf,
+    device_id: &str,
+    sync_images: bool,
+    sync_folder: &str,
+) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+
+    let (last_id, last_seq, last_ts): (i64, u64, i64) = conn.query_row(
+        "SELECT last_uploaded_id, last_op_seq, last_incremental_ts FROM sync_upload_state WHERE id = 1",
+        [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    ).unwrap_or((0, 0, 0));
+
+    // Collect new entries
+    let mut stmt = conn.prepare(
+        "SELECT id, content, content_type, content_hash, source_app, timestamp, preview,
+                is_pinned, use_count, rich_content, html_content, is_sensitive,
+                link_title, favicon_url
+         FROM clipboard_history WHERE id > ? ORDER BY id ASC LIMIT ?"
+    ).map_err(|e| e.to_string())?;
+
+    let entries_rows = stmt.query_map(params![last_id, BATCH_SIZE as i64], |row| {
+        let id: i64 = row.get(0)?;
+        let content: String = row.get(1)?;
+        let content_type: String = row.get(2)?;
+        let content_hash: i64 = row.get(3)?;
+        let source_app: String = row.get(4)?;
+        let timestamp: i64 = row.get(5)?;
+        let preview: String = row.get(6)?;
+        let is_pinned: bool = row.get(7)?;
+        let use_count: i32 = row.get(8)?;
+        let rich_content: String = row.get(9)?;
+        let html_content: Option<String> = row.get(10)?;
+        let is_sensitive: bool = row.get(11)?;
+        let link_title: String = row.get(12)?;
+        let favicon_url: String = row.get(13)?;
+        Ok((id, content, content_type, content_hash, source_app, timestamp, preview,
+            is_pinned, use_count, rich_content, html_content, is_sensitive, link_title, favicon_url))
+    }).map_err(|e| e.to_string())?;
+
+    let mut max_id = last_id;
+    let mut sync_entries = Vec::new();
+    let mut needs_upload = false;
+
+    for row in entries_rows {
+        let (id, content, content_type, content_hash, source_app, timestamp, preview,
+             is_pinned, use_count, rich_content, html_content, is_sensitive, link_title, favicon_url) = row.map_err(|e| e.to_string())?;
+        max_id = max_id.max(id);
+        needs_upload = true;
+
+        // Decrypt if sensitive
+        let decrypted_content = if is_sensitive {
+            crate::infrastructure::encryption::decrypt_value(&content).unwrap_or(content.clone())
+        } else {
+            content.clone()
+        };
+
+        // Get tags
+        let tags: Vec<String> = {
+            let tag_str: String = conn.query_row(
+                "SELECT COALESCE(tags, '[]') FROM clipboard_history WHERE id = ?",
+                params![id], |r| r.get(0),
+            ).unwrap_or_else(|_| "[]".into());
+            serde_json::from_str(&tag_str).unwrap_or_default()
+        };
+
+        // Handle image blobs
+        let (blob_hash, blob_size) = if content_type == "image" && sync_images {
+            let img_path = data_dir.join(&decrypted_content);
+            if img_path.exists() {
+                if let Ok(bytes) = std::fs::read(&img_path) {
+                    let size = bytes.len() as u64;
+                    let hash = format!("{}", content_hash);
+                    let prefix = &hash[..hash.len().min(2)];
+                    let blob_url = format!("{}/{}/blobs/{}/{}.blob",
+                        info.url.trim_end_matches('/'), sync_folder, prefix, hash);
+                    if !webdav::exists(&blob_url, info).unwrap_or(false) {
+                        webdav::ensure_dirs(info, &[sync_folder, "blobs", prefix])?;
+                        if let Err(e) = webdav::put_bytes(&blob_url, info, bytes) {
+                            warn!("[sync] Failed to upload blob {}: {}", hash, e);
+                        }
+                    }
+                    (Some(hash), Some(size))
+                } else {
+                    (None, None)
+                }
+            } else {
+                (None, None)
+            }
+        } else {
+            (None, None)
+        };
+
+        sync_entries.push(SyncEntry {
+            content: decrypted_content,
+            content_type,
+            content_hash,
+            source_app,
+            timestamp,
+            preview,
+            is_pinned,
+            use_count,
+            rich_content,
+            html_content,
+            is_sensitive,
+            link_title,
+            favicon_url,
+            tags,
+            blob_hash,
+            blob_size,
+        });
+    }
+
+    // Collect tombstones
+    let mut del_stmt = conn.prepare(
+        "SELECT content_hash, content_type, deleted_at FROM sync_tombstones WHERE deleted_at > ?"
+    ).map_err(|e| e.to_string())?;
+    let tomb_rows = del_stmt.query_map(params![last_ts], |row| {
+        Ok(SyncDeletion {
+            content_hash: row.get(0)?,
+            content_type: row.get(1)?,
+            deleted_at: row.get(2)?,
+        })
+    }).map_err(|e| e.to_string())?;
+
+    let mut deletions = Vec::new();
+    for row in tomb_rows {
+        let del = row.map_err(|e| e.to_string())?;
+        deletions.push(del);
+        needs_upload = true;
+    }
+
+    if !needs_upload {
+        return Ok(());
+    }
+
+    // Upload op
+    let new_seq = last_seq + 1;
+    let op = SyncOp {
+        device_id: device_id.to_string(),
+        seq: new_seq,
+        timestamp: now_millis(),
+        entries: sync_entries,
+        deletions,
+        settings: None,
+        saved_tags: None,
+        snippet_groups: None,
+        snippets: None,
+        file_groups: None,
+        file_favorites: None,
+    };
+
+    let op_json = serde_json::to_string(&op).map_err(|e| format!("序列化失败: {}", e))?;
+    let op_url = format!("{}/{}/devices/{}/ops/{:08}.json",
+        info.url.trim_end_matches('/'), sync_folder, device_id, new_seq);
+    webdav::put_json(&op_url, info, &op_json)?;
+
+    // Update device info
+    let info_json = serde_json::json!({
+        "device_id": device_id,
+        "name": conn.query_row("SELECT device_name FROM sync_device WHERE id = 1", [], |r| r.get::<_, String>(0)).unwrap_or_default(),
+        "last_seq": new_seq,
+        "last_seen": now_millis(),
+    }).to_string();
+    let info_url = format!("{}/{}/devices/{}/info.json",
+        info.url.trim_end_matches('/'), sync_folder, device_id);
+    webdav::put_json(&info_url, info, &info_json)?;
+
+    // Update local state
+    let now = now_millis();
+    conn.execute(
+        "UPDATE sync_upload_state SET last_uploaded_id = ?, last_op_seq = ?, last_incremental_ts = ? WHERE id = 1",
+        params![max_id, new_seq as i64, now],
+    ).map_err(|e| e.to_string())?;
+
+    info!("[sync] Uploaded op {} ({} entries, {} deletions)", new_seq, op.entries.len(), op.deletions.len());
+    Ok(())
+}
+
+fn download_incremental(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    info: &WebDavInfo,
+    data_dir: &PathBuf,
+    own_device_id: &str,
+    sync_images: bool,
+    sync_folder: &str,
+) -> Result<(), String> {
+    // Discover remote devices
+    let devices_url = format!("{}/{}/devices/", info.url.trim_end_matches('/'), sync_folder);
+    let resources = webdav::propfind_list(&devices_url, info)?;
+
+    let device_ids: Vec<String> = resources.iter()
+        .filter(|r| r.is_collection)
+        .filter_map(|r| {
+            let href = r.href.trim_end_matches('/');
+            href.rsplit('/').next().map(|s| s.to_string())
+        })
+        .filter(|id| id != own_device_id)
+        .collect();
+
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+
+    for device_id in &device_ids {
+        // Get remote device info
+        let info_url = format!("{}/{}/devices/{}/info.json",
+            info.url.trim_end_matches('/'), sync_folder, device_id);
+        let remote_info = match webdav::get_json(&info_url, info) {
+            Ok(Some(v)) => v,
+            _ => continue,
+        };
+        let remote_last_seq: u64 = remote_info["last_seq"].as_u64().unwrap_or(0);
+
+        // Get our cursor for this device
+        let cursor: u64 = conn.query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM sync_applied_ops WHERE device_id = ?",
+            params![device_id],
+            |r| r.get(0),
+        ).unwrap_or(0);
+
+        if cursor >= remote_last_seq {
+            continue;
+        }
+
+        // Download and apply ops
+        for seq in (cursor + 1)..=remote_last_seq {
+            let op_url = format!("{}/{}/devices/{}/ops/{:08}.json",
+                info.url.trim_end_matches('/'), sync_folder, device_id, seq);
+
+            let op_json = match webdav::get_json(&op_url, info) {
+                Ok(Some(v)) => v,
+                Ok(None) => break, // No more ops
+                Err(e) => { warn!("[sync] Failed to download op {}: {}", seq, e); continue; }
+            };
+
+            let op: SyncOp = match serde_json::from_value(op_json) {
+                Ok(o) => o,
+                Err(e) => { warn!("[sync] Failed to parse op: {}", e); continue; }
+            };
+
+            apply_op(&conn, info, data_dir, &op, sync_images, sync_folder)?;
+
+            conn.execute(
+                "INSERT OR IGNORE INTO sync_applied_ops (device_id, seq, applied_at) VALUES (?, ?, ?)",
+                params![device_id, seq as i64, now_millis()],
+            ).map_err(|e| e.to_string())?;
+        }
+    }
+
+    let _ = app.emit("sync-status-change", ());
+    Ok(())
+}
+
+fn apply_op(
+    conn: &rusqlite::Connection,
+    info: &WebDavInfo,
+    data_dir: &PathBuf,
+    op: &SyncOp,
+    sync_images: bool,
+    sync_folder: &str,
+) -> Result<(), String> {
+    for entry in &op.entries {
+        // Check if content_hash already exists
+        let exists: bool = conn.query_row(
+            "SELECT COUNT(*) FROM clipboard_history WHERE content_hash = ?",
+            params![entry.content_hash],
+            |r| r.get::<_, i64>(0).map(|c| c > 0),
+        ).unwrap_or(false);
+
+        if exists {
+            // Update metadata if remote is newer or pinned
+            conn.execute(
+                "UPDATE clipboard_history SET use_count = MAX(use_count, ?), is_pinned = is_pinned OR ? WHERE content_hash = ?",
+                params![entry.use_count, entry.is_pinned, entry.content_hash],
+            ).map_err(|e| e.to_string())?;
+            continue;
+        }
+
+        // Download image blob if needed
+        let content = if entry.content_type == "image" && sync_images {
+            if let Some(ref blob_hash) = entry.blob_hash {
+                let prefix = &blob_hash[..blob_hash.len().min(2)];
+                let blob_url = format!("{}/{}/blobs/{}/{}.blob",
+                    info.url.trim_end_matches('/'), sync_folder, prefix, blob_hash);
+                match webdav::get_bytes(&blob_url, info) {
+                    Ok(Some(data)) => {
+                        let filename = format!("sync_{}.png", blob_hash);
+                        let attachments_dir = data_dir.join("attachments");
+                        std::fs::create_dir_all(&attachments_dir).map_err(|e| e.to_string())?;
+                        let local_path = attachments_dir.join(&filename);
+                        std::fs::write(&local_path, &data).map_err(|e| e.to_string())?;
+                        format!("attachments/{}", filename)
+                    }
+                    _ => entry.content.clone(),
+                }
+            } else {
+                entry.content.clone()
+            }
+        } else if entry.content_type == "image" {
+            // Image sync disabled, skip image entries
+            continue;
+        } else {
+            entry.content.clone()
+        };
+
+        // Encrypt if sensitive
+        let final_content = if entry.is_sensitive {
+            crate::infrastructure::encryption::encrypt_value(&content)
+                .unwrap_or(content.clone())
+        } else {
+            content
+        };
+
+        let tags_json = serde_json::to_string(&entry.tags).unwrap_or_else(|_| "[]".into());
+
+        conn.execute(
+            "INSERT INTO clipboard_history (content, content_type, content_hash, source_app, timestamp, preview,
+             is_pinned, use_count, rich_content, html_content, is_sensitive, link_title, favicon_url, tags, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+            params![
+                final_content, entry.content_type, entry.content_hash, entry.source_app,
+                entry.timestamp, entry.preview, entry.is_pinned, entry.use_count,
+                entry.rich_content, entry.html_content, entry.is_sensitive,
+                entry.link_title, entry.favicon_url, tags_json, entry.timestamp,
+            ],
+        ).map_err(|e| format!("插入条目失败: {}", e))?;
+    }
+
+    // Apply deletions (skip pinned entries)
+    for del in &op.deletions {
+        conn.execute(
+            "DELETE FROM clipboard_history WHERE content_hash = ? AND is_pinned = 0",
+            params![del.content_hash],
+        ).map_err(|e| e.to_string())?;
+    }
+
+    Ok(())
+}
+
+// ── Full Sync ──
+
+fn run_full_cycle(app: &tauri::AppHandle, state: &AppState) -> Result<(), String> {
+    let settings = state.settings_repo.get_settings().map_err(|e| e.to_string())?;
+    let info = WebDavInfo {
+        url: settings.webdav_url.clone(),
+        username: settings.webdav_username.clone(),
+        password: settings.webdav_password.clone(),
+    };
+    let sync_folder = if settings.cloud_sync_folder.is_empty() { DEFAULT_SYNC_FOLDER } else { &settings.cloud_sync_folder };
+
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    let device_id = get_device_id(&conn)?;
+    drop(conn);
+
+    // Upload full snapshot
+    upload_full_snapshot(&state, &info, &device_id, sync_folder)?;
+
+    // Download and apply remote full snapshots
+    download_full_snapshot(app, &state, &info, &device_id, sync_folder)?;
+
+    // Cleanup old tombstones
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    let cutoff = now_millis() - TOMBSTONE_EXPIRY_DAYS * 86400 * 1000;
+    conn.execute("DELETE FROM sync_tombstones WHERE deleted_at < ?", params![cutoff])
+        .map_err(|e| e.to_string())?;
+    conn.execute(
+        "UPDATE sync_upload_state SET last_full_sync_ts = ? WHERE id = 1",
+        params![now_millis()],
+    ).map_err(|e| e.to_string())?;
+
+    info!("[sync] Full sync cycle completed");
+    let _ = app.emit("sync-status-change", ());
+    Ok(())
+}
+
+fn upload_full_snapshot(state: &AppState, info: &WebDavInfo, device_id: &str, sync_folder: &str) -> Result<(), String> {
+    let snapshot = {
+        let conn = state.db.lock().map_err(|e| e.to_string())?;
+
+        // Collect settings (excluding sync/webdav keys)
+    let syncable_keys = [
+        "theme", "style", "surface_opacity", "hotkey", "autostart",
+        "retention_days", "max_history", "deduplicate", "privacy_protection",
+        "privacy_prefix_visible", "privacy_suffix_visible", "privacy_mask_email_domain",
+        "sequential_mode", "clipboard_monitoring", "snap_edge", "custom_sensitive_patterns",
+    ];
+    let mut settings_map = HashMap::new();
+    let mut stmt = conn.prepare("SELECT key, value FROM settings").map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    }).map_err(|e| e.to_string())?;
+    for row in rows.flatten() {
+        if syncable_keys.contains(&row.0.as_str()) {
+            settings_map.insert(row.0, row.1);
+        }
+    }
+
+    // Collect saved_tags
+    let mut saved_tags = Vec::new();
+    let mut tag_stmt = conn.prepare("SELECT name, color FROM saved_tags").map_err(|e| e.to_string())?;
+    let tag_rows = tag_stmt.query_map([], |row| {
+        Ok(SyncSavedTag {
+            name: row.get(0)?,
+            color: row.get(1).ok(),
+        })
+    }).map_err(|e| e.to_string())?;
+    for row in tag_rows.flatten() { saved_tags.push(row); }
+
+    // Collect snippet_groups + snippets
+    let mut snippet_groups = Vec::new();
+    let mut sg_stmt = conn.prepare("SELECT name, sort_order FROM snippet_groups ORDER BY sort_order").map_err(|e| e.to_string())?;
+    let sg_rows = sg_stmt.query_map([], |row| {
+        Ok(SyncSnippetGroup { name: row.get(0)?, sort_order: row.get(1)? })
+    }).map_err(|e| e.to_string())?;
+    for row in sg_rows.flatten() { snippet_groups.push(row); }
+
+    let mut snippets = Vec::new();
+    let mut sn_stmt = conn.prepare(
+        "SELECT s.content, s.title, s.sort_order, g.name FROM snippets s JOIN snippet_groups g ON s.group_id = g.id ORDER BY g.sort_order, s.sort_order"
+    ).map_err(|e| e.to_string())?;
+    let sn_rows = sn_stmt.query_map([], |row| {
+        Ok(SyncSnippet {
+            content: row.get(0)?, title: row.get(1)?, sort_order: row.get(2)?,
+            group_name: row.get(3)?,
+        })
+    }).map_err(|e| e.to_string())?;
+    for row in sn_rows.flatten() { snippets.push(row); }
+
+    // Collect file_groups + file_favorites
+    let mut file_groups = Vec::new();
+    let mut fg_stmt = conn.prepare("SELECT name, sort_order FROM file_groups ORDER BY sort_order").map_err(|e| e.to_string())?;
+    let fg_rows = fg_stmt.query_map([], |row| {
+        Ok(SyncFileGroup { name: row.get(0)?, sort_order: row.get(1)? })
+    }).map_err(|e| e.to_string())?;
+    for row in fg_rows.flatten() { file_groups.push(row); }
+
+    let mut file_favorites = Vec::new();
+    let mut ff_stmt = conn.prepare(
+        "SELECT f.path, f.name, f.is_folder, f.sort_order, g.name FROM file_favorites f JOIN file_groups g ON f.group_id = g.id ORDER BY g.sort_order, f.sort_order"
+    ).map_err(|e| e.to_string())?;
+    let ff_rows = ff_stmt.query_map([], |row| {
+        Ok(SyncFileFavorite {
+            path: row.get(0)?, name: row.get(1)?, is_folder: row.get(2)?,
+            sort_order: row.get(3)?, group_name: row.get(4)?,
+        })
+    }).map_err(|e| e.to_string())?;
+    for row in ff_rows.flatten() { file_favorites.push(row); }
+
+    let snapshot = SyncOp {
+        device_id: device_id.to_string(),
+        seq: 0,
+        timestamp: now_millis(),
+        entries: Vec::new(),
+        deletions: Vec::new(),
+        settings: Some(settings_map),
+        saved_tags: Some(saved_tags),
+        snippet_groups: Some(snippet_groups),
+        snippets: Some(snippets),
+        file_groups: Some(file_groups),
+        file_favorites: Some(file_favorites),
+    };
+
+    }; // end of conn scope
+
+    let json = serde_json::to_string(&snapshot).map_err(|e| format!("序列化快照失败: {}", e))?;
+    let url = format!("{}/{}/devices/{}/full.json",
+        info.url.trim_end_matches('/'), sync_folder, device_id);
+    webdav::put_json(&url, info, &json)?;
+
+    Ok(())
+}
+
+fn download_full_snapshot(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    info: &WebDavInfo,
+    own_device_id: &str,
+    sync_folder: &str,
+) -> Result<(), String> {
+    let devices_url = format!("{}/{}/devices/", info.url.trim_end_matches('/'), sync_folder);
+    let resources = webdav::propfind_list(&devices_url, info)?;
+
+    let device_ids: Vec<String> = resources.iter()
+        .filter(|r| r.is_collection)
+        .filter_map(|r| r.href.trim_end_matches('/').rsplit('/').next().map(|s| s.to_string()))
+        .filter(|id| id != own_device_id)
+        .collect();
+
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+
+    for device_id in &device_ids {
+        let url = format!("{}/{}/devices/{}/full.json",
+            info.url.trim_end_matches('/'), sync_folder, device_id);
+        let json = match webdav::get_json(&url, info) {
+            Ok(Some(v)) => v,
+            _ => continue,
+        };
+        let snapshot: SyncOp = match serde_json::from_value(json) {
+            Ok(s) => s,
+            Err(e) => { warn!("[sync] Failed to parse full snapshot: {}", e); continue; }
+        };
+
+        // Apply settings
+        if let Some(settings) = snapshot.settings {
+            for (key, value) in &settings {
+                let _ = conn.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+                    params![key, value],
+                );
+            }
+        }
+
+        // Apply saved_tags (union)
+        if let Some(tags) = snapshot.saved_tags {
+            for tag in &tags {
+                let _ = conn.execute(
+                    "INSERT OR IGNORE INTO saved_tags (name, color) VALUES (?1, ?2)",
+                    params![tag.name, tag.color],
+                );
+            }
+        }
+
+        // Apply snippet_groups + snippets (replace)
+        if let (Some(groups), Some(snippets)) = (&snapshot.snippet_groups, &snapshot.snippets) {
+            // Clear existing
+            let _ = conn.execute("DELETE FROM snippets", []);
+            let _ = conn.execute("DELETE FROM snippet_groups", []);
+
+            // Insert groups
+            for group in groups {
+                let _ = conn.execute(
+                    "INSERT INTO snippet_groups (name, sort_order, created_at) VALUES (?1, ?2, ?3)",
+                    params![group.name, group.sort_order, now_millis()],
+                );
+            }
+
+            // Insert snippets with group lookup
+            for snippet in snippets {
+                let group_id: Option<i64> = conn.query_row(
+                    "SELECT id FROM snippet_groups WHERE name = ?",
+                    params![snippet.group_name],
+                    |r| r.get(0),
+                ).ok();
+                if let Some(gid) = group_id {
+                    let _ = conn.execute(
+                        "INSERT INTO snippets (group_id, content, title, sort_order, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                        params![gid, snippet.content, snippet.title, snippet.sort_order, now_millis()],
+                    );
+                }
+            }
+        }
+
+        // Apply file_groups + file_favorites (replace)
+        if let (Some(groups), Some(favorites)) = (&snapshot.file_groups, &snapshot.file_favorites) {
+            let _ = conn.execute("DELETE FROM file_favorites", []);
+            let _ = conn.execute("DELETE FROM file_groups", []);
+
+            for group in groups {
+                let _ = conn.execute(
+                    "INSERT INTO file_groups (name, sort_order, created_at) VALUES (?1, ?2, ?3)",
+                    params![group.name, group.sort_order, now_millis()],
+                );
+            }
+            for fav in favorites {
+                let group_id: Option<i64> = conn.query_row(
+                    "SELECT id FROM file_groups WHERE name = ?",
+                    params![fav.group_name],
+                    |r| r.get(0),
+                ).ok();
+                if let Some(gid) = group_id {
+                    let _ = conn.execute(
+                        "INSERT INTO file_favorites (group_id, path, name, is_folder, sort_order, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                        params![gid, fav.path, fav.name, fav.is_folder, fav.sort_order, now_millis()],
+                    );
+                }
+            }
+        }
+    }
+
+    let _ = app.emit("sync-status-change", ());
+    Ok(())
+}
+
+// ── Device Identity ──
+
+fn ensure_device_id(conn: &rusqlite::Connection, device_name: &str) -> Result<String, String> {
+    let existing: String = conn.query_row(
+        "SELECT device_id FROM sync_device WHERE id = 1", [],
+        |r| r.get(0),
+    ).unwrap_or_default();
+
+    if !existing.is_empty() {
+        return Ok(existing);
+    }
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = now_millis();
+    conn.execute(
+        "UPDATE sync_device SET device_id = ?, device_name = ?, created_at = ? WHERE id = 1",
+        params![id, device_name, now],
+    ).map_err(|e| e.to_string())?;
+    info!("[sync] Generated device ID: {}", id);
+    Ok(id)
+}
+
+fn get_device_id(conn: &rusqlite::Connection) -> Result<String, String> {
+    conn.query_row("SELECT device_id FROM sync_device WHERE id = 1", [], |r| r.get(0))
+        .map_err(|e| e.to_string())
+}
+
+// ── Tombstone hooks (called from clipboard_repo) ──
+
+pub fn record_tombstone(conn: &rusqlite::Connection, content_hash: i64, content_type: &str) {
+    let _ = conn.execute(
+        "INSERT OR IGNORE INTO sync_tombstones (content_hash, content_type, deleted_at) VALUES (?1, ?2, ?3)",
+        params![content_hash, content_type, now_millis()],
+    );
+}
+
+// ── Helpers ──
+
+fn now_millis() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+mod hostname {
+    pub fn get() -> Result<std::ffi::OsString, ()> {
+        #[cfg(windows)]
+        {
+            std::env::var("COMPUTERNAME").map(|s| s.into()).map_err(|_| ())
+        }
+        #[cfg(not(windows))]
+        {
+            std::env::var("HOSTNAME").map(|s| s.into()).map_err(|_| ())
+        }
+    }
+}

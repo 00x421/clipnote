@@ -240,6 +240,14 @@ impl ClipboardRepo {
 
     pub fn delete_clipboard(&self, id: i64) -> Result<(), String> {
         let conn = self.db.lock().map_err(|e| e.to_string())?;
+        // Record tombstone for cloud sync before deleting
+        let meta: Option<(i64, String)> = conn
+            .query_row(
+                "SELECT content_hash, content_type FROM clipboard_history WHERE id = ?",
+                params![id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .ok();
         // Clean up attachment files
         let content_opt: Option<String> = conn
             .query_row(
@@ -260,6 +268,9 @@ impl ClipboardRepo {
         }
         conn.execute("DELETE FROM clipboard_history WHERE id = ?1", params![id])
             .map_err(|e| e.to_string())?;
+        if let Some((hash, ct)) = meta {
+            crate::services::cloud_sync::record_tombstone(&conn, hash, &ct);
+        }
         Ok(())
     }
 
@@ -284,6 +295,17 @@ impl ClipboardRepo {
                 })
                 .collect()
         };
+
+        // Record tombstones for cloud sync
+        {
+            let mut stmt = conn.prepare(
+                "SELECT content_hash, content_type FROM clipboard_history WHERE is_pinned = 0 AND tags = '[]'"
+            ).map_err(|e| e.to_string())?;
+            let rows = stmt.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))).map_err(|e| e.to_string())?;
+            for row in rows.flatten() {
+                crate::services::cloud_sync::record_tombstone(&conn, row.0, &row.1);
+            }
+        }
 
         // Delete entry_tags and history in two batch statements
         conn.execute(

@@ -1,4 +1,4 @@
-import { Palette, Settings, ClipboardList, Keyboard, Shield, Database } from 'lucide-react';
+import { Palette, Settings, ClipboardList, Keyboard, Shield, Database, Cloud } from 'lucide-react';
 import type { Settings as SettingsType } from '../types';
 import {
   SettingsGroup,
@@ -7,6 +7,7 @@ import {
   ClipboardGroup,
   PrivacyGroup,
   DataManagementGroup,
+  CloudSyncGroup,
 } from './settings';
 
 interface SettingsPanelProps {
@@ -48,6 +49,10 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
 
       <SettingsGroup title="数据管理" icon={<Database size={14} />} defaultOpen={false}>
         <DataManagementGroup />
+      </SettingsGroup>
+
+      <SettingsGroup title="云端同步" icon={<Cloud size={14} />} defaultOpen={false}>
+        <CloudSyncGroup settings={settings} onUpdateSetting={onUpdateSetting} />
       </SettingsGroup>
     </div>
   );

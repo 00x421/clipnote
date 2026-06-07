@@ -292,6 +292,43 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
         conn.execute("INSERT INTO schema_migrations (version) VALUES (10)", [])?;
     }
 
+    // Migration 11: Cloud sync tables
+    if current_version < 11 {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS sync_device (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                device_id TEXT NOT NULL,
+                device_name TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL
+            );
+            INSERT OR IGNORE INTO sync_device (id, device_id, device_name, created_at) VALUES (1, '', '', 0);
+
+            CREATE TABLE IF NOT EXISTS sync_upload_state (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                last_uploaded_id INTEGER NOT NULL DEFAULT 0,
+                last_op_seq INTEGER NOT NULL DEFAULT 0,
+                last_full_sync_ts INTEGER NOT NULL DEFAULT 0,
+                last_incremental_ts INTEGER NOT NULL DEFAULT 0
+            );
+            INSERT OR IGNORE INTO sync_upload_state (id) VALUES (1);
+
+            CREATE TABLE IF NOT EXISTS sync_tombstones (
+                content_hash INTEGER NOT NULL,
+                content_type TEXT NOT NULL DEFAULT 'text',
+                deleted_at INTEGER NOT NULL,
+                PRIMARY KEY (content_hash)
+            );
+
+            CREATE TABLE IF NOT EXISTS sync_applied_ops (
+                device_id TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                applied_at INTEGER NOT NULL,
+                PRIMARY KEY (device_id, seq)
+            );",
+        )?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (11)", [])?;
+    }
+
     Ok(())
 }
 
