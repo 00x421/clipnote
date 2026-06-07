@@ -294,4 +294,50 @@ mod tests {
         assert!(validate_setting("privacy_prefix_visible", "20").is_ok());
         assert!(validate_setting("privacy_prefix_visible", "21").is_err());
     }
+
+    // ── DB round-trip tests ──
+
+    fn setup() -> SettingsRepo {
+        let conn = Connection::open_in_memory().unwrap();
+        super::super::migrations::run_migrations(&conn).unwrap();
+        super::super::migrations::seed_default_settings(&conn).unwrap();
+        let db = Arc::new(Mutex::new(conn));
+
+        SettingsRepo::new(db.clone(), db)
+    }
+
+    #[test]
+    fn get_settings_returns_seeded_defaults() {
+        let repo = setup();
+        let settings = repo.get_settings().unwrap();
+        assert_eq!(settings.theme, "system");
+        assert_eq!(settings.hotkey, "Alt+C");
+        assert!(settings.autostart);
+        assert_eq!(settings.retention_days, 3);
+        assert_eq!(settings.max_history, 1000);
+    }
+
+    #[test]
+    fn set_and_get_setting() {
+        let repo = setup();
+        repo.set_setting("theme", "dark").unwrap();
+        let val = repo.get("theme").unwrap();
+        assert_eq!(val, Some("dark".to_string()));
+    }
+
+    #[test]
+    fn set_setting_updates_get_settings() {
+        let repo = setup();
+        repo.set_setting("retention_days", "7").unwrap();
+        repo.set_setting("theme", "light").unwrap();
+        let settings = repo.get_settings().unwrap();
+        assert_eq!(settings.retention_days, 7);
+        assert_eq!(settings.theme, "light");
+    }
+
+    #[test]
+    fn get_nonexistent_returns_none() {
+        let repo = setup();
+        assert_eq!(repo.get("nonexistent_key").unwrap(), None);
+    }
 }

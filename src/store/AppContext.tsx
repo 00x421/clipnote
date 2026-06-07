@@ -34,7 +34,7 @@ export type AppAction =
   | { type: 'SET_WINDOW_MODE'; payload: WindowMode }
   | { type: 'SET_SETTING'; payload: { key: string; value: string } };
 
-const initialState: AppState = {
+export const initialState: AppState = {
   activeTab: 'history',
   clipboardHistory: [],
   snippetGroups: [],
@@ -67,7 +67,7 @@ const initialState: AppState = {
   windowMode: 'normal',
 };
 
-function appReducer(state: AppState, action: AppAction): AppState {
+export function appReducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
     case 'SET_TAB':
       return { ...state, activeTab: action.payload };

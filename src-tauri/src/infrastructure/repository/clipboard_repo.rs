@@ -682,3 +682,174 @@ impl ClipboardRepo {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infrastructure::repository::settings_repo::SettingsRepo;
+    use std::sync::{Arc, Mutex};
+
+    fn setup() -> (ClipboardRepo, SettingsRepo, Arc<Mutex<Connection>>) {
+        let conn = Connection::open_in_memory().unwrap();
+        super::super::migrations::run_migrations(&conn).unwrap();
+        super::super::migrations::seed_default_settings(&conn).unwrap();
+
+        // In-memory SQLite: share one connection for both read and write
+        let db = Arc::new(Mutex::new(conn));
+
+        let tag_repo = TagRepo::new(db.clone(), db.clone());
+        let clipboard_repo = ClipboardRepo::new(db.clone(), db.clone(), tag_repo);
+        let settings_repo = SettingsRepo::new(db.clone(), db.clone());
+
+        (clipboard_repo, settings_repo, db)
+    }
+
+    fn make_request(content: &str, content_type: &str) -> AddClipboardRequest {
+        AddClipboardRequest {
+            content: content.to_string(),
+            content_type: content_type.to_string(),
+            source_app: "test".to_string(),
+            preview: content.chars().take(100).collect(),
+            rich_content: None,
+            is_sensitive: Some(false),
+            html_content: None,
+        }
+    }
+
+    #[test]
+    fn add_and_get_history() {
+        let (repo, _settings, _db) = setup();
+        let id = repo.add_clipboard(&make_request("hello world", "text")).unwrap();
+        assert!(id > 0);
+
+        let history = repo.get_history(10, 0, None, None, false).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].content, "hello world"); // short enough, not truncated
+    }
+
+    #[test]
+    fn add_deduplicates_by_hash() {
+        let (repo, _settings, _db) = setup();
+        let id1 = repo.add_clipboard(&make_request("same content", "text")).unwrap();
+        let id2 = repo.add_clipboard(&make_request("same content", "text")).unwrap();
+        assert_eq!(id1, id2); // same hash → same id, use_count bumped
+
+        let history = repo.get_history(10, 0, None, None, false).unwrap();
+        assert_eq!(history.len(), 1);
+    }
+
+    #[test]
+    fn get_clipboard_detail_full_content() {
+        let (repo, _settings, _db) = setup();
+        let long = "a".repeat(200);
+        let id = repo.add_clipboard(&make_request(&long, "text")).unwrap();
+
+        let detail = repo.get_clipboard_detail(id).unwrap();
+        assert_eq!(detail.content.len(), 200); // not truncated
+    }
+
+    #[test]
+    fn delete_clipboard() {
+        let (repo, _settings, _db) = setup();
+        repo.add_clipboard(&make_request("to delete", "text")).unwrap();
+        let history = repo.get_history(10, 0, None, None, false).unwrap();
+        assert_eq!(history.len(), 1);
+
+        repo.delete_clipboard(history[0].id).unwrap();
+        let history2 = repo.get_history(10, 0, None, None, false).unwrap();
+        assert!(history2.is_empty());
+    }
+
+    #[test]
+    fn toggle_pin() {
+        let (repo, _settings, _db) = setup();
+        let id = repo.add_clipboard(&make_request("pin me", "text")).unwrap();
+        assert!(!repo.get_clipboard_detail(id).unwrap().is_pinned);
+
+        repo.toggle_pin(id, true).unwrap();
+        assert!(repo.get_clipboard_detail(id).unwrap().is_pinned);
+
+        repo.toggle_pin(id, false).unwrap();
+        assert!(!repo.get_clipboard_detail(id).unwrap().is_pinned);
+    }
+
+    #[test]
+    fn increment_use_count() {
+        let (repo, _settings, _db) = setup();
+        let id = repo.add_clipboard(&make_request("use me", "text")).unwrap();
+        assert_eq!(repo.get_clipboard_detail(id).unwrap().use_count, 1);
+
+        repo.increment_use_count(id).unwrap();
+        assert_eq!(repo.get_clipboard_detail(id).unwrap().use_count, 2);
+    }
+
+    #[test]
+    fn search_with_like() {
+        let (repo, _settings, _db) = setup();
+        repo.add_clipboard(&make_request("rust programming", "text")).unwrap();
+        repo.add_clipboard(&make_request("typescript guide", "text")).unwrap();
+
+        let results = repo.search_history("rust", 10, None, None).unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].content, "rust programming"); // short enough
+    }
+
+    #[test]
+    fn search_with_fts_trigram() {
+        let (repo, _settings, _db) = setup();
+        repo.add_clipboard(&make_request("剪贴板管理工具", "text")).unwrap();
+        repo.add_clipboard(&make_request("普通文本内容", "text")).unwrap();
+
+        let results = repo.search_history("剪贴板", 10, None, None).unwrap();
+        assert_eq!(results.len(), 1);
+    }
+
+    #[test]
+    fn search_no_results() {
+        let (repo, _settings, _db) = setup();
+        repo.add_clipboard(&make_request("hello", "text")).unwrap();
+        let results = repo.search_history("nonexistent", 10, None, None).unwrap();
+        assert!(results.is_empty());
+    }
+
+    #[test]
+    fn filter_by_content_type() {
+        let (repo, _settings, _db) = setup();
+        repo.add_clipboard(&make_request("https://example.com", "url")).unwrap();
+        repo.add_clipboard(&make_request("plain text", "text")).unwrap();
+
+        let urls = repo.get_history(10, 0, Some("url"), None, false).unwrap();
+        assert_eq!(urls.len(), 1);
+        assert_eq!(urls[0].content_type, "url");
+
+        let texts = repo.get_history(10, 0, Some("text"), None, false).unwrap();
+        assert_eq!(texts.len(), 1);
+    }
+
+    #[test]
+    fn cleanup_expired() {
+        let (repo, _settings, _db) = setup();
+        // Set a temp data dir so cleanup_expired doesn't panic
+        crate::global_state::set_current_data_dir(std::path::Path::new("."));
+
+        let old_ts = now_timestamp() - 10 * 86400000; // 10 days ago
+        let db = _db.lock().unwrap();
+        db.execute(
+            "INSERT INTO clipboard_history (content, content_type, source_app, timestamp, preview, content_hash, tags, is_pinned, use_count, rich_content, is_sensitive, created_at)
+             VALUES ('old entry', 'text', 'test', ?1, 'old entry', 99999, '[]', 0, 1, '', 0, ?1)",
+            params![old_ts],
+        ).unwrap();
+        db.execute(
+            "INSERT INTO clipboard_history (content, content_type, source_app, timestamp, preview, content_hash, tags, is_pinned, use_count, rich_content, is_sensitive, created_at)
+             VALUES ('recent entry', 'text', 'test', ?1, 'recent entry', 99998, '[]', 0, 1, '', 0, ?1)",
+            params![now_timestamp()],
+        ).unwrap();
+        drop(db);
+
+        let deleted = repo.cleanup_expired(3).unwrap();
+        assert_eq!(deleted, 1);
+
+        let remaining = repo.get_history(10, 0, None, None, false).unwrap();
+        assert_eq!(remaining.len(), 1);
+    }
+}
