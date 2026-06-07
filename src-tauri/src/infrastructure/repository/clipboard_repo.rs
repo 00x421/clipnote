@@ -509,6 +509,9 @@ impl ClipboardRepo {
     }
 
     pub fn cleanup_expired(&self, retention_days: i64) -> Result<u64, String> {
+        if retention_days <= 0 {
+            return Ok(0);
+        }
         let cutoff = now_timestamp() - (retention_days * 86400000);
         let conn = self.db.lock().map_err(|e| e.to_string())?;
 

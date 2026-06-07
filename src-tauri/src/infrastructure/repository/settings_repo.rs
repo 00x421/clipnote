@@ -161,8 +161,8 @@ fn validate_setting(key: &str, value: &str) -> Result<(), String> {
         }
         "retention_days" => {
             let v: i32 = value.parse().map_err(|_| "retention_days must be a number")?;
-            if v < 1 || v > 365 {
-                return Err("retention_days must be between 1 and 365".into());
+            if v < 0 || v > 365 {
+                return Err("retention_days must be between 0 and 365".into());
             }
         }
         "max_history" => {
