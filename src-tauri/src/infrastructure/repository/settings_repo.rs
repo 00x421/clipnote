@@ -29,7 +29,30 @@ pub struct Settings {
     pub background_image: String,
     #[serde(default = "default_background_opacity")]
     pub background_opacity: i32,
+    #[serde(default)]
+    pub webdav_url: String,
+    #[serde(default)]
+    pub webdav_username: String,
+    #[serde(default)]
+    pub webdav_password: String,
+    #[serde(default)]
+    pub cloud_sync_enabled: bool,
+    #[serde(default = "default_sync_interval")]
+    pub cloud_sync_interval: i32,
+    #[serde(default = "default_sync_full_interval")]
+    pub cloud_sync_full_interval: i32,
+    #[serde(default = "default_true")]
+    pub cloud_sync_images: bool,
+    #[serde(default)]
+    pub cloud_sync_device_name: String,
+    #[serde(default = "default_sync_folder")]
+    pub cloud_sync_folder: String,
 }
+
+fn default_true() -> bool { true }
+fn default_sync_interval() -> i32 { 120 }
+fn default_sync_full_interval() -> i32 { 3600 }
+fn default_sync_folder() -> String { "clipnote_sync".to_string() }
 
 impl Default for Settings {
     fn default() -> Self {
@@ -52,6 +75,15 @@ impl Default for Settings {
             custom_sensitive_patterns: "[]".to_string(),
             background_image: String::new(),
             background_opacity: 100,
+            webdav_url: String::new(),
+            webdav_username: String::new(),
+            webdav_password: String::new(),
+            cloud_sync_enabled: false,
+            cloud_sync_interval: 120,
+            cloud_sync_full_interval: 3600,
+            cloud_sync_images: true,
+            cloud_sync_device_name: String::new(),
+            cloud_sync_folder: default_sync_folder(),
         }
     }
 }
@@ -97,6 +129,15 @@ impl SettingsRepo {
                 "snap_edge" => settings.snap_edge = value,
                 "background_image" => settings.background_image = value,
                 "background_opacity" => settings.background_opacity = value.parse().unwrap_or(100),
+                "webdav_url" => settings.webdav_url = value,
+                "webdav_username" => settings.webdav_username = value,
+                "webdav_password" => settings.webdav_password = value,
+                "cloud_sync_enabled" => settings.cloud_sync_enabled = value == "true",
+                "cloud_sync_interval" => settings.cloud_sync_interval = value.parse().unwrap_or(120),
+                "cloud_sync_full_interval" => settings.cloud_sync_full_interval = value.parse().unwrap_or(3600),
+                "cloud_sync_images" => settings.cloud_sync_images = value != "false",
+                "cloud_sync_device_name" => settings.cloud_sync_device_name = value,
+                "cloud_sync_folder" => settings.cloud_sync_folder = value,
                 _ => {}
             }
         }
@@ -146,6 +187,15 @@ const VALID_KEYS: &[&str] = &[
     "custom_sensitive_patterns",
     "background_image",
     "background_opacity",
+    "webdav_url",
+    "webdav_username",
+    "webdav_password",
+    "cloud_sync_enabled",
+    "cloud_sync_interval",
+    "cloud_sync_full_interval",
+    "cloud_sync_images",
+    "cloud_sync_device_name",
+    "cloud_sync_folder",
 ];
 
 fn validate_setting(key: &str, value: &str) -> Result<(), String> {
@@ -186,7 +236,7 @@ fn validate_setting(key: &str, value: &str) -> Result<(), String> {
             }
         }
         "autostart" | "deduplicate" | "privacy_protection" | "privacy_mask_email_domain"
-        | "sequential_mode" | "clipboard_monitoring" => {
+        | "sequential_mode" | "clipboard_monitoring" | "cloud_sync_enabled" | "cloud_sync_images" => {
             if value != "true" && value != "false" {
                 return Err(format!("{} must be true or false", key));
             }
@@ -212,6 +262,42 @@ fn validate_setting(key: &str, value: &str) -> Result<(), String> {
                 }
                 regex::Regex::new(p)
                     .map_err(|e| format!("无效正则 '{}': {}", p, e))?;
+            }
+        }
+        "webdav_url" => {
+            if !value.is_empty() && !value.starts_with("http://") && !value.starts_with("https://") {
+                return Err("webdav_url 必须以 http:// 或 https:// 开头".into());
+            }
+        }
+        "webdav_username" | "webdav_password" => {
+            if value.len() > 200 {
+                return Err(format!("{} 不能超过 200 字符", key));
+            }
+        }
+        "cloud_sync_interval" => {
+            let v: i32 = value.parse().map_err(|_| "cloud_sync_interval must be a number")?;
+            if v < 30 || v > 3600 {
+                return Err("cloud_sync_interval must be between 30 and 3600".into());
+            }
+        }
+        "cloud_sync_full_interval" => {
+            let v: i32 = value.parse().map_err(|_| "cloud_sync_full_interval must be a number")?;
+            if v < 600 || v > 86400 {
+                return Err("cloud_sync_full_interval must be between 600 and 86400".into());
+            }
+        }
+        "cloud_sync_device_name" => {
+            if value.len() > 50 {
+                return Err("设备名称不能超过 50 字符".into());
+            }
+        }
+        "cloud_sync_folder" => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                return Err("同步目录名不能为空".into());
+            }
+            if trimmed.contains('/') || trimmed.contains('\\') {
+                return Err("同步目录名不能包含 / 或 \\".into());
             }
         }
         _ => {}

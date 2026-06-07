@@ -40,6 +40,19 @@ const CMD_LABELS: Record<string, string> = {
   rename_tag_globally: '重命名标签',
   delete_tag_globally: '删除标签',
   cleanup_expired: '清理过期',
+  pick_backup_path: '选择备份路径',
+  create_backup: '创建备份',
+  pick_restore_file: '选择备份文件',
+  restore_backup: '恢复备份',
+  webdav_test_connection: '测试连接',
+  webdav_upload_backup: '上传备份',
+  webdav_download_restore: '下载恢复',
+  webdav_get_remote_info: '获取云端信息',
+  cloud_sync_get_status: '获取同步状态',
+  cloud_sync_test_connection: '测试连接',
+  cloud_sync_enable: '启用同步',
+  cloud_sync_disable: '关闭同步',
+  cloud_sync_trigger_now: '立即同步',
 };
 
 function formatError(e: unknown, cmd: string): string {
@@ -289,4 +302,71 @@ export async function removeBackgroundImage(): Promise<void> {
 
 export async function getBackgroundImagePath(): Promise<string> {
   return safeInvoke('get_background_image_path');
+}
+
+// 备份/恢复
+export async function pickBackupPath(): Promise<string | null> {
+  return safeInvoke('pick_backup_path');
+}
+
+export async function createBackup(toPath: string): Promise<void> {
+  return safeInvoke('create_backup', { toPath });
+}
+
+export async function pickRestoreFile(): Promise<string | null> {
+  return safeInvoke('pick_restore_file');
+}
+
+export async function restoreBackup(fromPath: string): Promise<void> {
+  return safeInvoke('restore_backup', { fromPath });
+}
+
+// WebDAV 云备份
+export async function webdavTestConnection(): Promise<void> {
+  return safeInvoke('webdav_test_connection');
+}
+
+export async function webdavUploadBackup(): Promise<void> {
+  return safeInvoke('webdav_upload_backup');
+}
+
+export async function webdavDownloadRestore(): Promise<void> {
+  return safeInvoke('webdav_download_restore');
+}
+
+export async function webdavGetRemoteInfo(): Promise<{ size: number | null; last_modified: string | null } | null> {
+  return safeInvoke('webdav_get_remote_info');
+}
+
+// Cloud sync
+export interface SyncStatus {
+  enabled: boolean;
+  device_id: string;
+  device_name: string;
+  last_sync_ts: number;
+  last_full_sync_ts: number;
+  is_syncing: boolean;
+  error: string | null;
+  entries_synced: number;
+  remote_device_count: number;
+}
+
+export async function cloudSyncGetStatus(): Promise<SyncStatus> {
+  return safeInvoke('cloud_sync_get_status');
+}
+
+export async function cloudSyncTestConnection(): Promise<void> {
+  return safeInvoke('cloud_sync_test_connection');
+}
+
+export async function cloudSyncEnable(): Promise<void> {
+  return safeInvoke('cloud_sync_enable');
+}
+
+export async function cloudSyncDisable(): Promise<void> {
+  return safeInvoke('cloud_sync_disable');
+}
+
+export async function cloudSyncTriggerNow(): Promise<void> {
+  return safeInvoke('cloud_sync_trigger_now');
 }

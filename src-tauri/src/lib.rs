@@ -12,8 +12,8 @@ use crate::infrastructure::repository::clipboard_repo::ClipboardRepo;
 use crate::infrastructure::repository::settings_repo::SettingsRepo;
 use crate::infrastructure::repository::tag_repo::TagRepo;
 
-pub use commands::*;
-pub use services::*;
+pub use commands::backup;
+pub use services::paste_queue;
 
 pub struct AppState {
     pub db: Arc<Mutex<rusqlite::Connection>>,
@@ -228,6 +228,22 @@ pub fn run() {
             commands::background::pick_background_image,
             commands::background::remove_background_image,
             commands::background::get_background_image_path,
+            // Backup commands
+            commands::backup::pick_backup_path,
+            commands::backup::create_backup,
+            commands::backup::pick_restore_file,
+            commands::backup::restore_backup,
+            // WebDAV cloud backup commands
+            commands::backup::webdav_test_connection,
+            commands::backup::webdav_upload_backup,
+            commands::backup::webdav_download_restore,
+            commands::backup::webdav_get_remote_info,
+            // Cloud sync commands
+            commands::cloud_sync::cloud_sync_get_status,
+            commands::cloud_sync::cloud_sync_test_connection,
+            commands::cloud_sync::cloud_sync_enable,
+            commands::cloud_sync::cloud_sync_disable,
+            commands::cloud_sync::cloud_sync_trigger_now,
         ])
         .setup(|app| {
             info!("ClipNote setup...");
@@ -246,6 +262,9 @@ pub fn run() {
                     services::clipboard_listener::set_listener_paused(!settings.clipboard_monitoring);
                     if !settings.custom_sensitive_patterns.is_empty() {
                         global_state::set_custom_sensitive_patterns(&settings.custom_sensitive_patterns);
+                    }
+                    if settings.cloud_sync_enabled && !settings.webdav_url.is_empty() {
+                        services::cloud_sync::start_sync_loop(app_handle.clone());
                     }
                 }
             }

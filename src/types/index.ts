@@ -70,6 +70,15 @@ export interface Settings {
   custom_sensitive_patterns: string;
   background_image: string;
   background_opacity: number;
+  webdav_url: string;
+  webdav_username: string;
+  webdav_password: string;
+  cloud_sync_enabled: boolean;
+  cloud_sync_interval: number;
+  cloud_sync_full_interval: number;
+  cloud_sync_images: boolean;
+  cloud_sync_device_name: string;
+  cloud_sync_folder: string;
 }
 
 export type TabType = 'history' | 'snippets' | 'files' | 'tags' | 'settings';

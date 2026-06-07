@@ -10,4 +10,6 @@ pub mod snap;
 pub mod hotkey;
 pub mod data_path;
 pub mod background;
+pub mod backup;
+pub mod cloud_sync;
 
