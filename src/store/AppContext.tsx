@@ -11,6 +11,7 @@ interface AppState {
   settings: Settings;
   searchQuery: string;
   sourceAppFilter: string;
+  contentTypeFilter: string;
   isLoading: boolean;
   windowMode: WindowMode;
 }
@@ -29,6 +30,7 @@ export type AppAction =
   | { type: 'SET_SETTINGS'; payload: Settings }
   | { type: 'SET_SEARCH_QUERY'; payload: string }
   | { type: 'SET_SOURCE_APP_FILTER'; payload: string }
+  | { type: 'SET_CONTENT_TYPE_FILTER'; payload: string }
   | { type: 'SET_LOADING'; payload: boolean }
   | { type: 'UPDATE_CLIPBOARD_ENTRY'; payload: ClipboardEntry }
   | { type: 'SET_WINDOW_MODE'; payload: WindowMode }
@@ -63,6 +65,7 @@ export const initialState: AppState = {
   },
   searchQuery: '',
   sourceAppFilter: '',
+  contentTypeFilter: '',
   isLoading: true,
   windowMode: 'normal',
 };
@@ -109,6 +112,8 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return { ...state, searchQuery: action.payload };
     case 'SET_SOURCE_APP_FILTER':
       return { ...state, sourceAppFilter: action.payload };
+    case 'SET_CONTENT_TYPE_FILTER':
+      return { ...state, contentTypeFilter: action.payload };
     case 'SET_LOADING':
       return { ...state, isLoading: action.payload };
     case 'UPDATE_CLIPBOARD_ENTRY':
