@@ -9,6 +9,7 @@ const makeEntry = (id: number): ClipboardEntry => ({
   source_app: 'test',
   preview: `item-${id}`,
   timestamp: Date.now(),
+  content_hash: 0,
   is_pinned: false,
   is_sensitive: false,
   tags: [],
