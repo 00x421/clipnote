@@ -300,3 +300,114 @@ impl TagRepo {
         Ok(super::filter_missing_images(history, &self.conn))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infrastructure::repository::clipboard_repo::ClipboardRepo;
+    use crate::domain::models::AddClipboardRequest;
+
+    fn setup() -> (TagRepo, ClipboardRepo) {
+        let conn = Connection::open_in_memory().unwrap();
+        super::super::migrations::run_migrations(&conn).unwrap();
+        super::super::migrations::seed_default_settings(&conn).unwrap();
+        let db = Arc::new(Mutex::new(conn));
+
+        let tag_repo = TagRepo::new(db.clone(), db.clone());
+        let clipboard_repo = ClipboardRepo::new(db.clone(), db, tag_repo.clone());
+
+        (tag_repo, clipboard_repo)
+    }
+
+    fn make_request(content: &str) -> AddClipboardRequest {
+        AddClipboardRequest {
+            content: content.to_string(),
+            content_type: "text".to_string(),
+            source_app: "test".to_string(),
+            preview: content.chars().take(100).collect(),
+            rich_content: None,
+            is_sensitive: Some(false),
+            html_content: None,
+        }
+    }
+
+    #[test]
+    fn create_tag() {
+        let (tag_repo, _) = setup();
+        tag_repo.create("important").unwrap();
+        let counts = tag_repo.get_all_with_counts().unwrap();
+        assert_eq!(counts.get("important"), Some(&0));
+    }
+
+    #[test]
+    fn get_all_with_counts_includes_saved_tags() {
+        let (tag_repo, _) = setup();
+        let counts = tag_repo.get_all_with_counts().unwrap();
+        assert!(counts.contains_key("sensitive"));
+        assert!(counts.contains_key("密码"));
+    }
+
+    #[test]
+    fn update_entry_tags() {
+        let (tag_repo, clip_repo) = setup();
+        let id = clip_repo.add_clipboard(&make_request("tagged content")).unwrap();
+
+        tag_repo.update_entry_tags(id, vec!["work".to_string(), "important".to_string()]).unwrap();
+
+        let detail = clip_repo.get_clipboard_detail(id).unwrap();
+        assert!(detail.tags.contains(&"work".to_string()));
+        assert!(detail.tags.contains(&"important".to_string()));
+    }
+
+    #[test]
+    fn rename_tag() {
+        let (tag_repo, clip_repo) = setup();
+        let id = clip_repo.add_clipboard(&make_request("renamed")).unwrap();
+        tag_repo.update_entry_tags(id, vec!["old-tag".to_string()]).unwrap();
+
+        tag_repo.create("old-tag").unwrap();
+        tag_repo.rename("old-tag", "new-tag").unwrap();
+
+        let detail = clip_repo.get_clipboard_detail(id).unwrap();
+        assert!(detail.tags.contains(&"new-tag".to_string()));
+        assert!(!detail.tags.contains(&"old-tag".to_string()));
+    }
+
+    #[test]
+    fn delete_globally_removes_tagged_entries() {
+        let (tag_repo, clip_repo) = setup();
+        let id1 = clip_repo.add_clipboard(&make_request("entry1")).unwrap();
+        let id2 = clip_repo.add_clipboard(&make_request("entry2")).unwrap();
+
+        tag_repo.update_entry_tags(id1, vec!["temporary".to_string()]).unwrap();
+        tag_repo.update_entry_tags(id2, vec!["temporary".to_string()]).unwrap();
+
+        tag_repo.delete_globally("temporary").unwrap();
+
+        assert!(clip_repo.get_clipboard_detail(id1).is_err());
+        assert!(clip_repo.get_clipboard_detail(id2).is_err());
+    }
+
+    #[test]
+    fn set_and_get_color() {
+        let (tag_repo, _) = setup();
+        tag_repo.create("colored").unwrap();
+        tag_repo.set_color("colored", Some("#ff0000".to_string())).unwrap();
+
+        let colors = tag_repo.get_colors().unwrap();
+        assert_eq!(colors.get("colored"), Some(&"#ff0000".to_string()));
+    }
+
+    #[test]
+    fn tag_counts_reflect_usage() {
+        let (tag_repo, clip_repo) = setup();
+        let id1 = clip_repo.add_clipboard(&make_request("a")).unwrap();
+        let id2 = clip_repo.add_clipboard(&make_request("b")).unwrap();
+
+        tag_repo.update_entry_tags(id1, vec!["shared".to_string()]).unwrap();
+        tag_repo.update_entry_tags(id2, vec!["shared".to_string()]).unwrap();
+
+        let counts = tag_repo.get_all_with_counts().unwrap();
+        assert_eq!(counts.get("shared"), Some(&2));
+    }
+}

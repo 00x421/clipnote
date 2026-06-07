@@ -170,7 +170,7 @@ fn is_ipv4(s: &str) -> bool {
     }
     parts.iter().all(|p| {
         if p.is_empty() || p.len() > 3 { return false; }
-        let Ok(n) = p.parse::<u8>() else { return false };
+        let Ok(_) = p.parse::<u8>() else { return false };
         true
     })
 }

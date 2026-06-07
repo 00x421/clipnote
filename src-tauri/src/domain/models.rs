@@ -6,11 +6,6 @@ use std::hash::{Hash, Hasher};
 
 pub const SENSITIVE_TAGS: &[&str] = &["sensitive", "密码", "password"];
 
-pub fn has_sensitive_tag(tags: &[String]) -> bool {
-    tags.iter()
-        .any(|t| SENSITIVE_TAGS.iter().any(|s| s.eq_ignore_ascii_case(t)))
-}
-
 // ── Domain models ─────────────────────────────────────────
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
