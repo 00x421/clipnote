@@ -29,6 +29,7 @@ pub fn is_echo(hash: i64) -> bool {
 pub enum RawClipboardContent {
     Text(String),
     Image { rgba: Vec<u8>, width: usize, height: usize },
+    #[allow(dead_code)]
     Empty,
 }
 
@@ -43,6 +44,7 @@ pub struct TransformedContent {
     pub is_sensitive: bool,
     pub content_hash: i64,
     // For image entries, the saved file path
+    #[allow(dead_code)]
     pub image_path: Option<String>,
 }
 

@@ -1,5 +1,3 @@
-use tauri::Emitter;
-
 use crate::AppState;
 use crate::services::cloud_sync;
 

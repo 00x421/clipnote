@@ -80,8 +80,21 @@ pub fn restore_backup(
 ) -> Result<(), String> {
     let data_dir = state.data_dir.lock().map_err(|e| e.to_string())?.clone();
 
-    // Validate the backup file first
+    // Acquire both DB locks upfront to prevent race condition
+    let mut db_guard = state.db.lock().map_err(|e| e.to_string())?;
+    let mut read_guard = state.read_db.lock().map_err(|e| e.to_string())?;
+
     let _ = app.emit("backup-progress", 10u32);
+
+    // Close real connections by replacing with in-memory placeholders.
+    // This triggers Drop on the old connections (WAL checkpoint + close)
+    // before we overwrite the file on disk.
+    *db_guard = rusqlite::Connection::open_in_memory()
+        .map_err(|e| format!("关闭旧连接失败: {}", e))?;
+    *read_guard = rusqlite::Connection::open_in_memory()
+        .map_err(|e| format!("关闭旧读取连接失败: {}", e))?;
+
+    // Now safe to overwrite the file — no connection references it
     backup::restore_backup(&data_dir, Path::new(&from_path))?;
     let _ = app.emit("backup-progress", 80u32);
 
@@ -101,14 +114,9 @@ pub fn restore_backup(
     ).map_err(|e| format!("打开读取连接失败: {}", e))?;
     read_conn.execute_batch("PRAGMA journal_mode = WAL;").map_err(|e| e.to_string())?;
 
-    {
-        let mut db_guard = state.db.lock().map_err(|e| e.to_string())?;
-        *db_guard = conn;
-    }
-    {
-        let mut read_guard = state.read_db.lock().map_err(|e| e.to_string())?;
-        *read_guard = read_conn;
-    }
+    // Swap in new connections (in-memory placeholders get dropped harmlessly)
+    *db_guard = conn;
+    *read_guard = read_conn;
 
     let _ = app.emit("backup-progress", 100u32);
     Ok(())
@@ -175,6 +183,16 @@ pub fn webdav_download_restore(
     webdav::download_backup(&info, &tmp_path)?;
     let _ = app.emit("backup-progress", 50u32);
 
+    // Acquire both DB locks before file restore to prevent race condition
+    let mut db_guard = state.db.lock().map_err(|e| e.to_string())?;
+    let mut read_guard = state.read_db.lock().map_err(|e| e.to_string())?;
+
+    // Close real connections by replacing with in-memory placeholders
+    *db_guard = rusqlite::Connection::open_in_memory()
+        .map_err(|e| format!("关闭旧连接失败: {}", e))?;
+    *read_guard = rusqlite::Connection::open_in_memory()
+        .map_err(|e| format!("关闭旧读取连接失败: {}", e))?;
+
     backup::restore_backup(&data_dir, &tmp_path)?;
     let _ = std::fs::remove_file(&tmp_path);
     let _ = app.emit("backup-progress", 80u32);
@@ -194,14 +212,8 @@ pub fn webdav_download_restore(
     ).map_err(|e| format!("打开读取连接失败: {}", e))?;
     read_conn.execute_batch("PRAGMA journal_mode = WAL;").map_err(|e| e.to_string())?;
 
-    {
-        let mut db_guard = state.db.lock().map_err(|e| e.to_string())?;
-        *db_guard = conn;
-    }
-    {
-        let mut read_guard = state.read_db.lock().map_err(|e| e.to_string())?;
-        *read_guard = read_conn;
-    }
+    *db_guard = conn;
+    *read_guard = read_conn;
 
     let _ = app.emit("backup-progress", 100u32);
     Ok(())

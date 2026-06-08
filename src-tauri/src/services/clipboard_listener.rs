@@ -25,6 +25,7 @@ pub fn get_icons_dir() -> std::path::PathBuf {
 }
 
 /// Re-export hash functions used by clipboard_repo.
+#[allow(dead_code)]
 pub fn calc_visual_hash_from_bytes(bytes: &[u8]) -> u64 {
     crate::services::pipeline::transform::calc_visual_hash_from_bytes(bytes)
 }
@@ -42,6 +43,7 @@ pub fn set_listener_paused(paused: bool) {
     LISTENER_PAUSED.store(paused, Ordering::SeqCst);
 }
 
+#[allow(dead_code)]
 pub fn is_listener_paused() -> bool {
     LISTENER_PAUSED.load(Ordering::SeqCst)
 }
@@ -224,6 +226,7 @@ fn start_polling_listener(app: AppHandle) {
     LISTENER_RUNNING.store(false, Ordering::SeqCst);
 }
 
+#[allow(dead_code)]
 pub fn stop_listener() {
     LISTENER_RUNNING.store(false, Ordering::SeqCst);
 

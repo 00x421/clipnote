@@ -67,6 +67,7 @@ pub fn mkcol(url: &str, info: &WebDavInfo) -> Result<(), String> {
 }
 
 /// Delete a remote resource.
+#[allow(dead_code)]
 pub fn delete_remote(url: &str, info: &WebDavInfo) -> Result<(), String> {
     let client = reqwest::blocking::Client::new();
     let resp = client

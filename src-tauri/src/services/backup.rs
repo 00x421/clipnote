@@ -65,6 +65,9 @@ pub fn restore_backup(data_dir: &Path, from_path: &Path) -> Result<(), String> {
         let _ = std::fs::remove_dir_all(&attachments_dir);
     }
 
+    let canonical_base = data_dir.canonicalize()
+        .map_err(|e| format!("无法解析数据目录: {}", e))?;
+
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)
             .map_err(|e| format!("读取备份条目失败: {}", e))?;
@@ -72,6 +75,16 @@ pub fn restore_backup(data_dir: &Path, from_path: &Path) -> Result<(), String> {
         if name == "manifest.json" {
             continue;
         }
+
+        // Reject obvious path traversal patterns
+        if name.contains("..") || name.starts_with('/') || name.starts_with('\\') {
+            return Err(format!("备份文件包含非法路径: {}", name));
+        }
+        #[cfg(windows)]
+        if name.len() > 1 && name.as_bytes()[1] == b':' {
+            return Err(format!("备份文件包含非法路径: {}", name));
+        }
+
         let out_path = data_dir.join(&name);
         if name.ends_with('/') {
             std::fs::create_dir_all(&out_path)
@@ -81,6 +94,14 @@ pub fn restore_backup(data_dir: &Path, from_path: &Path) -> Result<(), String> {
                 std::fs::create_dir_all(parent)
                     .map_err(|e| format!("创建目录失败: {}", e))?;
             }
+            // Defense in depth: verify parent stays within data_dir
+            let canonical_parent = out_path.parent()
+                .and_then(|p| p.canonicalize().ok())
+                .unwrap_or_else(|| data_dir.to_path_buf());
+            if !canonical_parent.starts_with(&canonical_base) {
+                return Err("备份文件包含非法路径".to_string());
+            }
+
             let mut out_file = std::fs::File::create(&out_path)
                 .map_err(|e| format!("写入文件失败: {}", e))?;
             std::io::copy(&mut entry, &mut out_file)
