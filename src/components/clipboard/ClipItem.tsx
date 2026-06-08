@@ -36,13 +36,14 @@ export interface ClipItemProps {
   onImageLoad: (w: number, h: number) => void;
   onToggleFormat: () => void;
   onPrefetch: () => void;
+  onUpdateEntry?: (entry: ClipboardEntry) => void;
 }
 
 export const ClipItem = memo(function ClipItem({
   entry, isExpanded, isSelected, isFocused, isMasked, isRevealed, showActions,
   expandedDetail, formatted, imageDims, maskOptions,
   onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onOpen, onDoubleClick,
-  onToggleExpand, onToggleReveal, onImageLoad, onToggleFormat, onPrefetch,
+  onToggleExpand, onToggleReveal, onImageLoad, onToggleFormat, onPrefetch, onUpdateEntry,
 }: ClipItemProps) {
   const [expandOpen, setExpandOpen] = useState(false);
 
@@ -166,6 +167,7 @@ export const ClipItem = memo(function ClipItem({
               formatted={formatted}
               onToggleFormat={onToggleFormat}
               onCopyAsText={handleCopyAsText}
+              onUpdateEntry={onUpdateEntry}
               {...(isImage && content && !content.startsWith('data:') ? { onCopyPath: () => { navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([content], { type: 'text/plain' }) })]); } } : {})}
             />
           </div>

@@ -76,3 +76,32 @@ pub fn cleanup_expired(
 ) -> Result<u64, String> {
     state.clipboard_repo.cleanup_expired(retention_days)
 }
+
+#[tauri::command]
+pub fn ocr_extract_text(state: tauri::State<AppState>, id: i64) -> Result<String, String> {
+    let entry = {
+        let db = state.db.lock().map_err(|e| format!("数据库锁失败: {}", e))?;
+        let mut stmt = db
+            .prepare("SELECT content FROM clipboard_history WHERE id = ?1")
+            .map_err(|e| format!("查询失败: {}", e))?;
+        let row = stmt
+            .query_row(rusqlite::params![id], |r| r.get::<_, String>(0))
+            .map_err(|e| format!("记录不存在: {}", e))?;
+        row
+    };
+
+    let text = crate::services::ocr::extract_text(&entry)?;
+
+    match text {
+        Some(t) => {
+            let db = state.db.lock().map_err(|e| format!("数据库锁失败: {}", e))?;
+            db.execute(
+                "UPDATE clipboard_history SET rich_content = ?1 WHERE id = ?2",
+                rusqlite::params![t, id],
+            )
+            .map_err(|e| format!("更新失败: {}", e))?;
+            Ok(t)
+        }
+        None => Ok(String::new()),
+    }
+}

@@ -92,6 +92,7 @@
   font-style: italic;
 }
 .clip-preview-image {
+  position: relative;
   margin-top: 4px;
   border-radius: 6px;
   overflow: hidden;
@@ -103,6 +104,22 @@
   object-fit: cover;
   border-radius: 6px;
   display: block;
+}
+.ocr-badge {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  background: var(--bg-3);
+  color: var(--text-2);
+  font-size: 9px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.8;
 }
 
 .clip-item .clip-acts {
@@ -179,6 +196,26 @@
   border-radius: var(--radius-sm);
   display: block;
   margin: 0 auto;
+}
+.expanded-ocr-text {
+  margin-top: 10px;
+  text-align: left;
+  padding: 8px 10px;
+  background: var(--bg-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+}
+.ocr-label {
+  font-size: 11px;
+  color: var(--text-2);
+  margin-bottom: 4px;
+}
+.ocr-content {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .expanded-sensitive {

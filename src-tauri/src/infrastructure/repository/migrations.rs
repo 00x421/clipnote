@@ -329,6 +329,49 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
         conn.execute("INSERT INTO schema_migrations (version) VALUES (11)", [])?;
     }
 
+    // Migration 12: Rebuild FTS to include rich_content for OCR text search
+    if current_version < 12 {
+        conn.execute("BEGIN", [])?;
+        let m12 = (|| -> Result<()> {
+            conn.execute_batch(
+                "
+                DROP TABLE IF EXISTS clip_fts;
+                CREATE VIRTUAL TABLE clip_fts USING fts5(
+                    content, preview, tags, rich_content,
+                    content='clipboard_history',
+                    content_rowid='id',
+                    tokenize='trigram'
+                );
+                INSERT INTO clip_fts(rowid, content, preview, tags, rich_content)
+                    SELECT id, content, preview, tags, COALESCE(rich_content, '') FROM clipboard_history;
+
+                DROP TRIGGER IF EXISTS clip_fts_insert;
+                CREATE TRIGGER clip_fts_insert AFTER INSERT ON clipboard_history BEGIN
+                    INSERT INTO clip_fts(rowid, content, preview, tags, rich_content) VALUES (new.id, new.content, new.preview, new.tags, COALESCE(new.rich_content, ''));
+                END;
+
+                DROP TRIGGER IF EXISTS clip_fts_delete;
+                CREATE TRIGGER clip_fts_delete AFTER DELETE ON clipboard_history BEGIN
+                    INSERT INTO clip_fts(clip_fts, rowid, content, preview, tags, rich_content) VALUES('delete', old.id, old.content, old.preview, old.tags, COALESCE(old.rich_content, ''));
+                END;
+
+                DROP TRIGGER IF EXISTS clip_fts_update;
+                CREATE TRIGGER clip_fts_update AFTER UPDATE ON clipboard_history BEGIN
+                    INSERT INTO clip_fts(clip_fts, rowid, content, preview, tags, rich_content) VALUES('delete', old.id, old.content, old.preview, old.tags, COALESCE(old.rich_content, ''));
+                    INSERT INTO clip_fts(rowid, content, preview, tags, rich_content) VALUES (new.id, new.content, new.preview, new.tags, COALESCE(new.rich_content, ''));
+                END;
+                ",
+            )?;
+            Ok(())
+        })();
+        if let Err(err) = m12 {
+            let _ = conn.execute("ROLLBACK", []);
+            return Err(err);
+        }
+        conn.execute("COMMIT", [])?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (12)", [])?;
+    }
+
     Ok(())
 }
 

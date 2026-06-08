@@ -1,22 +1,26 @@
 import { useState } from 'react';
-import { Braces, FileText, Camera, Check, Clipboard } from 'lucide-react';
+import { Braces, FileText, Camera, Check, Clipboard, Type, Copy } from 'lucide-react';
 import type { ClipboardEntry } from '../../types';
 import { copyContentAsImage } from '../../utils/copyAsImage';
+import * as api from '../../hooks/useApi';
 
 function isJsonContent(content: string): boolean {
   try { JSON.parse(content); return true; } catch { return false; }
 }
 
-export function QuickActions({ entry, content, formatted, onToggleFormat, onCopyAsText, onCopyPath }: {
+export function QuickActions({ entry, content, formatted, onToggleFormat, onCopyAsText, onCopyPath, onUpdateEntry }: {
   entry: ClipboardEntry;
   content: string;
   formatted: boolean;
   onToggleFormat: () => void;
   onCopyAsText: () => void;
   onCopyPath?: () => void;
+  onUpdateEntry?: (updated: ClipboardEntry) => void;
 }) {
   const [captured, setCaptured] = useState(false);
   const [pathCopied, setPathCopied] = useState(false);
+  const [ocrLoading, setOcrLoading] = useState(false);
+  const [textCopied, setTextCopied] = useState(false);
   const actions: { icon: React.ReactNode; label: string; onClick: () => void }[] = [];
 
   if (entry.content_type === 'code' && isJsonContent(content)) {
@@ -64,6 +68,38 @@ export function QuickActions({ entry, content, formatted, onToggleFormat, onCopy
         }
       },
     });
+  }
+
+  // OCR actions for image entries
+  if (entry.content_type === 'image') {
+    if (!entry.rich_content) {
+      actions.push({
+        icon: <Type size={11} />,
+        label: ocrLoading ? '识别中...' : '识别文字',
+        onClick: async () => {
+          if (ocrLoading) return;
+          setOcrLoading(true);
+          try {
+            const text = await api.ocrExtractText(entry.id);
+            if (text && onUpdateEntry) {
+              onUpdateEntry({ ...entry, rich_content: text });
+            }
+          } finally {
+            setOcrLoading(false);
+          }
+        },
+      });
+    } else {
+      actions.push({
+        icon: textCopied ? <Check size={11} /> : <Copy size={11} />,
+        label: textCopied ? 'Copied' : '复制文字',
+        onClick: async () => {
+          await api.setClipboardContent(entry.rich_content!);
+          setTextCopied(true);
+          setTimeout(() => setTextCopied(false), 1500);
+        },
+      });
+    }
   }
 
   if (actions.length === 0) return null;

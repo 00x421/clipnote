@@ -24,9 +24,10 @@ interface ClipboardListProps {
   onDoubleClick?: (id: number) => void;
   endReached?: () => void;
   maskOptions?: MaskOptions;
+  onUpdateEntry?: (entry: ClipboardEntry) => void;
 }
 
-export default function ClipboardList({ items, selectedIds, focusedIndex, virtuosoRef, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onOpen, onDoubleClick, endReached, maskOptions }: ClipboardListProps) {
+export default function ClipboardList({ items, selectedIds, focusedIndex, virtuosoRef, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onOpen, onDoubleClick, endReached, maskOptions, onUpdateEntry }: ClipboardListProps) {
   const [revealedIds, setRevealedIds] = useState<Set<number>>(new Set());
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [expandedDetail, setExpandedDetail] = useState<ClipboardEntry | null>(null);
@@ -213,6 +214,10 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
                 onImageLoad={(w, h) => setImageDims({ w, h })}
                 onToggleFormat={() => setFormatted(f => !f)}
                 onPrefetch={() => prefetchDetail(entry.id)}
+                onUpdateEntry={(updated) => {
+                  if (expandedId === updated.id) setExpandedDetail(updated);
+                  onUpdateEntry?.(updated);
+                }}
               />
             );
           }}

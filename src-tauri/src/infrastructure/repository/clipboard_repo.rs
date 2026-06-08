@@ -429,7 +429,7 @@ impl ClipboardRepo {
         let pattern = format!("%{}%", query);
 
         let mut conditions = vec![
-            "(cl.content LIKE ?1 OR cl.preview LIKE ?1 OR cl.tags LIKE ?1)".to_string(),
+            "(cl.content LIKE ?1 OR cl.preview LIKE ?1 OR cl.tags LIKE ?1 OR COALESCE(cl.rich_content, '') LIKE ?1)".to_string(),
         ];
         let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(pattern)];
         let mut idx = 2;
