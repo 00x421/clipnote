@@ -15,6 +15,7 @@ pub struct PersistedContent {
     pub rich_content: Option<String>,
     pub html_content: Option<String>,
     pub is_sensitive: bool,
+    #[allow(dead_code)]
     pub content_hash: i64,
 }
 
