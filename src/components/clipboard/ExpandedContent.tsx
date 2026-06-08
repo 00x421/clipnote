@@ -59,9 +59,16 @@ export function ExpandedContent({ entry, detail, masked, maskOptions, onImageLoa
     return <UrlPreview url={content} linkTitle={linkTitle} faviconUrl={faviconUrl} />;
   }
   if (isImage && !imgFailed) {
+    const richContent = detail?.rich_content ?? entry.rich_content;
     return (
       <div className="expanded-image">
         <img src={imgSrc} alt="" onLoad={handleImgLoad} onError={() => setImgFailed(true)} />
+        {richContent && (
+          <div className="expanded-ocr-text">
+            <div className="ocr-label">识别文字</div>
+            <div className="ocr-content">{richContent}</div>
+          </div>
+        )}
       </div>
     );
   }

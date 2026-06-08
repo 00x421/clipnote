@@ -164,6 +164,7 @@ pub fn run() {
             commands::clipboard::get_clipboard_detail,
             commands::clipboard::increment_use_count,
             commands::clipboard::cleanup_expired,
+            commands::clipboard::ocr_extract_text,
             // Snippet commands
             commands::snippets::get_snippet_groups,
             commands::snippets::create_snippet_group,

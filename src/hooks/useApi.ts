@@ -370,3 +370,9 @@ export async function cloudSyncDisable(): Promise<void> {
 export async function cloudSyncTriggerNow(): Promise<void> {
   return safeInvoke('cloud_sync_trigger_now');
 }
+
+// OCR
+CMD_LABELS['ocr_extract_text'] = '识别文字';
+export async function ocrExtractText(id: number): Promise<string> {
+  return safeInvoke('ocr_extract_text', { id });
+}

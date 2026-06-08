@@ -22,6 +22,7 @@ export function ClipPreview({ entry, masked, maskOptions }: { entry: ClipboardEn
     return (
       <div className="clip-preview-image">
         <img src={imageSrc} alt="" loading="lazy" onError={() => setImgFailed(true)} />
+        {entry.rich_content && <span className="ocr-badge">T</span>}
       </div>
     );
   }

@@ -8,3 +8,4 @@ pub mod window_tracker;
 pub mod backup;
 pub mod webdav;
 pub mod cloud_sync;
+pub mod ocr;

@@ -114,6 +114,7 @@ export default function ContentRouter({
             onOpen={historyProps.onOpen}
             onDoubleClick={historyProps.onDoubleClick}
             endReached={historyProps.hasActiveFilter ? undefined : historyProps.loadMore}
+            onUpdateEntry={(entry) => dispatch({ type: 'UPDATE_CLIPBOARD_ENTRY', payload: entry })}
           />
         );
       case 'snippets':
