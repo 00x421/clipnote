@@ -351,8 +351,8 @@
 }
 
 .snap-card-type[data-type="file"] {
-  background: rgba(180, 70, 70, 0.06);
-  color: var(--red);
+  background: var(--type-file-bg);
+  color: var(--type-file);
 }
 
 .snap-card-type[data-type="rich_text"] {
@@ -803,17 +803,4 @@
 .snap-h-list .snap-empty {
   width: 100%;
   padding: 24px;
-}
-
-/* ── Dark theme adjustments ─────────────────── */
-.dark .snap-panel {
-  background: rgba(30, 30, 30, 0.88);
-}
-
-.dark .snap-card:hover {
-  box-shadow: var(--shadow-sm);
-}
-
-.dark .snap-card-text.code {
-  background: rgba(0, 0, 0, 0.25);
 }
