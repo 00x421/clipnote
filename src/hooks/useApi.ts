@@ -34,6 +34,8 @@ const CMD_LABELS: Record<string, string> = {
   snap_enter: '进入贴靠',
   snap_collapse: '折叠',
   snap_restore: '恢复窗口',
+  snap_watch_start: '启动边缘监听',
+  snap_watch_stop: '停止边缘监听',
   register_hotkey: '注册快捷键',
   get_all_tags: '加载标签',
   create_tag: '创建标签',
@@ -263,6 +265,14 @@ export async function snapRestore(): Promise<void> {
 
 export async function getScreenInfo(): Promise<{ width: number; height: number }> {
   return safeInvoke('get_screen_info');
+}
+
+export async function snapWatchStart(edge: string = 'right'): Promise<void> {
+  return safeInvoke('snap_watch_start', { edge });
+}
+
+export async function snapWatchStop(): Promise<void> {
+  return safeInvoke('snap_watch_stop');
 }
 
 // 快捷键

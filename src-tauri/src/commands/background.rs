@@ -15,7 +15,7 @@ pub fn pick_background_image(state: tauri::State<'_, AppState>) -> Result<Option
                 .args([
                     "-NoProfile",
                     "-Command",
-                    "Add-Type -AssemblyName System.Windows.Forms; $ofd = New-Object System.Windows.Forms.OpenFileDialog; $ofd.Title = '选择背景图片'; $ofd.Filter = '图片文件|*.jpg;*.jpeg;*.png;*.webp'; $ofd.Multiselect = $false; if ($ofd.ShowDialog() -eq 'OK') { $ofd.FileName } else { '' }",
+                    "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $ofd = New-Object System.Windows.Forms.OpenFileDialog; $ofd.Title = '选择背景图片'; $ofd.Filter = '图片文件|*.jpg;*.jpeg;*.png;*.webp'; $ofd.Multiselect = $false; if ($ofd.ShowDialog() -eq 'OK') { $ofd.FileName } else { '' }",
                 ])
                 .output()
                 .map_err(|e| e.to_string())?;
@@ -41,11 +41,22 @@ pub fn pick_background_image(state: tauri::State<'_, AppState>) -> Result<Option
         None => return Ok(None), // user cancelled
     };
 
-    // Determine extension
-    let ext = src_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("png");
+    // Determine actual format from file header to avoid MIME mismatch
+    let ext = {
+        let mut buf = [0u8; 8];
+        if let Ok(mut f) = std::fs::File::open(&src_path) {
+            let _ = std::io::Read::read_exact(&mut f, &mut buf);
+        }
+        if buf[..4] == [0x89, 0x50, 0x4E, 0x47] {
+            "png"
+        } else if buf[..3] == [0xFF, 0xD8, 0xFF] {
+            "jpg"
+        } else if buf[..4] == [0x52, 0x49, 0x46, 0x46] {
+            "webp"
+        } else {
+            src_path.extension().and_then(|e| e.to_str()).unwrap_or("png")
+        }
+    };
 
     // Clean up old background files
     if let Ok(entries) = std::fs::read_dir(&data_dir) {

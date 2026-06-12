@@ -3,9 +3,14 @@ use tauri::Manager;
 #[cfg(target_os = "windows")]
 use windows::Win32::Foundation::HWND;
 #[cfg(target_os = "windows")]
-use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, SetWindowLongPtrW, WINDOW_LONG_PTR_INDEX};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowLongPtrW, SetWindowLongPtrW, SetLayeredWindowAttributes, WINDOW_LONG_PTR_INDEX,
+    LWA_ALPHA,
+};
 #[cfg(target_os = "windows")]
 const WS_EX_NOACTIVATE: isize = 0x0800_0000;
+#[cfg(target_os = "windows")]
+const WS_EX_LAYERED: isize = 0x0008_0000;
 
 #[cfg(target_os = "windows")]
 fn set_no_activate(hwnd: HWND, on: bool) {
@@ -18,6 +23,21 @@ fn set_no_activate(hwnd: HWND, on: bool) {
             style & !WS_EX_NOACTIVATE
         };
         SetWindowLongPtrW(hwnd, index, new_style);
+    }
+}
+
+/// Make the window fully transparent (alpha=0) for invisible pill mode
+#[cfg(target_os = "windows")]
+fn set_window_alpha(hwnd: HWND, alpha: u8) {
+    unsafe {
+        let index = WINDOW_LONG_PTR_INDEX(-20);
+        let style = GetWindowLongPtrW(hwnd, index);
+        if alpha < 255 {
+            SetWindowLongPtrW(hwnd, index, style | WS_EX_LAYERED);
+        } else {
+            SetWindowLongPtrW(hwnd, index, style & !WS_EX_LAYERED);
+        }
+        let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), alpha, LWA_ALPHA);
     }
 }
 
@@ -35,7 +55,7 @@ fn get_work_area(window: &tauri::WebviewWindow) -> Result<(f64, f64, f64, f64), 
 
 /// Compute snap panel geometry: (x, y, width, height)
 fn snap_geometry(edge: &str, wa_x: f64, wa_y: f64, wa_w: f64, wa_h: f64) -> (f64, f64, f64, f64) {
-    let overlap = 4.0_f64; // extend past screen edges to hide window borders
+    let overlap = 12.0_f64; // extend past screen edges to hide Win11 rounded corners
     match edge {
         "bottom" => {
             let h = 200.0_f64;
@@ -43,12 +63,12 @@ fn snap_geometry(edge: &str, wa_x: f64, wa_y: f64, wa_w: f64, wa_h: f64) -> (f64
         }
         "top" => {
             let h = 200.0_f64;
-            (wa_x - overlap, wa_y, wa_w + overlap * 2.0, h)
+            (wa_x - overlap, wa_y - overlap, wa_w + overlap * 2.0, h + overlap)
         }
         _ => {
             // "right" (default)
             let w = 360.0_f64;
-            (wa_x + wa_w - w, wa_y, w, wa_h)
+            (wa_x + wa_w - w, wa_y - overlap, w + overlap, wa_h + overlap * 2.0)
         }
     }
 }
@@ -56,19 +76,19 @@ fn snap_geometry(edge: &str, wa_x: f64, wa_y: f64, wa_w: f64, wa_h: f64) -> (f64
 /// Compute collapse pill geometry: (x, y, width, height)
 fn pill_geometry(edge: &str, wa_x: f64, wa_y: f64, wa_w: f64, wa_h: f64) -> (f64, f64, f64, f64) {
     let overlap = 4.0_f64;
+    let pill_w = 2.0_f64;
     match edge {
         "bottom" => {
-            // Left-edge pill, lower portion
-            let pill_h = 60.0_f64;
-            (wa_x - overlap, wa_y + wa_h - pill_h, 12.0, pill_h)
+            // Bottom-edge pill, full width
+            (wa_x - overlap, wa_y + wa_h - pill_w, wa_w + overlap * 2.0, pill_w)
         }
         "top" => {
             // Top-edge pill, full width
-            (wa_x - overlap, wa_y, wa_w + overlap * 2.0, 4.0)
+            (wa_x - overlap, wa_y, wa_w + overlap * 2.0, pill_w)
         }
         _ => {
             // "right" (default)
-            (wa_x + wa_w - 12.0, wa_y, 12.0, wa_h)
+            (wa_x + wa_w - pill_w, wa_y, pill_w, wa_h)
         }
     }
 }
@@ -110,6 +130,7 @@ pub fn snap_enter(app: tauri::AppHandle, edge: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     if let Ok(hwnd) = window.hwnd() {
         set_no_activate(HWND(hwnd.0), false);
+        set_window_alpha(HWND(hwnd.0), 255);
     }
 
     Ok(())
@@ -131,6 +152,7 @@ pub fn snap_collapse(app: tauri::AppHandle, edge: String) -> Result<(), String> 
     #[cfg(target_os = "windows")]
     if let Ok(hwnd) = window.hwnd() {
         set_no_activate(HWND(hwnd.0), true);
+        set_window_alpha(HWND(hwnd.0), 0);
     }
 
     Ok(())
@@ -157,6 +179,7 @@ pub fn snap_restore(app: tauri::AppHandle) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     if let Ok(hwnd) = window.hwnd() {
         set_no_activate(HWND(hwnd.0), false);
+        set_window_alpha(HWND(hwnd.0), 255);
     }
 
     Ok(())
@@ -167,4 +190,16 @@ pub fn get_screen_info(app: tauri::AppHandle) -> Result<serde_json::Value, Strin
     let window = app.get_webview_window("main").ok_or("No main window")?;
     let (x, y, w, h) = get_work_area(&window)?;
     Ok(serde_json::json!({ "x": x, "y": y, "width": w, "height": h }))
+}
+
+#[tauri::command]
+pub fn snap_watch_start(app: tauri::AppHandle, edge: String) -> Result<(), String> {
+    crate::services::edge_watcher::start_edge_watcher(app, edge);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn snap_watch_stop() -> Result<(), String> {
+    crate::services::edge_watcher::stop_edge_watcher();
+    Ok(())
 }

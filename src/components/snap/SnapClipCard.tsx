@@ -47,6 +47,7 @@ export const SnapClipCard = memo(function SnapClipCard({
   const [showUrlPreview, setShowUrlPreview] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
+  const [imgPreview, setImgPreview] = useState(false);
 
   const maskedText = formatSensitivePreview(item.preview || item.content, item.content_type);
   const realText = item.preview || item.content;
@@ -68,8 +69,13 @@ export const SnapClipCard = memo(function SnapClipCard({
   const renderContent = () => {
     if (isImage && !(shouldMask && !revealed) && !imgFailed) {
       return (
-        <div className="snap-card-image">
+        <div className="snap-card-image" onMouseEnter={() => setImgPreview(true)}>
           <img src={imageSrc} alt="" onError={() => setImgFailed(true)} />
+          {imgPreview && (
+            <div className="snap-card-image-preview" onClick={e => { e.stopPropagation(); setImgPreview(false); }} onMouseLeave={() => setImgPreview(false)}>
+              <img src={imageSrc} alt="" />
+            </div>
+          )}
         </div>
       );
     }
@@ -176,7 +182,9 @@ export const SnapClipCard = memo(function SnapClipCard({
         </div>
       </div>
 
-      {renderContent()}
+      <div className="snap-card-body">
+        {renderContent()}
+      </div>
 
       <div className="snap-card-footer">
         <span className="snap-card-type" data-type={item.content_type}>
