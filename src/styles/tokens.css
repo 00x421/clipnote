@@ -57,6 +57,8 @@
   --type-color-bg: rgba(170,60,110,0.08);
   --type-email-bg: rgba(60,110,150,0.08);
   --type-phone-bg: rgba(34,197,94,0.08);
+  --type-file: #c4504a;
+  --type-file-bg: rgba(180, 70, 70, 0.08);
   --toast-bg: rgba(44,44,44,0.92);
   --toast-text: #fff;
 }
@@ -100,15 +102,17 @@
   --type-color: #d06090;
   --type-email: #5a9ec8;
   --type-phone: #4ade80;
-  --type-text-bg: rgba(84,97,120,0.08);
-  --type-code-bg: rgba(100,80,140,0.08);
-  --type-image-bg: rgba(160,110,60,0.08);
-  --type-rich-text-bg: rgba(70,130,90,0.08);
-  --type-video-bg: rgba(160,80,40,0.08);
-  --type-audio-bg: rgba(120,70,150,0.08);
-  --type-color-bg: rgba(170,60,110,0.08);
-  --type-email-bg: rgba(60,110,150,0.08);
-  --type-phone-bg: rgba(34,197,94,0.08);
+  --type-text-bg: rgba(84,97,120,0.15);
+  --type-code-bg: rgba(100,80,140,0.15);
+  --type-image-bg: rgba(160,110,60,0.15);
+  --type-rich-text-bg: rgba(70,130,90,0.15);
+  --type-video-bg: rgba(160,80,40,0.15);
+  --type-audio-bg: rgba(120,70,150,0.15);
+  --type-color-bg: rgba(170,60,110,0.15);
+  --type-email-bg: rgba(60,110,150,0.15);
+  --type-phone-bg: rgba(34,197,94,0.15);
+  --type-file: #e06058;
+  --type-file-bg: rgba(180, 70, 70, 0.15);
   --toast-bg: rgba(44,44,44,0.92);
   --toast-text: #fff;
 }
