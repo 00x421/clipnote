@@ -217,6 +217,8 @@ pub fn run() {
             commands::snap::snap_collapse,
             commands::snap::snap_restore,
             commands::snap::get_screen_info,
+            commands::snap::snap_watch_start,
+            commands::snap::snap_watch_stop,
             // Hotkey commands
             commands::hotkey::register_hotkey,
             commands::hotkey::test_hotkey_available,

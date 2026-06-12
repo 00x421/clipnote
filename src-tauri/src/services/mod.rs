@@ -9,3 +9,4 @@ pub mod backup;
 pub mod webdav;
 pub mod cloud_sync;
 pub mod ocr;
+pub mod edge_watcher;

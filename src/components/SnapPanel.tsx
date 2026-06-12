@@ -12,7 +12,6 @@ interface SnapPanelProps {
   onTogglePin: (id: number, pinned: boolean) => void;
   onDelete: (id: number) => void;
   onCollapse: () => void;
-  onExpand: () => void;
   onExitSnap: () => void;
   collapsed: boolean;
   edge: 'right' | 'bottom' | 'top';
@@ -20,7 +19,7 @@ interface SnapPanelProps {
 
 export default function SnapPanel({
   items, onCopy, onPaste, onTogglePin, onDelete,
-  onCollapse, onExpand, onExitSnap, collapsed, edge,
+  onCollapse, onExitSnap, collapsed, edge,
 }: SnapPanelProps) {
   const isHorizontal = edge === 'bottom' || edge === 'top';
   const [searchQuery, setSearchQuery] = useState('');
@@ -179,10 +178,6 @@ export default function SnapPanel({
     return () => el.removeEventListener('wheel', handler);
   }, [isHorizontal]);
 
-  const handleRootMouseEnter = useCallback(() => {
-    if (collapsed) onExpand();
-  }, [collapsed, onExpand]);
-
   const renderFilters = (compact = false) => (
     <>
       {(compact ? ALL_FILTERS : PRIMARY_FILTERS).map(f => (
@@ -212,11 +207,9 @@ export default function SnapPanel({
         className={`snap-panel snap-panel-h${collapsed ? ' snap-collapsed' : ''}`}
         data-edge={edge}
         onMouseLeave={handleMouseLeave}
-        onMouseEnter={handleRootMouseEnter}
       >
         <div className="snap-h-toolbar">
           <div className="snap-title-group">
-            <div className="snap-title-dot" />
             <span className="snap-title">ClipNote</span>
             <span className="snap-title-count">{filteredItems.length}</span>
           </div>
@@ -282,11 +275,9 @@ export default function SnapPanel({
       className={`snap-panel${collapsed ? ' snap-collapsed' : ''}`}
       data-edge="right"
       onMouseLeave={handleMouseLeave}
-      onMouseEnter={handleRootMouseEnter}
     >
       <div className="snap-header">
         <div className="snap-title-group">
-          <div className="snap-title-dot" />
           <span className="snap-title">ClipNote</span>
           <span className="snap-title-count">{filteredItems.length}</span>
         </div>

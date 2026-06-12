@@ -34,7 +34,7 @@ function AppContent() {
 
   const history = useHistoryView({ actions, windowPinned });
 
-  const { windowMode, enterSnap, collapseToPill, expandFromPill, exitSnap } = useSnapMode({
+  const { windowMode, enterSnap, collapseToPill, exitSnap } = useSnapMode({
     windowPinned, setWindowPinned, dispatch,
   });
 
@@ -58,7 +58,6 @@ function AppContent() {
           onTogglePin={actions.togglePin}
           onDelete={history.handleDeleteClipboard}
           onCollapse={collapseToPill}
-          onExpand={expandFromPill}
           onExitSnap={exitSnap}
           collapsed={windowMode === 'pill'}
           edge={state.settings.snap_edge as 'right' | 'bottom' | 'top'}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import { useSnapShortcut } from './useSnapShortcut';
 import { useAppState } from '../store/AppContext';
 import type { AppAction } from '../store/AppContext';
@@ -66,6 +67,22 @@ export function useSnapMode({ windowPinned, setWindowPinned, dispatch }: UseSnap
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, [windowMode, collapseToPill]);
+
+  // Edge watcher: poll cursor position in pill mode, expand on hover near edge
+  useEffect(() => {
+    if (windowMode !== 'pill') return;
+
+    api.snapWatchStart(edge);
+
+    const unlisten = listen('snap-edge-hover', () => {
+      expandFromPill();
+    });
+
+    return () => {
+      api.snapWatchStop();
+      unlisten.then(fn => fn());
+    };
+  }, [windowMode, edge, expandFromPill]);
 
   return { windowMode, enterSnap, collapseToPill, expandFromPill, exitSnap };
 }
