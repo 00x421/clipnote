@@ -161,6 +161,10 @@ export async function deleteSnippetGroup(id: number): Promise<void> {
   return safeInvoke('delete_snippet_group', { id });
 }
 
+export async function reorderSnippetGroups(ids: number[]): Promise<void> {
+  return safeInvoke('reorder_snippet_groups', { ids });
+}
+
 export async function renameSnippetGroup(id: number, name: string): Promise<void> {
   return safeInvoke('rename_snippet_group', { id, name });
 }
@@ -171,6 +175,10 @@ export async function getSnippets(groupId?: number): Promise<Snippet[]> {
 
 export async function createSnippet(groupId: number, content: string, title: string): Promise<number> {
   return safeInvoke('create_snippet', { groupId, content, title });
+}
+
+export async function updateSnippet(id: number, content: string, title: string): Promise<void> {
+  return safeInvoke('update_snippet', { id, content, title });
 }
 
 export async function deleteSnippet(id: number): Promise<void> {

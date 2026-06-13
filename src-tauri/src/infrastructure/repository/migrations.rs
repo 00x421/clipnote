@@ -1,4 +1,5 @@
 use rusqlite::{params, Result};
+use log::info;
 
 pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
     conn.execute(
@@ -391,6 +392,91 @@ pub fn seed_default_settings(conn: &rusqlite::Connection) -> Result<()> {
             [key, value],
         )?;
     }
+
+    Ok(())
+}
+
+pub fn seed_default_snippets(conn: &rusqlite::Connection) -> Result<()> {
+    // Only seed for fresh installs (no existing groups)
+    let group_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM snippet_groups",
+        [],
+        |row| row.get(0),
+    )?;
+    if group_count > 0 {
+        return Ok(());
+    }
+
+    let now = chrono::Utc::now().timestamp_millis();
+
+    conn.execute(
+        "INSERT INTO snippet_groups (name, sort_order, created_at) VALUES (?1, 0, ?2)",
+        rusqlite::params!["ClaudeCode命令", now],
+    )?;
+    let group_id = conn.last_insert_rowid();
+
+    let snippets: &[(&str, &str)] = &[
+        ("启动 Claude Code", "claude"),
+        ("一次性提示（执行后退出）", "claude -p \"你的提示\""),
+        ("继续上次会话", "claude --continue"),
+        ("选择历史会话恢复", "claude --resume"),
+        ("指定模型", "claude --model opus"),
+        ("JSON 输出（脚本集成）", "claude -p \"...\" --output-format json"),
+        ("/help 查看帮助", "/help"),
+        ("/clear 清空当前上下文", "/clear"),
+        ("/compact 压缩历史省 token", "/compact"),
+        ("/init 生成 CLAUDE.md", "/init"),
+        ("/review 代码审查", "/review"),
+        ("/cost 查看 token 消耗", "/cost"),
+        ("/memory 编辑记忆文件", "/memory"),
+        ("/agents 管理 subagents", "/agents"),
+        ("/hooks 配置 hooks", "/hooks"),
+        ("/mcp 管理 MCP servers", "/mcp"),
+        ("/permissions 权限管理", "/permissions"),
+        ("设置主题", "claude config set theme dark"),
+        ("添加 MCP server", "claude mcp add <name>"),
+    ];
+
+    for (i, (title, content)) in snippets.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO snippets (group_id, content, title, sort_order, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![group_id, *content, *title, i as i32, now],
+        )?;
+    }
+    info!("Seeded default ClaudeCode命令 snippet group with {} entries", snippets.len());
+
+    // OpenCode命令 group
+    conn.execute(
+        "INSERT INTO snippet_groups (name, sort_order, created_at) VALUES (?1, 1, ?2)",
+        rusqlite::params!["OpenCode命令", now],
+    )?;
+    let oc_group_id = conn.last_insert_rowid();
+
+    let oc_snippets: &[(&str, &str)] = &[
+        ("启动 OpenCode TUI", "opencode"),
+        ("非交互式运行", "opencode run \"你的提示\""),
+        ("登录 provider", "opencode auth login"),
+        ("列出已认证 providers", "opencode auth list"),
+        ("/help 查看帮助", "/help"),
+        ("/init 生成 AGENTS.md", "/init"),
+        ("/new 新建会话（别名 /clear）", "/new"),
+        ("/compact 压缩历史（别名 /summarize）", "/compact"),
+        ("/undo 撤销上一条", "/undo"),
+        ("/redo 重做", "/redo"),
+        ("/models 列出可用模型", "/models"),
+        ("/theme 切换主题", "/theme"),
+        ("/sessions 历史会话列表", "/sessions"),
+        ("/share 分享会话", "/share"),
+        ("/unshare 取消分享", "/unshare"),
+    ];
+
+    for (i, (title, content)) in oc_snippets.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO snippets (group_id, content, title, sort_order, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![oc_group_id, *content, *title, i as i32, now],
+        )?;
+    }
+    info!("Seeded default OpenCode命令 snippet group with {} entries", oc_snippets.len());
 
     Ok(())
 }

@@ -82,6 +82,19 @@ pub fn rename_snippet_group(state: tauri::State<AppState>, id: i64, name: String
 }
 
 #[tauri::command]
+pub fn reorder_snippet_groups(state: tauri::State<AppState>, ids: Vec<i64>) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    for (i, id) in ids.iter().enumerate() {
+        conn.execute(
+            "UPDATE snippet_groups SET sort_order = ?1 WHERE id = ?2",
+            rusqlite::params![i as i32, id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn get_snippets(
     state: tauri::State<AppState>,
     group_id: Option<i64>,
