@@ -1,5 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { Plus, Copy, Trash2, Pencil, FileText, X } from 'lucide-react';
+import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import { SortableContext, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import { setClipboardContent } from '../hooks/useApi';
 import type { SnippetGroup, Snippet } from '../types';
 
@@ -9,12 +12,86 @@ interface SnippetListProps {
   onCreateGroup: (name: string) => void;
   onDeleteGroup?: (id: number) => void;
   onRenameGroup?: (id: number, name: string) => void;
+  onReorderGroups?: (ids: number[]) => void;
   onCreateSnippet: (groupId: number, content: string, title: string) => void;
+  onUpdateSnippet?: (id: number, content: string, title: string) => void;
   onDeleteSnippet: (id: number) => void;
   onCopy?: () => void;
 }
 
-export default function SnippetList({ groups, snippets, onCreateGroup, onDeleteGroup, onRenameGroup, onCreateSnippet, onDeleteSnippet, onCopy }: SnippetListProps) {
+function SortableGroupItem({
+  group, active, renaming, renameValue, renameRef,
+  onSelect, onRenameStart, onRenameConfirm, onRenameCancel, onRenameChange,
+  onDelete,
+}: {
+  group: SnippetGroup;
+  active: boolean;
+  renaming: boolean;
+  renameValue: string;
+  renameRef: React.RefObject<HTMLInputElement | null>;
+  onSelect: () => void;
+  onRenameStart: () => void;
+  onRenameConfirm: () => void;
+  onRenameCancel: () => void;
+  onRenameChange: (v: string) => void;
+  onDelete?: () => void;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: group.id });
+  const disabled = renaming;
+  return (
+    <div
+      ref={setNodeRef}
+      className={`nav-item group-item ${active ? 'active' : ''} ${isDragging ? 'dragging' : ''}`}
+      style={{
+        fontSize: 13,
+        position: 'relative',
+        transform: CSS.Transform.toString(transform),
+        transition,
+        cursor: isDragging ? 'grabbing' : (disabled ? 'text' : 'grab'),
+        opacity: isDragging ? 0.5 : 1,
+      }}
+      {...(disabled ? {} : attributes)}
+      {...(disabled ? {} : listeners)}
+      role="button"
+      tabIndex={0}
+      onClick={() => { if (!isDragging) onSelect(); }}
+      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(); } }}
+      onDoubleClick={onRenameStart}
+      onContextMenu={e => { e.preventDefault(); onRenameStart(); }}
+    >
+      {renaming ? (
+        <input
+          ref={renameRef}
+          className="win-input"
+          style={{ width: '100%', height: 22, fontSize: 12, padding: '0 6px' }}
+          value={renameValue}
+          onChange={e => onRenameChange(e.target.value)}
+          onBlur={onRenameConfirm}
+          onKeyDown={e => { if (e.key === 'Enter') onRenameConfirm(); if (e.key === 'Escape') onRenameCancel(); }}
+          onClick={e => e.stopPropagation()}
+        />
+      ) : (
+        <>
+          <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 4 }}>
+            <FileText size={14} style={{ flexShrink: 0 }} /> {group.name}
+          </span>
+          <div className="group-actions">
+            <button className="clip-act-btn" title="重命名" onClick={e => { e.stopPropagation(); onRenameStart(); }}>
+              <Pencil size={12} />
+            </button>
+            {onDelete && (
+              <button className="clip-act-btn danger" title="删除" onClick={e => { e.stopPropagation(); onDelete(); }}>
+                <Trash2 size={12} />
+              </button>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+export default function SnippetList({ groups, snippets, onCreateGroup, onDeleteGroup, onRenameGroup, onReorderGroups, onCreateSnippet, onUpdateSnippet, onDeleteSnippet, onCopy }: SnippetListProps) {
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
   const [showAddGroup, setShowAddGroup] = useState(false);
   const [showAddSnippet, setShowAddSnippet] = useState(false);
@@ -24,8 +101,14 @@ export default function SnippetList({ groups, snippets, onCreateGroup, onDeleteG
   const [renamingGroupId, setRenamingGroupId] = useState<number | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const renameRef = useRef<HTMLInputElement>(null);
+  const [editingSnippet, setEditingSnippet] = useState<Snippet | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editContent, setEditContent] = useState('');
 
-  // Auto-select first group & auto-create default group
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+  );
+
   useEffect(() => {
     if (groups.length > 0 && !selectedGroupId) {
       setSelectedGroupId(groups[0].id);
@@ -78,6 +161,32 @@ export default function SnippetList({ groups, snippets, onCreateGroup, onDeleteG
     setRenameValue(group.name);
   };
 
+  const handleEditStart = (snippet: Snippet) => {
+    setEditingSnippet(snippet);
+    setEditTitle(snippet.title || '');
+    setEditContent(snippet.content);
+  };
+
+  const handleEditConfirm = () => {
+    if (editingSnippet && editContent.trim() && onUpdateSnippet) {
+      onUpdateSnippet(editingSnippet.id, editContent.trim(), editTitle.trim());
+    }
+    setEditingSnippet(null);
+  };
+
+  const handleGroupDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id || !onReorderGroups) return;
+    const ids = groups.map(g => g.id);
+    const from = ids.indexOf(active.id as number);
+    const to = ids.indexOf(over.id as number);
+    if (from === -1 || to === -1) return;
+    const next = [...ids];
+    next.splice(from, 1);
+    next.splice(to, 0, active.id as number);
+    onReorderGroups(next);
+  };
+
   return (
     <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
       {/* Group list */}
@@ -88,49 +197,26 @@ export default function SnippetList({ groups, snippets, onCreateGroup, onDeleteG
           </button>
         </div>
         <div style={{ flex: 1, overflowY: 'auto' }}>
-          {groups.map(group => (
-            <div
-              key={group.id}
-              role="button"
-              tabIndex={0}
-              className={`nav-item group-item ${selectedGroupId === group.id ? 'active' : ''}`}
-              style={{ fontSize: 13, position: 'relative' }}
-              onClick={() => { setSelectedGroupId(group.id); setRenamingGroupId(null); }}
-              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedGroupId(group.id); setRenamingGroupId(null); } }}
-              onDoubleClick={() => handleRenameStart(group)}
-              onContextMenu={e => {
-                e.preventDefault();
-                handleRenameStart(group);
-              }}
-            >
-              {renamingGroupId === group.id ? (
-                <input
-                  ref={renameRef}
-                  className="win-input"
-                  style={{ width: '100%', height: 22, fontSize: 12, padding: '0 6px' }}
-                  value={renameValue}
-                  onChange={e => setRenameValue(e.target.value)}
-                  onBlur={handleRenameConfirm}
-                  onKeyDown={e => { if (e.key === 'Enter') handleRenameConfirm(); if (e.key === 'Escape') setRenamingGroupId(null); }}
-                  onClick={e => e.stopPropagation()}
+          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleGroupDragEnd}>
+            <SortableContext items={groups.map(g => g.id)} strategy={verticalListSortingStrategy}>
+              {groups.map(group => (
+                <SortableGroupItem
+                  key={group.id}
+                  group={group}
+                  active={selectedGroupId === group.id}
+                  renaming={renamingGroupId === group.id}
+                  renameValue={renameValue}
+                  renameRef={renameRef}
+                  onSelect={() => { setSelectedGroupId(group.id); setRenamingGroupId(null); }}
+                  onRenameStart={() => handleRenameStart(group)}
+                  onRenameConfirm={handleRenameConfirm}
+                  onRenameCancel={() => setRenamingGroupId(null)}
+                  onRenameChange={setRenameValue}
+                  onDelete={onDeleteGroup ? () => onDeleteGroup(group.id) : undefined}
                 />
-              ) : (
-                <>
-                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 4 }}><FileText size={14} /> {group.name}</span>
-                  <div className="group-actions">
-                    <button className="clip-act-btn" title="重命名" onClick={e => { e.stopPropagation(); handleRenameStart(group); }}>
-                      <Pencil size={12} />
-                    </button>
-                    {onDeleteGroup && (
-                      <button className="clip-act-btn danger" title="删除" onClick={e => { e.stopPropagation(); onDeleteGroup(group.id); }}>
-                        <Trash2 size={12} />
-                      </button>
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
-          ))}
+              ))}
+            </SortableContext>
+          </DndContext>
         </div>
       </div>
 
@@ -151,19 +237,23 @@ export default function SnippetList({ groups, snippets, onCreateGroup, onDeleteG
           ) : (
             filteredSnippets.map(snippet => (
               <div key={snippet.id} className="clip-card" style={{ marginBottom: 6 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <span style={{ fontWeight: 400, fontSize: 13 }}>{snippet.title || '无标题'}</span>
-                  <div style={{ display: 'flex', gap: 4, opacity: 0, transition: 'opacity 0.12s' }}
-                    className="snippet-actions-target">
-                    <button className="clip-act-btn" title="复制" onClick={() => handleCopy(snippet.content)}>
-                      <Copy size={14} />
+                {snippet.title && (
+                  <div style={{ fontSize: 13, color: 'var(--text)', marginBottom: 4 }}>{snippet.title}</div>
+                )}
+                <div className="clip-card-preview" style={{ marginTop: snippet.title ? 0 : 0 }}>{snippet.content}</div>
+                <div className="clip-card-actions">
+                  <button className="clip-act-btn" title="复制" onClick={() => handleCopy(snippet.content)}>
+                    <Copy size={14} />
+                  </button>
+                  {onUpdateSnippet && (
+                    <button className="clip-act-btn" title="编辑" onClick={() => handleEditStart(snippet)}>
+                      <Pencil size={14} />
                     </button>
-                    <button className="clip-act-btn danger" title="删除" onClick={() => onDeleteSnippet(snippet.id)}>
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
+                  )}
+                  <button className="clip-act-btn danger" title="删除" onClick={() => onDeleteSnippet(snippet.id)}>
+                    <Trash2 size={14} />
+                  </button>
                 </div>
-                <div className="clip-card-preview" style={{ marginTop: 4 }}>{snippet.content}</div>
               </div>
             ))
           )}
@@ -210,6 +300,30 @@ export default function SnippetList({ groups, snippets, onCreateGroup, onDeleteG
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
                 <button className="win-btn" onClick={() => setShowAddSnippet(false)}>取消</button>
                 <button className="win-btn accent" onClick={handleAddSnippet}>确定</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Snippet Modal */}
+      {editingSnippet && (
+        <div className="overlay" onClick={() => setEditingSnippet(null)}>
+          <div className="modal" style={{ minWidth: 400 }} onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>编辑短语</h2>
+              <button className="win-btn icon-only" style={{ width: 28, height: 28 }} onClick={() => setEditingSnippet(null)}>
+                <X size={14} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <input className="win-input" style={{ width: '100%', marginBottom: 8 }} placeholder="标题（可选）" value={editTitle}
+                onChange={e => setEditTitle(e.target.value)} />
+              <textarea className="win-input" style={{ width: '100%', minHeight: 100, resize: 'vertical' }} placeholder="内容" value={editContent}
+                onChange={e => setEditContent(e.target.value)} autoFocus />
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+                <button className="win-btn" onClick={() => setEditingSnippet(null)}>取消</button>
+                <button className="win-btn accent" onClick={handleEditConfirm} disabled={!editContent.trim()}>保存</button>
               </div>
             </div>
           </div>

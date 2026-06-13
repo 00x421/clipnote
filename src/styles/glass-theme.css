@@ -170,7 +170,7 @@
   --code-bg: rgba(0,0,0,0.40); --code-header-bg: rgba(0,0,0,0.30);
   --code-btn-bg: rgba(255,255,255,0.10); --code-btn-hover-bg: rgba(255,255,255,0.18);
   --code-scrollbar: rgba(255,255,255,0.15);
-  --g-shell-backdrop: blur(40px) saturate(180%);
+  --g-shell-backdrop: blur(60px) saturate(180%);
   --g-panel-border: rgba(255,255,255,0.14);
   --g-panel-shadow: 0 12px 32px rgba(0,0,0,0.25);
   --g-input-bg: rgba(255,255,255,0.10); --g-input-border: rgba(255,255,255,0.18);
@@ -285,7 +285,7 @@
   --code-bg: rgba(255,255,255,0.60); --code-header-bg: rgba(255,255,255,0.45);
   --code-btn-bg: rgba(0,0,0,0.05); --code-btn-hover-bg: rgba(0,0,0,0.10);
   --code-scrollbar: rgba(0,0,0,0.12);
-  --g-shell-backdrop: blur(40px) saturate(200%);
+  --g-shell-backdrop: blur(60px) saturate(200%);
   --g-panel-border: rgba(255,255,255,0.40);
   --g-panel-shadow: 0 12px 32px rgba(15,23,42,0.10);
   --g-input-bg: rgba(255,255,255,0.42); --g-input-border: rgba(255,255,255,0.35);
@@ -523,7 +523,7 @@
 .app-window[data-has-bg="true"] .sidebar,
 .app-window[data-has-bg="true"] .content-pane,
 .app-window[data-has-bg="true"] .detail-pane {
-  background: rgba(255,255,255,0.48) !important;
+  background: rgba(255,255,255,0.72) !important;
 }
 .dark .app-window[data-has-bg="true"] .titlebar,
 .dark .app-window[data-has-bg="true"] .sidebar,

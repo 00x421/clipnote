@@ -76,6 +76,9 @@ fn init_database() -> Result<(rusqlite::Connection, rusqlite::Connection, std::p
     crate::infrastructure::repository::migrations::seed_default_settings(&conn)
         .map_err(|e| e.to_string())?;
 
+    crate::infrastructure::repository::migrations::seed_default_snippets(&conn)
+        .map_err(|e| e.to_string())?;
+
     // Rebuild FTS index after migrations
     let _ = conn.execute("INSERT INTO clip_fts(clip_fts) VALUES('rebuild')", []);
 
@@ -171,6 +174,7 @@ pub fn run() {
             commands::snippets::create_snippet_group,
             commands::snippets::delete_snippet_group,
             commands::snippets::rename_snippet_group,
+            commands::snippets::reorder_snippet_groups,
             commands::snippets::get_snippets,
             commands::snippets::create_snippet,
             commands::snippets::update_snippet,

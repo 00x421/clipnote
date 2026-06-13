@@ -125,7 +125,9 @@ export default function ContentRouter({
             onCreateGroup={async (name) => { await api.createSnippetGroup(name); await refreshSnippetGroups(); }}
             onDeleteGroup={async (id) => { await api.deleteSnippetGroup(id); await refreshSnippetGroups(); await refreshSnippets(); }}
             onRenameGroup={async (id, name) => { await api.renameSnippetGroup(id, name); await refreshSnippetGroups(); }}
+            onReorderGroups={async (ids) => { await api.reorderSnippetGroups(ids); await refreshSnippetGroups(); }}
             onCreateSnippet={async (groupId, content, title) => { await api.createSnippet(groupId, content, title); await refreshSnippets(); }}
+            onUpdateSnippet={async (id, content, title) => { await api.updateSnippet(id, content, title); await refreshSnippets(); }}
             onDeleteSnippet={async (id) => { await api.deleteSnippet(id); await refreshSnippets(); }}
             onCopy={() => showToast('已复制到剪贴板')}
           />
