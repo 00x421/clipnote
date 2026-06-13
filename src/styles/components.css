@@ -70,6 +70,17 @@
 }
 
 .clip-item .clip-source { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 80px; }
+
+.drag-anchor {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: grab;
+  border-radius: 4px;
+  transition: background 0.12s;
+}
+.drag-anchor:hover { background: var(--surface-active); }
+.drag-anchor:active { cursor: grabbing; }
 .clip-item .clip-dot { opacity: 0.4; }
 .clip-item .clip-time { white-space: nowrap; }
 

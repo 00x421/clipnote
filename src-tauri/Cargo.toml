@@ -35,6 +35,7 @@ zip = "2"
 scraper = "0.22"
 url = "2"
 regex = "1"                                                
+tauri-plugin-drag = "2.1.1"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
