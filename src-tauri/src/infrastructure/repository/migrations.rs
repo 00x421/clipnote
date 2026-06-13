@@ -384,6 +384,7 @@ pub fn seed_default_settings(conn: &rusqlite::Connection) -> Result<()> {
         ("retention_days", "3"),
         ("max_history", "1000"),
         ("deduplicate", "true"),
+        ("enable_top_snap", "true"),
     ];
 
     for (key, value) in defaults {

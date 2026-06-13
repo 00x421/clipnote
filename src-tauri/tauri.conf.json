@@ -23,6 +23,7 @@
         "decorations": false,
         "transparent": true,
         "resizable": true,
+        "maximizable": false,
         "visible": false,
         "focus": true
       }

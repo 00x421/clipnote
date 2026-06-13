@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Power, Radio, Keyboard, Monitor } from 'lucide-react';
+import { Power, Radio, Keyboard, Monitor, Magnet } from 'lucide-react';
 import type { Settings as SettingsType } from '../../types';
 import { HotkeyRecorder } from './HotkeyRecorder';
 
@@ -57,6 +57,22 @@ export function GeneralGroup({ settings, onUpdateSetting, onEnterSnap }: General
           <HotkeyRecorder hotkey={settings.hotkey} onUpdateSetting={onUpdateSetting} onError={setHotkeyError} />
           {hotkeyError && <div className="hotkey-error">{hotkeyError}</div>}
         </div>
+      </div>
+      <div className="setting-row">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span className="setting-row-icon"><Magnet size={14} /></span>
+          <div>
+            <div className="setting-label">拖到屏幕顶部自动吸附</div>
+            <div className="setting-sublabel">窗口拖到屏幕顶部松手后自动贴边</div>
+          </div>
+        </div>
+        <button className={`toggle-switch ${settings.enable_top_snap ? 'on' : 'off'}`}
+          role="switch"
+          aria-checked={settings.enable_top_snap}
+          aria-label="拖到屏幕顶部自动吸附"
+          onClick={() => onUpdateSetting('enable_top_snap', settings.enable_top_snap ? 'false' : 'true')}>
+          <div className="toggle-thumb" />
+        </button>
       </div>
       <div className="setting-row">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
