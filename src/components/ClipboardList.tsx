@@ -9,6 +9,18 @@ import { groupEntries } from '../utils/groupEntries';
 import { SortableClipItem } from './clipboard/SortableClipItem';
 import * as api from '../hooks/useApi';
 
+// Custom sensor that skips activation when pointer starts on .drag-anchor
+class AnchorSkipPointerSensor extends PointerSensor {
+  static activators = PointerSensor.activators.map(a => ({
+    ...a,
+    handler: (event: React.PointerEvent, options: Parameters<typeof a.handler>[1]) => {
+      const target = event.nativeEvent.target as HTMLElement;
+      if (target.closest('.drag-anchor')) return false;
+      return a.handler(event, options);
+    },
+  }));
+}
+
 interface ClipboardListProps {
   items: ClipboardEntry[];
   selectedIds: Set<number>;
@@ -38,7 +50,7 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
   const detailCache = useRef(new Map<number, ClipboardEntry>());
 
   const sensors = useSensors(
-    useSensor(PointerSensor, {
+    useSensor(AnchorSkipPointerSensor, {
       activationConstraint: { distance: 5 },
     }),
   );
@@ -78,7 +90,6 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
     }
   }, [items, expandedId]);
 
-  // Clean up deleted items from sort map
   useEffect(() => {
     if (customSortOrder.size === 0) return;
     const currentIds = new Set(items.map(i => i.id));
@@ -134,7 +145,6 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
     const overItem = items.find(i => i.id === overId);
     if (!activeItem || !overItem) return;
 
-    // Block cross-zone drags
     if (activeItem.is_pinned !== overItem.is_pinned) return;
 
     const zoneItems = listItems

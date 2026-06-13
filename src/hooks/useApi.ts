@@ -386,3 +386,9 @@ CMD_LABELS['ocr_extract_text'] = '识别文字';
 export async function ocrExtractText(id: number): Promise<string> {
   return safeInvoke('ocr_extract_text', { id });
 }
+
+// 拖拽导出
+CMD_LABELS['prepare_drag_file'] = '准备拖拽文件';
+export async function prepareDragFile(content: string, ext: string): Promise<string> {
+  return safeInvoke('prepare_drag_file', { content, ext });
+}

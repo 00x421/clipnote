@@ -222,6 +222,17 @@ pub fn play_sound() -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn prepare_drag_file(content: String, ext: String) -> Result<String, String> {
+    let temp_dir = std::env::temp_dir().join("clipnote_drag");
+    std::fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
+    let ts = chrono::Utc::now().timestamp_millis();
+    let filename = format!("clipnote_{}.{}", ts, ext);
+    let path = temp_dir.join(&filename);
+    std::fs::write(&path, content.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
 pub fn set_clipboard_html(html: String) -> Result<(), String> {
     pipeline::mark_written_hash(calc_hash(&html));
     #[cfg(target_os = "windows")]

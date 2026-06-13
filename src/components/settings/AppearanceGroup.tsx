@@ -74,6 +74,7 @@ export function AppearanceGroup({ settings, onUpdateSetting }: AppearanceGroupPr
           <div>
             <div className="setting-label">背景图</div>
             <div className="setting-sublabel">自定义窗口背景图片</div>
+            <div className="setting-sublabel" style={{ color: 'var(--text-3)', fontSize: 10, marginTop: 2 }}>建议使用深色图片效果更佳</div>
           </div>
         </div>
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>

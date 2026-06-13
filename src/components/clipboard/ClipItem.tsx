@@ -1,7 +1,9 @@
 import { useState, useEffect, memo } from 'react';
 import { Pin, Eye, EyeOff, ClipboardCopy, Trash2, ExternalLink, ChevronDown } from 'lucide-react';
+import { startDrag } from '@crabnebula/tauri-plugin-drag';
 import type { ClipboardEntry } from '../../types';
 import type { MaskOptions } from '../../utils/privacyMask';
+import * as api from '../../hooks/useApi';
 import AppIcon from '../AppIcon';
 import { detectLanguage } from '../CodeBlock';
 import { ClipPreview } from './ClipPreview';
@@ -69,6 +71,36 @@ export const ClipItem = memo(function ClipItem({
     }
   };
 
+  const handleAnchorDragStart = async (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const entryData = expandedDetail ?? entry;
+    const { content_type, content } = entryData;
+
+    try {
+      // File-like types (image/file/video/audio): drag the actual file
+      if (content_type === 'image' || content_type === 'file' || content_type === 'video' || content_type === 'audio') {
+        if (content.startsWith('data:')) {
+          // data: URI image → write to temp file first
+          const b64 = content.split(',')[1] ?? '';
+          const path = await api.prepareDragFile(b64, 'png');
+          await startDrag({ item: [path], icon: path });
+        } else {
+          // Already a local file path
+          await startDrag({ item: [content], icon: content });
+        }
+        return;
+      }
+
+      // Text-like types: write to temp file and drag
+      const ext = content_type === 'code' ? 'txt' : content_type === 'rich_text' ? 'html' : 'txt';
+      const path = await api.prepareDragFile(content, ext);
+      await startDrag({ item: [path], icon: path });
+    } catch (err) {
+      console.warn('Native drag failed:', err);
+    }
+  };
+
   return (
     <div
       role="button"
@@ -83,8 +115,10 @@ export const ClipItem = memo(function ClipItem({
       <div className="clip-meta-bar">
         <div className="clip-meta-left">
           {entry.is_pinned && <Pin size={10} className="pin-indicator" />}
-          <AppIcon app={entry.source_app} size={13} />
-          <span className="clip-source">{getAppShort(entry.source_app)}</span>
+          <span className="drag-anchor" draggable="true" onDragStart={handleAnchorDragStart} title="拖拽到其他应用">
+            <AppIcon app={entry.source_app} size={13} />
+            <span className="clip-source">{getAppShort(entry.source_app)}</span>
+          </span>
           <span className="clip-dot">·</span>
           <span className="clip-time">{formatTime(entry.timestamp)}</span>
         </div>
