@@ -284,7 +284,7 @@ pub fn run() {
             commands::hotkey::init_hotkey(app.handle());
 
             // Run sensitive alignment in background
-            services::sensitive_align::spawn_sensitive_alignment(app_handle);
+            services::sensitive_align::spawn_sensitive_alignment(app_handle.clone());
 
             info!("ClipNote started successfully");
             Ok(())
@@ -295,6 +295,12 @@ pub fn run() {
                 if label == "main" {
                     window.hide().unwrap_or_else(|e| log::warn!("Failed to hide window: {}", e));
                     api.prevent_close();
+                }
+            }
+            if let tauri::WindowEvent::Moved(_) = event {
+                if window.label() == "main" {
+                    use tauri::Manager;
+                    services::top_snap::on_window_moved(window.app_handle().clone());
                 }
             }
         })

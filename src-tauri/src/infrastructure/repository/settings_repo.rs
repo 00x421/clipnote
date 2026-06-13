@@ -47,6 +47,8 @@ pub struct Settings {
     pub cloud_sync_device_name: String,
     #[serde(default = "default_sync_folder")]
     pub cloud_sync_folder: String,
+    #[serde(default = "default_true")]
+    pub enable_top_snap: bool,
 }
 
 fn default_true() -> bool { true }
@@ -84,6 +86,7 @@ impl Default for Settings {
             cloud_sync_images: true,
             cloud_sync_device_name: String::new(),
             cloud_sync_folder: default_sync_folder(),
+            enable_top_snap: true,
         }
     }
 }
@@ -138,6 +141,7 @@ impl SettingsRepo {
                 "cloud_sync_images" => settings.cloud_sync_images = value != "false",
                 "cloud_sync_device_name" => settings.cloud_sync_device_name = value,
                 "cloud_sync_folder" => settings.cloud_sync_folder = value,
+                "enable_top_snap" => settings.enable_top_snap = value == "true",
                 _ => {}
             }
         }
@@ -196,6 +200,7 @@ const VALID_KEYS: &[&str] = &[
     "cloud_sync_images",
     "cloud_sync_device_name",
     "cloud_sync_folder",
+    "enable_top_snap",
 ];
 
 fn validate_setting(key: &str, value: &str) -> Result<(), String> {
@@ -236,7 +241,8 @@ fn validate_setting(key: &str, value: &str) -> Result<(), String> {
             }
         }
         "autostart" | "deduplicate" | "privacy_protection" | "privacy_mask_email_domain"
-        | "sequential_mode" | "clipboard_monitoring" | "cloud_sync_enabled" | "cloud_sync_images" => {
+        | "sequential_mode" | "clipboard_monitoring" | "cloud_sync_enabled" | "cloud_sync_images"
+        | "enable_top_snap" => {
             if value != "true" && value != "false" {
                 return Err(format!("{} must be true or false", key));
             }

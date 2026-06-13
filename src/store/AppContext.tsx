@@ -71,6 +71,7 @@ export const initialState: AppState = {
     cloud_sync_images: true,
     cloud_sync_device_name: '',
     cloud_sync_folder: 'clipnote_sync',
+    enable_top_snap: true,
   },
   searchQuery: '',
   sourceAppFilter: '',
@@ -136,7 +137,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return { ...state, windowMode: action.payload };
     case 'SET_SETTING': {
       const { key, value } = action.payload;
-      const boolKeys = new Set(['autostart', 'deduplicate', 'privacy_protection', 'privacy_mask_email_domain', 'sequential_mode', 'clipboard_monitoring', 'cloud_sync_enabled', 'cloud_sync_images']);
+      const boolKeys = new Set(['autostart', 'deduplicate', 'privacy_protection', 'privacy_mask_email_domain', 'sequential_mode', 'clipboard_monitoring', 'cloud_sync_enabled', 'cloud_sync_images', 'enable_top_snap']);
       const numKeys = new Set(['retention_days', 'max_history', 'surface_opacity', 'privacy_prefix_visible', 'privacy_suffix_visible', 'background_opacity', 'cloud_sync_interval', 'cloud_sync_full_interval']);
       let parsed: string | number | boolean = value;
       if (boolKeys.has(key)) parsed = value === 'true';
