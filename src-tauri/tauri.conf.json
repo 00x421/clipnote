@@ -38,7 +38,13 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
+    "publisher": "ClipNote",
+    "copyright": "© 2026 ClipNote",
+    "category": "Utility",
+    "shortDescription": "剪记 - 本地剪贴板工具",
+    "longDescription": "剪记 ClipNote 是一款本地优先的剪贴板管理器，支持文本/图片/文件历史、快捷短语、隐私遮盖与多设备云同步。",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -49,8 +55,26 @@
     "windows": {
       "webviewInstallMode": {
         "type": "embedBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "compression": "lzma",
+        "languages": ["SimpChinese", "English"],
+        "installerHooks": "nsis/uninstall.nsh"
       }
     }
   },
-  "plugins": {}
+  "plugins": {
+    "updater": {
+      "active": true,
+      "endpoints": [
+        "https://github.com/clipnote/clipnote/releases/latest/download/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQxQkZFQjIyQzNDNENENjIKUldSaXpjVERJdXUvMGJtMnIwekZ4STRKRFRkODFJd1FZQWNxSkV0eWJwazY1SG5raWoxcE8yQTcK",
+      "dialog": false,
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
 }

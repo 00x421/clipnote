@@ -26,6 +26,8 @@
     "core:window:allow-current-monitor",
     "global-shortcut:allow-register",
     "global-shortcut:allow-unregister",
-    "drag:default"
+    "drag:default",
+    "updater:default",
+    "process:default"
   ]
 }
