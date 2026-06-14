@@ -20,3 +20,14 @@ pub fn set_setting(state: tauri::State<AppState>, key: String, value: String) ->
     }
     Ok(())
 }
+
+/// Returns the list of valid privacy category IDs the backend can detect.
+/// Frontend uses this to render the chip selector, so adding a new category
+/// is a single-source-of-truth change in `sensitive_detector.rs`.
+#[tauri::command]
+pub fn get_privacy_category_ids() -> Vec<String> {
+    crate::services::sensitive_detector::PRIVACY_CATEGORY_IDS
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}

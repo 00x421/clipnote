@@ -20,6 +20,17 @@ const DEFAULT_SYNC_FOLDER: &str = "clipnote_sync";
 const BATCH_SIZE: usize = 200;
 const TOMBSTONE_EXPIRY_DAYS: i64 = 7;
 
+/// Settings keys that are allowed to be synced between devices. Applied
+/// symmetrically on upload (filter local keys) and on download (reject
+/// unknown keys from remote) so a buggy or malicious peer cannot pollute
+/// the local settings table.
+const SYNCABLE_SETTINGS_KEYS: &[&str] = &[
+    "theme", "style", "surface_opacity", "hotkey", "autostart",
+    "retention_days", "max_history", "deduplicate",
+    "privacy_prefix_visible", "privacy_suffix_visible", "privacy_categories",
+    "sequential_mode", "clipboard_monitoring", "snap_edge", "custom_sensitive_patterns",
+];
+
 // ── Types ──
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -717,19 +728,13 @@ fn upload_full_snapshot(state: &AppState, info: &WebDavInfo, device_id: &str, sy
         let conn = state.db.lock().map_err(|e| e.to_string())?;
 
         // Collect settings (excluding sync/webdav keys)
-    let syncable_keys = [
-        "theme", "style", "surface_opacity", "hotkey", "autostart",
-        "retention_days", "max_history", "deduplicate",
-        "privacy_prefix_visible", "privacy_suffix_visible", "privacy_categories",
-        "sequential_mode", "clipboard_monitoring", "snap_edge", "custom_sensitive_patterns",
-    ];
     let mut settings_map = HashMap::new();
     let mut stmt = conn.prepare("SELECT key, value FROM settings").map_err(|e| e.to_string())?;
     let rows = stmt.query_map([], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
     }).map_err(|e| e.to_string())?;
     for row in rows.flatten() {
-        if syncable_keys.contains(&row.0.as_str()) {
+        if SYNCABLE_SETTINGS_KEYS.contains(&row.0.as_str()) {
             settings_map.insert(row.0, row.1);
         }
     }
@@ -844,9 +849,15 @@ fn download_full_snapshot(
     let conn = state.db.lock().map_err(|e| e.to_string())?;
 
     for snapshot in &snapshots {
-        // Apply settings
+        // Apply settings — filter through the same allowlist as the upload path
+        // so a malicious or buggy remote cannot land arbitrary keys (or values
+        // for keys we never wrote) into our local settings table.
         if let Some(ref settings) = snapshot.settings {
             for (key, value) in settings {
+                if !SYNCABLE_SETTINGS_KEYS.contains(&key.as_str()) {
+                    warn!("[sync] Skipping unknown setting key from remote: {}", key);
+                    continue;
+                }
                 let _ = conn.execute(
                     "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
                     params![key, value],

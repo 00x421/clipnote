@@ -389,7 +389,15 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
             .ok();
 
         let migrated = match existing_value.as_deref() {
-            Some("true") => all_categories.clone(),
+            // Case-insensitive: accept "true"/"True"/"TRUE" plus common
+            // boolean spellings that could have been written by other tools.
+            Some(v) if v.eq_ignore_ascii_case("true")
+                || v == "1"
+                || v.eq_ignore_ascii_case("yes")
+                || v.eq_ignore_ascii_case("on") =>
+            {
+                all_categories.clone()
+            }
             _ => "[]".to_string(),
         };
 
