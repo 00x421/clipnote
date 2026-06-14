@@ -5,13 +5,11 @@ const MIN_MASKED_CHARS = 4;
 export interface MaskOptions {
   prefixVisible: number;
   suffixVisible: number;
-  maskEmailDomain: boolean;
 }
 
 export const DEFAULT_MASK_OPTIONS: MaskOptions = {
   prefixVisible: 3,
   suffixVisible: 3,
-  maskEmailDomain: false,
 };
 
 function maskMiddleChars(
@@ -77,14 +75,6 @@ export function formatSensitivePreview(
     const domainPart = email.slice(atIndex + 1);
 
     const maskedLocal = maskMiddleChars(localPart, options.prefixVisible, 0);
-    if (options.maskEmailDomain) {
-      const maskedDomain = maskMiddleChars(
-        domainPart,
-        options.prefixVisible,
-        options.suffixVisible,
-      );
-      return `${maskedLocal}@${maskedDomain}`;
-    }
     return `${maskedLocal}@${domainPart}`;
   }
 

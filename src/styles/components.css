@@ -656,3 +656,37 @@
   :root { --sidebar-w: 140px; --detail-w: 280px; }
 }
 
+/* ====== Privacy chip selector ====== */
+.privacy-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-left: 28px;
+}
+
+.privacy-chip {
+  height: 26px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-2);
+  font-family: var(--font);
+  font-size: 11px;
+  font-weight: 400;
+  cursor: pointer;
+  transition: background 0.1s, border-color 0.1s, color 0.1s;
+  white-space: nowrap;
+}
+
+.privacy-chip:hover {
+  background: var(--surface-active);
+  border-color: var(--border-s);
+}
+
+.privacy-chip.active {
+  background: rgba(var(--accent-rgb), 0.15);
+  color: var(--accent);
+  border-color: rgba(var(--accent-rgb), 0.4);
+}
+

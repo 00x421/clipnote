@@ -114,7 +114,7 @@ function AppContent() {
                 virtuosoRef: history.virtuosoRef,
                 onSelect: history.handleSelect,
                 onContextMenu: history.handleContextMenu,
-                maskOptions: { prefixVisible: state.settings.privacy_prefix_visible, suffixVisible: state.settings.privacy_suffix_visible, maskEmailDomain: state.settings.privacy_mask_email_domain },
+                maskOptions: { prefixVisible: state.settings.privacy_prefix_visible, suffixVisible: state.settings.privacy_suffix_visible },
                 onUpdateTags: actions.updateTags,
                 onCopy: actions.copyItem,
                 onTogglePin: actions.togglePin,

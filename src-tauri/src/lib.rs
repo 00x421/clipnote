@@ -272,6 +272,9 @@ pub fn run() {
                     if !settings.custom_sensitive_patterns.is_empty() {
                         global_state::set_custom_sensitive_patterns(&settings.custom_sensitive_patterns);
                     }
+                    if !settings.privacy_categories.is_empty() {
+                        global_state::set_privacy_categories(&settings.privacy_categories);
+                    }
                     if settings.cloud_sync_enabled && !settings.webdav_url.is_empty() {
                         services::cloud_sync::start_sync_loop(app_handle.clone());
                     }

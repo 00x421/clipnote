@@ -15,5 +15,8 @@ pub fn set_setting(state: tauri::State<AppState>, key: String, value: String) ->
     if key == "custom_sensitive_patterns" {
         crate::global_state::set_custom_sensitive_patterns(&value);
     }
+    if key == "privacy_categories" {
+        crate::global_state::set_privacy_categories(&value);
+    }
     Ok(())
 }

@@ -50,3 +50,25 @@ pub fn set_custom_sensitive_patterns(json: &str) {
         *guard = Some(json.to_string());
     }
 }
+
+/// Cached enabled privacy categories (JSON array of category IDs).
+pub static PRIVACY_CATEGORIES: Mutex<Option<String>> = Mutex::new(None);
+
+/// Returns cached privacy categories as a Vec<String>.
+pub fn get_privacy_categories() -> Vec<String> {
+    if let Ok(guard) = PRIVACY_CATEGORIES.lock() {
+        if let Some(ref json) = *guard {
+            if let Ok(cats) = serde_json::from_str::<Vec<String>>(json) {
+                return cats;
+            }
+        }
+    }
+    Vec::new()
+}
+
+/// Updates the cached privacy categories.
+pub fn set_privacy_categories(json: &str) {
+    if let Ok(mut guard) = PRIVACY_CATEGORIES.lock() {
+        *guard = Some(json.to_string());
+    }
+}

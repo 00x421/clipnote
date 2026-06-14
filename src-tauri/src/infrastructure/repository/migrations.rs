@@ -373,6 +373,33 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
         conn.execute("INSERT INTO schema_migrations (version) VALUES (12)", [])?;
     }
 
+    // Migration 13: Migrate privacy_protection boolean to privacy_categories JSON array
+    if current_version < 13 {
+        let all_categories = serde_json::to_string(
+            crate::services::sensitive_detector::PRIVACY_CATEGORY_IDS,
+        )
+        .unwrap_or_else(|_| "[]".to_string());
+
+        let existing_value: Option<String> = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'privacy_protection'",
+                [],
+                |row| row.get(0),
+            )
+            .ok();
+
+        let migrated = match existing_value.as_deref() {
+            Some("true") => all_categories.clone(),
+            _ => "[]".to_string(),
+        };
+
+        conn.execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES ('privacy_categories', ?1)",
+            params![migrated],
+        )?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (13)", [])?;
+    }
+
     Ok(())
 }
 
@@ -385,6 +412,7 @@ pub fn seed_default_settings(conn: &rusqlite::Connection) -> Result<()> {
         ("max_history", "1000"),
         ("deduplicate", "true"),
         ("enable_top_snap", "true"),
+        ("privacy_categories", "[]"),
     ];
 
     for (key, value) in defaults {

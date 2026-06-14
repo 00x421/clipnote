@@ -719,8 +719,8 @@ fn upload_full_snapshot(state: &AppState, info: &WebDavInfo, device_id: &str, sy
         // Collect settings (excluding sync/webdav keys)
     let syncable_keys = [
         "theme", "style", "surface_opacity", "hotkey", "autostart",
-        "retention_days", "max_history", "deduplicate", "privacy_protection",
-        "privacy_prefix_visible", "privacy_suffix_visible", "privacy_mask_email_domain",
+        "retention_days", "max_history", "deduplicate",
+        "privacy_prefix_visible", "privacy_suffix_visible", "privacy_categories",
         "sequential_mode", "clipboard_monitoring", "snap_edge", "custom_sensitive_patterns",
     ];
     let mut settings_map = HashMap::new();

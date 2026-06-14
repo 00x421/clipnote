@@ -16,10 +16,9 @@ pub struct Settings {
     pub deduplicate: bool,
     pub style: String,
     pub surface_opacity: i32,
-    pub privacy_protection: bool,
+    pub privacy_categories: String,
     pub privacy_prefix_visible: i32,
     pub privacy_suffix_visible: i32,
-    pub privacy_mask_email_domain: bool,
     pub sequential_mode: bool,
     pub clipboard_monitoring: bool,
     pub snap_edge: String,
@@ -67,10 +66,9 @@ impl Default for Settings {
             deduplicate: true,
             style: "mica".to_string(),
             surface_opacity: 100,
-            privacy_protection: false,
+            privacy_categories: "[]".to_string(),
             privacy_prefix_visible: 3,
             privacy_suffix_visible: 3,
-            privacy_mask_email_domain: false,
             sequential_mode: false,
             clipboard_monitoring: true,
             snap_edge: "right".to_string(),
@@ -123,10 +121,9 @@ impl SettingsRepo {
                 "deduplicate" => settings.deduplicate = value == "true",
                 "style" => settings.style = value,
                 "surface_opacity" => settings.surface_opacity = value.parse().unwrap_or(50),
-                "privacy_protection" => settings.privacy_protection = value == "true",
+                "privacy_categories" => settings.privacy_categories = value,
                 "privacy_prefix_visible" => settings.privacy_prefix_visible = value.parse().unwrap_or(3),
                 "privacy_suffix_visible" => settings.privacy_suffix_visible = value.parse().unwrap_or(3),
-                "privacy_mask_email_domain" => settings.privacy_mask_email_domain = value == "true",
                 "sequential_mode" => settings.sequential_mode = value == "true",
                 "clipboard_monitoring" => settings.clipboard_monitoring = value == "true",
                 "snap_edge" => settings.snap_edge = value,
@@ -185,6 +182,7 @@ const VALID_KEYS: &[&str] = &[
     "privacy_prefix_visible",
     "privacy_suffix_visible",
     "privacy_mask_email_domain",
+    "privacy_categories",
     "sequential_mode",
     "clipboard_monitoring",
     "snap_edge",
@@ -245,6 +243,18 @@ fn validate_setting(key: &str, value: &str) -> Result<(), String> {
         | "enable_top_snap" => {
             if value != "true" && value != "false" {
                 return Err(format!("{} must be true or false", key));
+            }
+        }
+        "privacy_categories" => {
+            let cats: Vec<String> = serde_json::from_str(value)
+                .map_err(|_| "privacy_categories must be a JSON array of strings")?;
+            if cats.len() > 20 {
+                return Err("privacy_categories 不能超过 20 个".into());
+            }
+            for c in &cats {
+                if !crate::services::sensitive_detector::is_valid_category(c) {
+                    return Err(format!("未知类别 ID: {}", c));
+                }
             }
         }
         "snap_edge" if !["right", "bottom", "top"].contains(&value) => {
