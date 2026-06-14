@@ -690,3 +690,7 @@
   border-color: rgba(var(--accent-rgb), 0.4);
 }
 
+.spin {
+  animation: spin 0.8s linear infinite;
+}
+

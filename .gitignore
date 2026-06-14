@@ -33,3 +33,8 @@ docs/plans/
 # Rust
 src-tauri/target/
 .superpowers/
+
+# Signing secrets
+.env
+.env.local
+src-tauri/.tauri/clipnote-updater.key

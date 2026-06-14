@@ -7,3 +7,4 @@ export { ClipboardGroup } from './ClipboardGroup';
 export { PrivacyGroup } from './PrivacyGroup';
 export { DataManagementGroup } from './DataManagementGroup';
 export { CloudSyncGroup } from './CloudSyncGroup';
+export { AboutGroup } from './AboutGroup';
