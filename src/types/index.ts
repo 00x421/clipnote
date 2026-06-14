@@ -60,10 +60,9 @@ export interface Settings {
   deduplicate: boolean;
   style: string;
   surface_opacity: number;
-  privacy_protection: boolean;
+  privacy_categories: string;
   privacy_prefix_visible: number;
   privacy_suffix_visible: number;
-  privacy_mask_email_domain: boolean;
   sequential_mode: boolean;
   clipboard_monitoring: boolean;
   snap_edge: string;

@@ -25,7 +25,8 @@ fn transform_text(content: &str) -> Option<TransformedContent> {
     let rich_content = super::html::get_clipboard_html();
     let is_sensitive = {
         let patterns = crate::global_state::get_custom_sensitive_patterns();
-        sensitive_detector::detect_sensitive_with_custom(content, &patterns)
+        let cats = crate::global_state::get_privacy_categories();
+        sensitive_detector::detect_sensitive(content, &cats, &patterns)
     };
 
     let final_type = if rich_content.is_some() && content_type == "text" {
@@ -49,6 +50,42 @@ fn transform_text(content: &str) -> Option<TransformedContent> {
         content_hash,
         image_path: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// End-to-end check: `is_sensitive` reflects whatever categories the user
+    /// has enabled in global_state at the moment of transform.
+    #[test]
+    fn is_sensitive_respects_enabled_categories() {
+        let email = "user@example.com";
+        let ip = "192.168.1.1";
+
+        // No categories enabled → nothing flagged.
+        crate::global_state::set_privacy_categories("[]");
+        crate::global_state::set_custom_sensitive_patterns("[]");
+        let t = transform_text(email).unwrap();
+        assert!(!t.is_sensitive, "email should not be sensitive when no categories enabled");
+
+        // Only email enabled → email flagged, IP not.
+        crate::global_state::set_privacy_categories(r#"["email"]"#);
+        let t_email = transform_text(email).unwrap();
+        let t_ip = transform_text(ip).unwrap();
+        assert!(t_email.is_sensitive, "email flagged when email category enabled");
+        assert!(!t_ip.is_sensitive, "IP not flagged when only email enabled");
+
+        // Add ipv4 → both flagged.
+        crate::global_state::set_privacy_categories(r#"["email","ipv4"]"#);
+        let t_email = transform_text(email).unwrap();
+        let t_ip = transform_text(ip).unwrap();
+        assert!(t_email.is_sensitive);
+        assert!(t_ip.is_sensitive);
+
+        // Reset.
+        crate::global_state::set_privacy_categories("[]");
+    }
 }
 
 fn transform_image(rgba: &[u8], width: usize, height: usize) -> Option<TransformedContent> {

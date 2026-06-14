@@ -3,7 +3,6 @@ import {
   formatSensitivePreview,
   isSensitiveEntry,
   DEFAULT_MASK_OPTIONS,
-  type MaskOptions,
 } from '../privacyMask';
 
 // maskMiddleChars is not exported, so we test it through formatSensitivePreview
@@ -39,13 +38,6 @@ describe('formatSensitivePreview', () => {
     const result = formatSensitivePreview('user@example.com', 'text', opt);
     expect(result).toContain('@example.com');
     expect(result).toContain('...');
-  });
-
-  it('handles email with maskEmailDomain=true', () => {
-    const optWithDomain: MaskOptions = { ...opt, maskEmailDomain: true };
-    const result = formatSensitivePreview('user@example.com', 'text', optWithDomain);
-    expect(result).toContain('...');
-    expect(result).toContain('@');
   });
 
   it('returns empty string for empty content', () => {

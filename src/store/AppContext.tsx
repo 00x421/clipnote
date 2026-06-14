@@ -52,10 +52,9 @@ export const initialState: AppState = {
     deduplicate: true,
     style: 'mica',
     surface_opacity: 100,
-    privacy_protection: false,
+    privacy_categories: '[]',
     privacy_prefix_visible: 3,
     privacy_suffix_visible: 3,
-    privacy_mask_email_domain: false,
     sequential_mode: false,
     clipboard_monitoring: true,
     snap_edge: 'right',
@@ -137,11 +136,13 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return { ...state, windowMode: action.payload };
     case 'SET_SETTING': {
       const { key, value } = action.payload;
-      const boolKeys = new Set(['autostart', 'deduplicate', 'privacy_protection', 'privacy_mask_email_domain', 'sequential_mode', 'clipboard_monitoring', 'cloud_sync_enabled', 'cloud_sync_images', 'enable_top_snap']);
+      const boolKeys = new Set(['autostart', 'deduplicate', 'sequential_mode', 'clipboard_monitoring', 'cloud_sync_enabled', 'cloud_sync_images', 'enable_top_snap']);
       const numKeys = new Set(['retention_days', 'max_history', 'surface_opacity', 'privacy_prefix_visible', 'privacy_suffix_visible', 'background_opacity', 'cloud_sync_interval', 'cloud_sync_full_interval']);
+      const jsonKeys = new Set(['custom_sensitive_patterns', 'privacy_categories']);
       let parsed: string | number | boolean = value;
       if (boolKeys.has(key)) parsed = value === 'true';
       else if (numKeys.has(key)) parsed = Number(value) || 0;
+      else if (jsonKeys.has(key)) parsed = value;
       return { ...state, settings: { ...state.settings, [key]: parsed } };
     }
     default:

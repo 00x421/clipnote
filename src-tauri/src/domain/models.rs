@@ -77,6 +77,12 @@ pub fn truncate_content(content: &str, content_type: &str) -> String {
     format!("{}{}", truncated, TRUNCATE_SUFFIX)
 }
 
+#[allow(dead_code)]
+pub fn has_sensitive_tag(tags: &[String]) -> bool {
+    tags.iter()
+        .any(|t| SENSITIVE_TAGS.iter().any(|s| t.eq_ignore_ascii_case(s)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

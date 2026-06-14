@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import { Search, Trash2 } from 'lucide-react';
 import type { TabType, ClipboardEntry, SnippetGroup, Snippet, FileGroup, FileFavorite, Settings } from '../types';
 import type { AppAction } from '../store/AppContext';
+import type { MaskOptions } from '../utils/privacyMask';
 import ClipboardList from './ClipboardList';
 import SnippetList from './SnippetList';
 import FileList from './FileList';
@@ -16,7 +17,7 @@ interface HistoryTabProps {
   virtuosoRef: React.RefObject<any>;
   onSelect: (id: number, e?: React.MouseEvent) => void;
   onContextMenu: (e: React.MouseEvent, id: number) => void;
-  maskOptions: { prefixVisible: number; suffixVisible: number; maskEmailDomain: boolean };
+  maskOptions: MaskOptions;
   onUpdateTags: (id: number, tags: string[]) => void;
   onCopy: (id: number) => void;
   onTogglePin: (id: number, pinned: boolean) => void;
