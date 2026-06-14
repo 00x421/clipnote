@@ -29,7 +29,6 @@ dist-ssr
 docs/superpowers/
 docs/plans/
 .playwright-mcp
-*.png
 
 # Rust
 src-tauri/target/
