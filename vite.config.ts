@@ -13,6 +13,13 @@ export default defineConfig(async () => ({
   },
 
   clearScreen: false,
+
+  // Restrict dep-scan to the actual app entry so vite doesn't try to crawl
+  // cargo-generated HTML under src-tauri/target/doc/ (which references
+  // release-build artifacts that don't resolve).
+  optimizeDeps: {
+    entries: ['index.html'],
+  },
   server: {
     port: 1420,
     strictPort: true,
