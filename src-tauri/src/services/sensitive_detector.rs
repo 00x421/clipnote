@@ -23,6 +23,43 @@ pub const PRIVACY_CATEGORY_IDS: &[&str] = &[
     "custom",
 ];
 
+/// Cache of compiled custom regexes, keyed by the patterns source string.
+/// Regex compilation is expensive; the clipboard pipeline hits detect_sensitive
+/// on every clipboard event, so we recompile only when the patterns change.
+/// Regex::Clone is cheap (Arc-based), so cloning out of the cache is fine.
+static COMPILED_CUSTOM_CACHE: std::sync::Mutex<Option<(String, Vec<regex::Regex>)>> =
+    std::sync::Mutex::new(None);
+
+fn compiled_custom_patterns(custom_patterns: &[String]) -> Vec<regex::Regex> {
+    let key = custom_patterns.join("\x00");
+    if let Some(cached) = {
+        let guard = COMPILED_CUSTOM_CACHE.lock().ok();
+        guard
+            .and_then(|g| g.as_ref().filter(|(k, _)| *k == key).map(|(_, v)| v.clone()))
+    } {
+        return cached;
+    }
+    let compiled: Vec<regex::Regex> = custom_patterns
+        .iter()
+        .filter_map(|p| {
+            match regex::RegexBuilder::new(p)
+                .size_limit(1_000_000)
+                .build()
+            {
+                Ok(re) => Some(re),
+                Err(e) => {
+                    log::warn!("Custom sensitive pattern failed to compile: {} ({})", p, e);
+                    None
+                }
+            }
+        })
+        .collect();
+    if let Ok(mut guard) = COMPILED_CUSTOM_CACHE.lock() {
+        *guard = Some((key, compiled.clone()));
+    }
+    compiled
+}
+
 /// Returns true if `id` is a known category ID.
 pub fn is_valid_category(id: &str) -> bool {
     PRIVACY_CATEGORY_IDS.contains(&id)
@@ -71,19 +108,10 @@ pub fn detect_sensitive(content: &str, enabled: &[String], custom_patterns: &[St
         return true;
     }
     if has("custom") {
-        for pattern in custom_patterns {
-            match regex::RegexBuilder::new(pattern)
-                .size_limit(1_000_000)
-                .build()
-            {
-                Ok(re) => {
-                    if re.is_match(content) {
-                        return true;
-                    }
-                }
-                Err(e) => {
-                    log::warn!("Custom sensitive pattern failed to compile: {} ({})", pattern, e);
-                }
+        let compiled = compiled_custom_patterns(custom_patterns);
+        for re in &compiled {
+            if re.is_match(content) {
+                return true;
             }
         }
     }
@@ -172,7 +200,17 @@ fn is_key_value_form(content: &str) -> bool {
 }
 
 fn is_credit_card(content: &str) -> bool {
-    let digits: String = content.chars().filter(|c| c.is_ascii_digit()).collect();
+    let trimmed = content.trim();
+    // CC numbers are typically just digits with optional spaces/dashes as
+    // separators. Rejecting any other surrounding text avoids false positives
+    // on prose that incidentally contains 13-19 Luhn-valid digits.
+    if !trimmed
+        .chars()
+        .all(|c| c.is_ascii_digit() || c == ' ' || c == '-')
+    {
+        return false;
+    }
+    let digits: String = trimmed.chars().filter(|c| c.is_ascii_digit()).collect();
     if digits.len() >= 13 && digits.len() <= 19 && luhn_check(&digits) {
         return true;
     }
@@ -222,11 +260,21 @@ fn is_intl_phone(s: &str) -> bool {
 }
 
 fn is_landline(s: &str) -> bool {
-    if s.starts_with('0') {
-        let digits_only: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
-        if digits_only.len() >= 10 && digits_only.len() <= 12 {
-            return true;
-        }
+    if !s.starts_with('0') {
+        return false;
+    }
+    // Landlines are digits with optional separators. Rejecting other text
+    // avoids false positives on prose starting with '0' that incidentally
+    // contains 10-12 digits.
+    if !s
+        .chars()
+        .all(|c| c.is_ascii_digit() || c == ' ' || c == '-')
+    {
+        return false;
+    }
+    let digits_only: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits_only.len() >= 10 && digits_only.len() <= 12 {
+        return true;
     }
     false
 }
@@ -299,13 +347,21 @@ fn is_password_like(s: &str) -> bool {
     let has_upper = s.chars().any(|c| c.is_ascii_uppercase());
     let has_lower = s.chars().any(|c| c.is_ascii_lowercase());
     let has_digit = s.chars().any(|c| c.is_ascii_digit());
-    let has_special = s.chars().any(|c| !c.is_ascii_alphanumeric());
+    // Only count "password-style" symbols — chars common in passwords but
+    // rare in code identifiers, version strings, paths, URLs. We deliberately
+    // EXCLUDE `_`, `-`, `.`, `/`, `:`, `,`, `#`, `;` because they appear in
+    // tokens like "mimo-2.5pro", "node_modules/react", "v1.2.3", etc.
+    const PASSWORD_SYMBOLS: &[char] = &[
+        '@', '!', '$', '%', '^', '&', '*', '(', ')', '+', '=',
+        '{', '}', '[', ']', '|', '\\', '"', '\'', '<', '>', '?', '~', '`',
+    ];
+    let has_password_symbol = s.chars().any(|c| PASSWORD_SYMBOLS.contains(&c));
 
-    let classes = [has_upper, has_lower, has_digit, has_special]
+    let classes = [has_upper, has_lower, has_digit, has_password_symbol]
         .iter()
         .filter(|&&x| x)
         .count();
-    classes >= 3
+    classes >= 3 && has_password_symbol
 }
 
 #[cfg(test)]
@@ -565,5 +621,68 @@ mod tests {
         assert!(!is_password_like("Hello World"));
         assert!(!is_password_like("abc"));
         assert!(!is_password_like("This is a normal sentence with mixed case"));
+    }
+
+    #[test]
+    fn code_identifiers_not_flagged() {
+        // CamelCase + digit, no punctuation — common code identifier.
+        assert!(!is_password_like("HelloWorld123"));
+        assert!(!is_password_like("MyClassName456"));
+        // Underscore alone is not enough (snake_case identifier).
+        assert!(!is_password_like("my_var_name_123"));
+        // Hyphen alone is not enough (kebab-case identifier).
+        assert!(!is_password_like("fs-ticket-456"));
+        // Dot is NOT a password symbol — version/model strings like
+        // "mimo-2.5pro" or "node-18.0.0" should not be flagged.
+        assert!(!is_password_like("mimo-2.5pro"));
+        assert!(!is_password_like("v1.2.3-rc"));
+        // Slash is NOT a password symbol — paths and module specifiers.
+        assert!(!is_password_like("node_modules/react"));
+        assert!(!is_password_like("src/lib/v2/util"));
+    }
+
+    #[test]
+    fn credit_card_rejects_prose_with_digits() {
+        let cc_only = vec!["credit_card".to_string()];
+        // Valid Luhn but wrapped in prose — should NOT match.
+        assert!(!detect_sensitive(
+            "Order #4111-1111-1111-1111 shipped",
+            &cc_only,
+            &[],
+        ));
+        assert!(!detect_sensitive(
+            "Ref: 4992739871362541 confirmed",
+            &cc_only,
+            &[],
+        ));
+        // Pure CC with separators — should match.
+        assert!(detect_sensitive("4111-1111-1111-1111", &cc_only, &[]));
+        assert!(detect_sensitive("4111 1111 1111 1111", &cc_only, &[]));
+    }
+
+    #[test]
+    fn landline_rejects_prose_starting_with_zero() {
+        let land_only = vec!["landline".to_string()];
+        // Prose starting with '0' containing 10-12 digits — should NOT match.
+        assert!(!detect_sensitive(
+            "0 failed retries: 02187654321 found",
+            &land_only,
+            &[],
+        ));
+        // Pure landline with separators — should match.
+        assert!(detect_sensitive("010-87654321", &land_only, &[]));
+    }
+
+    #[test]
+    fn custom_patterns_are_cached() {
+        // Twice in a row — cache should be hit on second call (no recompile).
+        let enabled = vec!["custom".to_string()];
+        let patterns = vec!["CACHE-TEST-\\d+".to_string()];
+        assert!(detect_sensitive("CACHE-TEST-42", &enabled, &patterns));
+        assert!(detect_sensitive("CACHE-TEST-99", &enabled, &patterns));
+        // Different patterns invalidate cache and recompile.
+        let patterns2 = vec!["OTHER-\\d+".to_string()];
+        assert!(!detect_sensitive("CACHE-TEST-42", &enabled, &patterns2));
+        assert!(detect_sensitive("OTHER-1", &enabled, &patterns2));
     }
 }

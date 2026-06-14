@@ -178,10 +178,8 @@ const VALID_KEYS: &[&str] = &[
     "deduplicate",
     "style",
     "surface_opacity",
-    "privacy_protection",
     "privacy_prefix_visible",
     "privacy_suffix_visible",
-    "privacy_mask_email_domain",
     "privacy_categories",
     "sequential_mode",
     "clipboard_monitoring",
@@ -238,9 +236,8 @@ fn validate_setting(key: &str, value: &str) -> Result<(), String> {
                 return Err(format!("{} must be between 1 and 20", key));
             }
         }
-        "autostart" | "deduplicate" | "privacy_protection" | "privacy_mask_email_domain"
-        | "sequential_mode" | "clipboard_monitoring" | "cloud_sync_enabled" | "cloud_sync_images"
-        | "enable_top_snap" => {
+        "autostart" | "deduplicate" | "sequential_mode" | "clipboard_monitoring"
+        | "cloud_sync_enabled" | "cloud_sync_images" | "enable_top_snap" => {
             if value != "true" && value != "false" {
                 return Err(format!("{} must be true or false", key));
             }
@@ -361,11 +358,21 @@ mod tests {
 
     #[test]
     fn validate_boolean_settings() {
-        for key in &["autostart", "deduplicate", "privacy_protection", "clipboard_monitoring"] {
+        for key in &["autostart", "deduplicate", "clipboard_monitoring"] {
             assert!(validate_setting(key, "true").is_ok());
             assert!(validate_setting(key, "false").is_ok());
             assert!(validate_setting(key, "yes").is_err());
         }
+    }
+
+    #[test]
+    fn removed_privacy_keys_no_longer_valid() {
+        // The legacy keys privacy_protection and privacy_mask_email_domain
+        // should be rejected now that the chip-based category model replaced
+        // them — if a remote or stale client tries to write them, we want
+        // validate_setting to refuse.
+        assert!(validate_setting("privacy_protection", "true").is_err());
+        assert!(validate_setting("privacy_mask_email_domain", "true").is_err());
     }
 
     #[test]

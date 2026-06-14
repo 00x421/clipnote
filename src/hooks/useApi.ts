@@ -223,6 +223,10 @@ export async function setSetting(key: string, value: string): Promise<void> {
   return safeInvoke('set_setting', { key, value });
 }
 
+export async function getPrivacyCategoryIds(): Promise<string[]> {
+  return safeInvoke('get_privacy_category_ids');
+}
+
 // 系统
 export async function setClipboardContent(content: string): Promise<void> {
   return safeInvoke('set_clipboard_content', { content });

@@ -1,22 +1,28 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ShieldCheck, Eye } from 'lucide-react';
 import type { Settings as SettingsType } from '../../types';
 import { CustomPatternsRow } from './CustomPatternsRow';
+import { getPrivacyCategoryIds } from '../../hooks/useApi';
 
-const PRIVACY_CATEGORIES: Array<{ id: string; label: string }> = [
-  { id: 'private_key', label: '私钥' },
-  { id: 'api_key', label: 'API Key / Token' },
-  { id: 'key_value', label: '密钥键值对' },
-  { id: 'credit_card', label: '信用卡号' },
-  { id: 'email', label: '邮箱' },
-  { id: 'cn_phone', label: '中国手机号' },
-  { id: 'intl_phone', label: '国际号码' },
-  { id: 'landline', label: '座机' },
-  { id: 'cn_id', label: '身份证' },
-  { id: 'ipv4', label: 'IPv4 地址' },
-  { id: 'password_like', label: '强密码风格' },
-  { id: 'custom', label: '自定义规则' },
-];
+// Display labels for known category IDs. The authoritative ID list comes
+// from the backend (sensitive_detector::PRIVACY_CATEGORY_IDS) — see the
+// useEffect below — so this map only handles i18n/labels. Unknown IDs
+// (added in backend but not yet labeled here) fall back to the raw ID
+// string, making drift immediately visible.
+const PRIVACY_CATEGORY_LABELS: Record<string, string> = {
+  private_key: '私钥',
+  api_key: 'API Key / Token',
+  key_value: '密钥键值对',
+  credit_card: '信用卡号',
+  email: '邮箱',
+  cn_phone: '中国手机号',
+  intl_phone: '国际号码',
+  landline: '座机',
+  cn_id: '身份证',
+  ipv4: 'IPv4 地址',
+  password_like: '强密码风格',
+  custom: '自定义规则',
+};
 
 interface PrivacyGroupProps {
   settings: SettingsType;
@@ -27,6 +33,19 @@ export function PrivacyGroup({ settings, onUpdateSetting }: PrivacyGroupProps) {
   const enabled = useMemo<string[]>(() => {
     try { return JSON.parse(settings.privacy_categories || '[]'); } catch { return []; }
   }, [settings.privacy_categories]);
+
+  // Fetch the authoritative category ID list from backend on mount so
+  // adding a new category in Rust automatically renders a chip here.
+  const [categoryIds, setCategoryIds] = useState<string[]>(
+    () => Object.keys(PRIVACY_CATEGORY_LABELS),
+  );
+  useEffect(() => {
+    let cancelled = false;
+    getPrivacyCategoryIds()
+      .then(ids => { if (!cancelled && ids.length > 0) setCategoryIds(ids); })
+      .catch(() => { /* keep fallback list on error */ });
+    return () => { cancelled = true; };
+  }, []);
 
   const toggleCategory = (id: string) => {
     const next = enabled.includes(id)
@@ -46,15 +65,15 @@ export function PrivacyGroup({ settings, onUpdateSetting }: PrivacyGroupProps) {
           </div>
         </div>
         <div className="privacy-chips">
-          {PRIVACY_CATEGORIES.map(cat => (
+          {categoryIds.map(id => (
             <button
-              key={cat.id}
+              key={id}
               type="button"
-              className={`privacy-chip${enabled.includes(cat.id) ? ' active' : ''}`}
-              onClick={() => toggleCategory(cat.id)}
-              aria-pressed={enabled.includes(cat.id)}
+              className={`privacy-chip${enabled.includes(id) ? ' active' : ''}`}
+              onClick={() => toggleCategory(id)}
+              aria-pressed={enabled.includes(id)}
             >
-              {cat.label}
+              {PRIVACY_CATEGORY_LABELS[id] ?? id}
             </button>
           ))}
         </div>

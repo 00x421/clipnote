@@ -190,6 +190,7 @@ pub fn run() {
             // Settings commands
             commands::settings::get_settings,
             commands::settings::set_setting,
+            commands::settings::get_privacy_category_ids,
             // System commands
             commands::system::get_clipboard_content,
             commands::system::set_clipboard_content,
@@ -261,25 +262,27 @@ pub fn run() {
             services::window_tracker::start_window_tracking();
 
             let app_handle = app.handle().clone();
-            services::clipboard_listener::start_listener(app_handle.clone());
 
-            // Restore clipboard monitoring state from saved settings
+            // Load privacy/monitoring globals BEFORE starting the clipboard
+            // listener, otherwise clipboard events arriving in the race window
+            // between start_listener and set_* would be processed with empty
+            // categories/patterns and bypass sensitive detection.
             {
                 use tauri::Manager;
                 let state = app.state::<AppState>();
                 if let Ok(settings) = state.settings_repo.get_settings() {
                     services::clipboard_listener::set_listener_paused(!settings.clipboard_monitoring);
-                    if !settings.custom_sensitive_patterns.is_empty() {
-                        global_state::set_custom_sensitive_patterns(&settings.custom_sensitive_patterns);
-                    }
-                    if !settings.privacy_categories.is_empty() {
-                        global_state::set_privacy_categories(&settings.privacy_categories);
-                    }
+                    // Always populate global_state (even with "[]") so detectors
+                    // never read None during early clipboard events.
+                    global_state::set_custom_sensitive_patterns(&settings.custom_sensitive_patterns);
+                    global_state::set_privacy_categories(&settings.privacy_categories);
                     if settings.cloud_sync_enabled && !settings.webdav_url.is_empty() {
                         services::cloud_sync::start_sync_loop(app_handle.clone());
                     }
                 }
             }
+
+            services::clipboard_listener::start_listener(app_handle.clone());
 
             services::tray::create_tray(app)?;
 
