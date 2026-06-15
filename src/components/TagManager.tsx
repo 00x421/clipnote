@@ -61,6 +61,22 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
     }
   }, [renamingTag]);
 
+  // Close the color popover when clicking outside the popover and outside
+  // the palette button. Without this, the popover can only be dismissed by
+  // clicking the palette again (toggle), which feels unstable.
+  useEffect(() => {
+    if (!colorPickerTag) return;
+    const handler = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest('.color-popover')) return;
+      if (target.closest('[data-palette-btn]')) return;
+      setColorPickerTag(null);
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [colorPickerTag]);
+
   const handleCopy = async (id: number) => {
     try {
       const d = await getClipboardDetail(id);
@@ -194,7 +210,7 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
                     onRenameConfirm={handleRenameConfirm}
                     onRenameCancel={() => setRenamingTag(null)}
                     onRenameChange={setRenameValue}
-                    onColorToggle={() => setColorPickerTag(colorPickerTag === tag ? null : tag)}
+                    onColorToggle={() => setColorPickerTag(tag)}
                     onColorChange={(c) => handleColorChange(tag, c)}
                     onDelete={() => setDeletingTag(tag)}
                   />
@@ -358,7 +374,7 @@ function SortableTagItem({
             <button className="clip-act-btn" title="重命名" onClick={e => { e.stopPropagation(); onRenameStart(); }}>
               <Pencil size={12} />
             </button>
-            <button className="clip-act-btn" title="改色" onClick={e => { e.stopPropagation(); onColorToggle(); }}>
+            <button className="clip-act-btn" title="改色" data-palette-btn onClick={e => { e.stopPropagation(); onColorToggle(); }}>
               <Palette size={12} />
             </button>
             <button className="clip-act-btn danger" title="删除标签" onClick={e => { e.stopPropagation(); onDelete(); }}>
