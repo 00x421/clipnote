@@ -135,7 +135,11 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
       console.error('set tag color failed:', e);
       onError?.('设置颜色失败');
     }
-    setColorPickerTag(null);
+    // Do NOT close the popover here: on Windows the native color picker
+    // fires onChange repeatedly while dragging through the spectrum, and
+    // closing on the first tick would unmount the <input type="color"> and
+    // dismiss the native dialog before the user finishes picking. The
+    // popover is closed by the outside-click handler instead.
   };
 
   const handleDeleteConfirm = async () => {
