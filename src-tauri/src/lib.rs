@@ -210,6 +210,7 @@ pub fn run() {
             commands::tag::set_tag_color,
             commands::tag::get_tag_colors,
             commands::tag::get_entries_by_tag,
+            commands::tag::reorder_tags,
             // Paste queue commands
             services::paste_queue::get_paste_queue,
             services::paste_queue::set_paste_queue,

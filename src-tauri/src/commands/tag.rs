@@ -3,7 +3,7 @@ use crate::domain::models::ClipboardEntry;
 use std::collections::HashMap;
 
 #[tauri::command]
-pub fn get_all_tags(state: tauri::State<AppState>) -> Result<HashMap<String, i32>, String> {
+pub fn get_all_tags(state: tauri::State<AppState>) -> Result<Vec<(String, i32)>, String> {
     state.tag_repo.get_all_with_counts()
 }
 
@@ -51,4 +51,12 @@ pub fn get_entries_by_tag(
     tag: String,
 ) -> Result<Vec<ClipboardEntry>, String> {
     state.tag_repo.get_entries_by_tag(&tag)
+}
+
+#[tauri::command]
+pub fn reorder_tags(
+    state: tauri::State<AppState>,
+    names: Vec<String>,
+) -> Result<(), String> {
+    state.tag_repo.reorder(&names)
 }

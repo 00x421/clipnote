@@ -1,5 +1,8 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Copy, Tag, Pencil, Trash2, Palette, Plus, X } from 'lucide-react';
+import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import { SortableContext, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import * as api from '../hooks/useApi';
 import { getClipboardDetail, setClipboardContent, incrementUseCount } from '../hooks/useApi';
 import { refreshTagColors } from './clipboard/TagRow';
@@ -13,7 +16,7 @@ interface TagManagerProps {
 
 export default function TagManager({ entries, onCopy, onError }: TagManagerProps) {
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
-  const [tagCounts, setTagCounts] = useState<Record<string, number>>({});
+  const [tagList, setTagList] = useState<Array<[string, number]>>([]);
   const [tagColors, setTagColors] = useState<Record<string, string>>({});
   const [tagEntries, setTagEntries] = useState<ClipboardEntry[]>([]);
   const [renamingTag, setRenamingTag] = useState<string | null>(null);
@@ -24,10 +27,14 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
   const [newTagName, setNewTagName] = useState('');
   const renameRef = useRef<HTMLInputElement>(null);
 
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+  );
+
   const refreshTags = async () => {
     try {
-      const [counts, colors] = await Promise.all([api.getAllTags(), api.getTagColors()]);
-      setTagCounts(counts);
+      const [list, colors] = await Promise.all([api.getAllTags(), api.getTagColors()]);
+      setTagList(list);
       setTagColors(colors);
       refreshTagColors();
     } catch (e) {
@@ -39,11 +46,13 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
 
   useEffect(() => {
     if (!selectedTag) { setTagEntries([]); return; }
+    const currentCount = tagList.find(([n]) => n === selectedTag)?.[1] ?? 0;
+    if (currentCount === 0) { setTagEntries([]); return; }
     api.getEntriesByTag(selectedTag).then(setTagEntries).catch(e => {
       console.error('getEntriesByTag failed:', e);
       setTagEntries([]);
     });
-  }, [selectedTag, tagCounts]);
+  }, [selectedTag, tagList]);
 
   useEffect(() => {
     if (renamingTag && renameRef.current) {
@@ -51,11 +60,6 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
       renameRef.current.select();
     }
   }, [renamingTag]);
-
-  const sortedTags = useMemo(
-    () => Object.entries(tagCounts).sort((a, b) => b[1] - a[1]),
-    [tagCounts],
-  );
 
   const handleCopy = async (id: number) => {
     try {
@@ -72,7 +76,7 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
   const handleCreate = async () => {
     const name = newTagName.trim();
     if (!name) return;
-    if (tagCounts[name] !== undefined) {
+    if (tagList.some(([n]) => n === name)) {
       onError?.('该标签已存在');
       return;
     }
@@ -91,7 +95,7 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
     if (!renamingTag) return;
     const newName = renameValue.trim();
     if (!newName || newName === renamingTag) { setRenamingTag(null); return; }
-    if (tagCounts[newName] !== undefined) {
+    if (tagList.some(([n]) => n === newName)) {
       onError?.('该标签名已存在');
       setRenamingTag(null);
       return;
@@ -120,7 +124,7 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
 
   const handleDeleteConfirm = async () => {
     if (!deletingTag) return;
-    const count = tagCounts[deletingTag] ?? 0;
+    const count = tagList.find(([n]) => n === deletingTag)?.[1] ?? 0;
     try {
       await api.deleteTagGlobally(deletingTag);
       if (selectedTag === deletingTag) setSelectedTag(null);
@@ -133,6 +137,30 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
     setDeletingTag(null);
   };
 
+  const handleDragEnd = async (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const names = tagList.map(([n]) => n);
+    const from = names.indexOf(active.id as string);
+    const to = names.indexOf(over.id as string);
+    if (from === -1 || to === -1) return;
+    const next = [...names];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    setTagList(next.map(n => {
+      const existing = tagList.find(([name]) => name === n);
+      return existing ?? [n, 0];
+    }));
+    try {
+      await api.reorderTags(next);
+      await refreshTags();
+    } catch (e) {
+      console.error('reorder tags failed:', e);
+      onError?.('排序失败');
+      await refreshTags();
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
       {/* Tag list sidebar */}
@@ -143,70 +171,37 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
           </button>
         </div>
         <div style={{ flex: 1, overflowY: 'auto' }}>
-          {sortedTags.length === 0 ? (
+          {tagList.length === 0 ? (
             <div style={{ padding: '12px 8px', fontSize: 11, color: 'var(--text-3)', textAlign: 'center', lineHeight: 1.6 }}>
               暂无标签<br />点击上方按钮新建
             </div>
-          ) : sortedTags.map(([tag, count]) => (
-            <div
-              key={tag}
-              role="button"
-              tabIndex={0}
-              className={`nav-item group-item ${selectedTag === tag ? 'active' : ''}`}
-              style={{ fontSize: 13, position: 'relative' }}
-              onClick={() => { setSelectedTag(selectedTag === tag ? null : tag); setColorPickerTag(null); }}
-              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedTag(selectedTag === tag ? null : tag); } }}
-              onDoubleClick={() => { setRenamingTag(tag); setRenameValue(tag); }}
-              onContextMenu={e => { e.preventDefault(); setRenamingTag(tag); setRenameValue(tag); }}
-            >
-              {renamingTag === tag ? (
-                <input
-                  ref={renameRef}
-                  className="win-input"
-                  style={{ width: '100%', height: 22, fontSize: 12, padding: '0 6px' }}
-                  value={renameValue}
-                  onChange={e => setRenameValue(e.target.value)}
-                  onBlur={handleRenameConfirm}
-                  onKeyDown={e => { if (e.key === 'Enter') handleRenameConfirm(); if (e.key === 'Escape') setRenamingTag(null); }}
-                  onClick={e => e.stopPropagation()}
-                />
-              ) : (
-                <>
-                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span className="tag-dot" style={{ background: tagColors[tag] || 'var(--accent)' }} />
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{tag}</span>
-                    <span className="tag-count-badge">{count}</span>
-                  </span>
-                  <div className="group-actions">
-                    <button className="clip-act-btn" title="改色" onClick={e => { e.stopPropagation(); setColorPickerTag(colorPickerTag === tag ? null : tag); }}>
-                      <Palette size={12} />
-                    </button>
-                    <button className="clip-act-btn" title="重命名" onClick={e => { e.stopPropagation(); setRenamingTag(tag); setRenameValue(tag); }}>
-                      <Pencil size={12} />
-                    </button>
-                    <button className="clip-act-btn danger" title="删除标签" onClick={e => { e.stopPropagation(); setDeletingTag(tag); }}>
-                      <Trash2 size={12} />
-                    </button>
-                  </div>
-                </>
-              )}
-              {colorPickerTag === tag && (
-                <div className="color-popover" onClick={e => e.stopPropagation()}>
-                  <input
-                    type="color"
-                    value={tagColors[tag] || '#888888'}
-                    onChange={e => handleColorChange(tag, e.target.value)}
-                    style={{ width: 32, height: 24, padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' }}
+          ) : (
+            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+              <SortableContext items={tagList.map(([n]) => n)} strategy={verticalListSortingStrategy}>
+                {tagList.map(([tag, count]) => (
+                  <SortableTagItem
+                    key={tag}
+                    tag={tag}
+                    count={count}
+                    color={tagColors[tag]}
+                    active={selectedTag === tag}
+                    renaming={renamingTag === tag}
+                    renameValue={renameValue}
+                    renameRef={renameRef}
+                    colorPickerOpen={colorPickerTag === tag}
+                    onSelect={() => { setSelectedTag(selectedTag === tag ? null : tag); setColorPickerTag(null); }}
+                    onRenameStart={() => { setRenamingTag(tag); setRenameValue(tag); }}
+                    onRenameConfirm={handleRenameConfirm}
+                    onRenameCancel={() => setRenamingTag(null)}
+                    onRenameChange={setRenameValue}
+                    onColorToggle={() => setColorPickerTag(colorPickerTag === tag ? null : tag)}
+                    onColorChange={(c) => handleColorChange(tag, c)}
+                    onDelete={() => setDeletingTag(tag)}
                   />
-                  {tagColors[tag] && (
-                    <button className="clip-act-btn" title="清除颜色" onClick={() => handleColorChange(tag, '')}>
-                      <Trash2 size={11} />
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          ))}
+                ))}
+              </SortableContext>
+            </DndContext>
+          )}
         </div>
       </div>
 
@@ -277,7 +272,7 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
             </div>
             <div className="modal-body">
               <p style={{ margin: 0, fontSize: 13, lineHeight: 1.6 }}>
-                将从 <strong>{tagCounts[deletingTag] ?? 0}</strong> 个条目中移除标签「{deletingTag}」。
+                将从 <strong>{tagList.find(([n]) => n === deletingTag)?.[1] ?? 0}</strong> 个条目中移除标签「{deletingTag}」。
                 <br />
                 <span style={{ color: 'var(--text-3)' }}>条目本身会保留，可在剪贴板列表里单独删除。</span>
               </p>
@@ -287,6 +282,104 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
               </div>
             </div>
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface SortableTagItemProps {
+  tag: string;
+  count: number;
+  color?: string;
+  active: boolean;
+  renaming: boolean;
+  renameValue: string;
+  renameRef: React.RefObject<HTMLInputElement | null>;
+  colorPickerOpen: boolean;
+  onSelect: () => void;
+  onRenameStart: () => void;
+  onRenameConfirm: () => void;
+  onRenameCancel: () => void;
+  onRenameChange: (v: string) => void;
+  onColorToggle: () => void;
+  onColorChange: (color: string) => void;
+  onDelete: () => void;
+}
+
+function SortableTagItem({
+  tag, count, color, active, renaming, renameValue, renameRef,
+  colorPickerOpen,
+  onSelect, onRenameStart, onRenameConfirm, onRenameCancel, onRenameChange,
+  onColorToggle, onColorChange, onDelete,
+}: SortableTagItemProps) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: tag });
+  const disabled = renaming;
+  return (
+    <div
+      ref={setNodeRef}
+      className={`nav-item group-item ${active ? 'active' : ''} ${isDragging ? 'dragging' : ''}`}
+      style={{
+        fontSize: 13,
+        position: 'relative',
+        transform: CSS.Transform.toString(transform),
+        transition,
+        cursor: isDragging ? 'grabbing' : (disabled ? 'text' : 'grab'),
+        opacity: isDragging ? 0.5 : 1,
+      }}
+      {...(disabled ? {} : attributes)}
+      {...(disabled ? {} : listeners)}
+      role="button"
+      tabIndex={0}
+      onClick={() => { if (!isDragging) onSelect(); }}
+      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(); } }}
+      onDoubleClick={onRenameStart}
+      onContextMenu={e => { e.preventDefault(); onRenameStart(); }}
+    >
+      {renaming ? (
+        <input
+          ref={renameRef}
+          className="win-input"
+          style={{ width: '100%', height: 22, fontSize: 12, padding: '0 6px' }}
+          value={renameValue}
+          onChange={e => onRenameChange(e.target.value)}
+          onBlur={onRenameConfirm}
+          onKeyDown={e => { if (e.key === 'Enter') onRenameConfirm(); if (e.key === 'Escape') onRenameCancel(); }}
+          onClick={e => e.stopPropagation()}
+        />
+      ) : (
+        <>
+          <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span className="tag-dot" style={{ background: color || 'var(--accent)' }} />
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{tag}</span>
+            <span className="tag-count-badge">{count}</span>
+          </span>
+          <div className="group-actions">
+            <button className="clip-act-btn" title="重命名" onClick={e => { e.stopPropagation(); onRenameStart(); }}>
+              <Pencil size={12} />
+            </button>
+            <button className="clip-act-btn" title="改色" onClick={e => { e.stopPropagation(); onColorToggle(); }}>
+              <Palette size={12} />
+            </button>
+            <button className="clip-act-btn danger" title="删除标签" onClick={e => { e.stopPropagation(); onDelete(); }}>
+              <Trash2 size={12} />
+            </button>
+          </div>
+        </>
+      )}
+      {colorPickerOpen && (
+        <div className="color-popover" onClick={e => e.stopPropagation()}>
+          <input
+            type="color"
+            value={color || '#888888'}
+            onChange={e => onColorChange(e.target.value)}
+            style={{ width: 32, height: 24, padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' }}
+          />
+          {color && (
+            <button className="clip-act-btn" title="清除颜色" onClick={() => onColorChange('')}>
+              <Trash2 size={11} />
+            </button>
+          )}
         </div>
       )}
     </div>

@@ -70,7 +70,8 @@ const IDENTITY_SCHEMA_SQL: &str = r#"
 
     CREATE TABLE IF NOT EXISTS saved_tags (
         name TEXT PRIMARY KEY,
-        color TEXT
+        color TEXT,
+        sort_order INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS entry_tags (
@@ -478,6 +479,20 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
         conn.execute("INSERT INTO schema_migrations (version) VALUES (13)", [])?;
     }
 
+    // Migration 14: Add sort_order to saved_tags for drag-reorder in tag manager.
+    // Fresh dbs already have the column via IDENTITY_SCHEMA_SQL; this ALTER only
+    // affects existing dbs that predate the column. Skipped if the column is
+    // already present (e.g. partial restore from a v14+ backup that ran apply_idempotent_schema).
+    if starting_version < 14 {
+        if !has_column(conn, "saved_tags", "sort_order")? {
+            conn.execute(
+                "ALTER TABLE saved_tags ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (14)", [])?;
+    }
+
     // Log if this run upgraded the schema (useful for diagnosing cross-version
     // backup restores that auto-backfill data via migrations 4/9/13).
     let ending_version: i32 = conn
@@ -806,7 +821,7 @@ mod tests {
     #[test]
     fn run_migrations_logs_upgrade_when_version_changes() {
         // Indirectly verified: a fresh db starts at v0, after run_migrations
-        // the schema_migrations table records all versions 1..=13.
+        // the schema_migrations table records all versions 1..=14.
         let conn = Connection::open_in_memory().unwrap();
         run_migrations(&conn).unwrap();
 
@@ -817,6 +832,6 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(max_version, 13);
+        assert_eq!(max_version, 14);
     }
 }

@@ -74,8 +74,10 @@ impl TagRepo {
         Ok(())
     }
 
-    pub fn get_all_with_counts(&self) -> Result<HashMap<String, i32>, String> {
+    pub fn get_all_with_counts(&self) -> Result<Vec<(String, i32)>, String> {
         let conn = self.read_conn.lock().map_err(|e| e.to_string())?;
+
+        // Count entries per tag from entry_tags
         let mut stmt = conn
             .prepare("SELECT tag, COUNT(*) FROM entry_tags GROUP BY tag")
             .map_err(|e| e.to_string())?;
@@ -85,28 +87,45 @@ impl TagRepo {
             })
             .map_err(|e| e.to_string())?;
 
-        let mut tag_counts: HashMap<String, i32> = HashMap::new();
+        let mut counts: HashMap<String, i32> = HashMap::new();
         for row in rows {
             if let Ok((tag, count)) = row {
-                tag_counts.insert(tag, count);
+                counts.insert(tag, count);
             }
         }
 
-        // Include saved tags with 0 count
+        // Saved tags: ordered by user's sort_order, then name. Include any that
+        // don't yet have entries (count 0).
         let mut stmt_saved = conn
-            .prepare("SELECT name FROM saved_tags")
+            .prepare("SELECT name, sort_order FROM saved_tags ORDER BY sort_order ASC, name ASC")
             .map_err(|e| e.to_string())?;
         let saved_rows = stmt_saved
-            .query_map([], |row| row.get::<_, String>(0))
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
             .map_err(|e| e.to_string())?;
 
+        let mut ordered: Vec<(String, i32)> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
         for row in saved_rows {
-            if let Ok(name) = row {
-                tag_counts.entry(name).or_insert(0);
+            if let Ok((name, _sort_order)) = row {
+                let count = counts.remove(&name).unwrap_or(0);
+                ordered.push((name.clone(), count));
+                seen.insert(name);
             }
         }
 
-        Ok(tag_counts)
+        // Remaining tags (in entry_tags but not saved_tags): append after saved
+        // tags, sorted by count desc then name. These are not user-reorderable
+        // until they get promoted into saved_tags via reorder().
+        let mut unsaved: Vec<(String, i32)> = counts
+            .into_iter()
+            .filter(|(n, _)| !seen.contains(n))
+            .collect();
+        unsaved.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        ordered.extend(unsaved);
+
+        Ok(ordered)
     }
 
     pub fn create(&self, name: &str) -> Result<(), String> {
@@ -116,6 +135,63 @@ impl TagRepo {
             params![name],
         )
         .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Reorder tags to match the given name sequence. Any name not already in
+    /// saved_tags is auto-saved (with default color NULL) so the user's chosen
+    /// order is durable. sort_order is rewritten to 0..N for the provided names;
+    /// saved_tags not in the input keep their existing relative order but are
+    /// bumped past the end of the new sequence.
+    pub fn reorder(&self, names: &[String]) -> Result<(), String> {
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+
+        // Promote any unknown names into saved_tags first.
+        for name in names {
+            tx.execute(
+                "INSERT OR IGNORE INTO saved_tags (name) VALUES (?1)",
+                params![name],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+
+        // Assign sort_order based on the input position.
+        for (idx, name) in names.iter().enumerate() {
+            tx.execute(
+                "UPDATE saved_tags SET sort_order = ?1 WHERE name = ?2",
+                params![idx as i64, name],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+
+        // Push any saved_tags not mentioned in `names` past the end of the new
+        // sequence, preserving their existing relative order.
+        let mut leftover: Vec<String> = Vec::new();
+        {
+            let mut stmt = tx
+                .prepare("SELECT name FROM saved_tags ORDER BY sort_order ASC, name ASC")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                if let Ok(name) = row {
+                    if !names.contains(&name) {
+                        leftover.push(name);
+                    }
+                }
+            }
+        }
+        for (offset, name) in leftover.iter().enumerate() {
+            tx.execute(
+                "UPDATE saved_tags SET sort_order = ?1 WHERE name = ?2",
+                params![(names.len() + offset) as i64, name],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -308,20 +384,24 @@ mod tests {
         }
     }
 
+    fn count_for(tags: &[(String, i32)], name: &str) -> Option<i32> {
+        tags.iter().find(|(n, _)| n == name).map(|(_, c)| *c)
+    }
+
     #[test]
     fn create_tag() {
         let (tag_repo, _) = setup();
         tag_repo.create("important").unwrap();
-        let counts = tag_repo.get_all_with_counts().unwrap();
-        assert_eq!(counts.get("important"), Some(&0));
+        let tags = tag_repo.get_all_with_counts().unwrap();
+        assert_eq!(count_for(&tags, "important"), Some(0));
     }
 
     #[test]
     fn get_all_with_counts_includes_saved_tags() {
         let (tag_repo, _) = setup();
-        let counts = tag_repo.get_all_with_counts().unwrap();
-        assert!(counts.contains_key("sensitive"));
-        assert!(counts.contains_key("密码"));
+        let tags = tag_repo.get_all_with_counts().unwrap();
+        assert!(tags.iter().any(|(n, _)| n == "sensitive"));
+        assert!(tags.iter().any(|(n, _)| n == "密码"));
     }
 
     #[test]
@@ -366,8 +446,8 @@ mod tests {
         assert!(clip_repo.get_clipboard_detail(id2).is_ok());
 
         // tag no longer appears in the global tag list
-        let counts = tag_repo.get_all_with_counts().unwrap();
-        assert!(!counts.contains_key("temporary"));
+        let tags = tag_repo.get_all_with_counts().unwrap();
+        assert!(!tags.iter().any(|(n, _)| n == "temporary"));
 
         // the entries no longer carry this tag
         let detail1 = clip_repo.get_clipboard_detail(id1).unwrap();
@@ -393,7 +473,35 @@ mod tests {
         tag_repo.update_entry_tags(id1, vec!["shared".to_string()]).unwrap();
         tag_repo.update_entry_tags(id2, vec!["shared".to_string()]).unwrap();
 
-        let counts = tag_repo.get_all_with_counts().unwrap();
-        assert_eq!(counts.get("shared"), Some(&2));
+        let tags = tag_repo.get_all_with_counts().unwrap();
+        assert_eq!(count_for(&tags, "shared"), Some(2));
+    }
+
+    #[test]
+    fn reorder_persists_sort_order() {
+        let (tag_repo, _) = setup();
+        // Defaults seeded by migration 3: sensitive, 密码
+        tag_repo.create("alpha").unwrap();
+        tag_repo.create("beta").unwrap();
+
+        tag_repo
+            .reorder(&["beta".to_string(), "alpha".to_string(), "sensitive".to_string()])
+            .unwrap();
+
+        let tags = tag_repo.get_all_with_counts().unwrap();
+        let names: Vec<&str> = tags.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names[..3], ["beta", "alpha", "sensitive"]);
+    }
+
+    #[test]
+    fn reorder_promotes_unsaved_tag() {
+        let (tag_repo, _) = setup();
+        // Reorder a name that doesn't exist in saved_tags yet
+        tag_repo.reorder(&["new-one".to_string(), "sensitive".to_string()]).unwrap();
+
+        let tags = tag_repo.get_all_with_counts().unwrap();
+        let names: Vec<&str> = tags.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names[0], "new-one");
+        assert_eq!(names[1], "sensitive");
     }
 }
