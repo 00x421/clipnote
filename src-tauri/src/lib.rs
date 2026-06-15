@@ -188,6 +188,9 @@ pub fn run() {
             commands::files::get_file_favorites,
             commands::files::add_file_favorite,
             commands::files::remove_file_favorite,
+            commands::files::pick_file_favorite,
+            commands::files::reorder_file_groups,
+            commands::files::reorder_file_favorites,
             // Settings commands
             commands::settings::get_settings,
             commands::settings::set_setting,

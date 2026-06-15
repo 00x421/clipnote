@@ -214,6 +214,18 @@ export async function removeFileFavorite(id: number): Promise<void> {
   return safeInvoke('remove_file_favorite', { id });
 }
 
+export async function pickFileFavorite(isFolder: boolean): Promise<string | null> {
+  return safeInvoke('pick_file_favorite', { isFolder });
+}
+
+export async function reorderFileGroups(ids: number[]): Promise<void> {
+  return safeInvoke('reorder_file_groups', { ids });
+}
+
+export async function reorderFileFavorites(ids: number[]): Promise<void> {
+  return safeInvoke('reorder_file_favorites', { ids });
+}
+
 // 设置
 export async function getSettings(): Promise<Settings> {
   return safeInvoke('get_settings');
