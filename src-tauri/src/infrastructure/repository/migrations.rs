@@ -178,89 +178,11 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
         )
         .unwrap_or(0);
 
-    // Migration 1: Initial baseline — all core tables
+    // Migration 1: Initial baseline — all core tables, indexes, FTS, triggers.
+    // Delegates to apply_idempotent_schema so the schema definition lives in
+    // exactly one place (IDENTITY_SCHEMA_SQL).
     if current_version < 1 {
-        conn.execute_batch(
-            "
-            CREATE TABLE IF NOT EXISTS clipboard_history (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                content TEXT NOT NULL,
-                content_type TEXT NOT NULL DEFAULT 'text',
-                source_app TEXT DEFAULT '',
-                timestamp INTEGER NOT NULL,
-                preview TEXT NOT NULL,
-                content_hash INTEGER NOT NULL DEFAULT 0,
-                tags TEXT NOT NULL DEFAULT '[]',
-                is_pinned INTEGER NOT NULL DEFAULT 0,
-                use_count INTEGER NOT NULL DEFAULT 0
-            );
-
-            CREATE TABLE IF NOT EXISTS snippet_groups (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                sort_order INTEGER NOT NULL DEFAULT 0,
-                created_at INTEGER NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS snippets (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                group_id INTEGER REFERENCES snippet_groups(id) ON DELETE CASCADE,
-                content TEXT NOT NULL,
-                title TEXT DEFAULT '',
-                sort_order INTEGER NOT NULL DEFAULT 0,
-                created_at INTEGER NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS file_groups (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                sort_order INTEGER NOT NULL DEFAULT 0,
-                created_at INTEGER NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS file_favorites (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                group_id INTEGER REFERENCES file_groups(id) ON DELETE CASCADE,
-                path TEXT NOT NULL,
-                name TEXT NOT NULL,
-                is_folder INTEGER NOT NULL DEFAULT 0,
-                sort_order INTEGER NOT NULL DEFAULT 0,
-                created_at INTEGER NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS settings (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_clipboard_timestamp ON clipboard_history(timestamp DESC);
-            CREATE INDEX IF NOT EXISTS idx_clipboard_hash ON clipboard_history(content_hash);
-            CREATE INDEX IF NOT EXISTS idx_clipboard_type ON clipboard_history(content_type);
-            CREATE INDEX IF NOT EXISTS idx_clipboard_app ON clipboard_history(source_app);
-            CREATE INDEX IF NOT EXISTS idx_snippets_group ON snippets(group_id);
-            CREATE INDEX IF NOT EXISTS idx_files_group ON file_favorites(group_id);
-
-            CREATE VIRTUAL TABLE IF NOT EXISTS clip_fts USING fts5(
-                content, preview, tags,
-                content='clipboard_history',
-                content_rowid='id',
-                tokenize='trigram'
-            );
-
-            CREATE TRIGGER IF NOT EXISTS clip_fts_insert AFTER INSERT ON clipboard_history BEGIN
-                INSERT INTO clip_fts(rowid, content, preview, tags) VALUES (new.id, new.content, new.preview, new.tags);
-            END;
-
-            CREATE TRIGGER IF NOT EXISTS clip_fts_delete AFTER DELETE ON clipboard_history BEGIN
-                INSERT INTO clip_fts(clip_fts, rowid, content, preview, tags) VALUES('delete', old.id, old.content, old.preview, old.tags);
-            END;
-
-            CREATE TRIGGER IF NOT EXISTS clip_fts_update AFTER UPDATE ON clipboard_history BEGIN
-                INSERT INTO clip_fts(clip_fts, rowid, content, preview, tags) VALUES('delete', old.id, old.content, old.preview, old.tags);
-                INSERT INTO clip_fts(rowid, content, preview, tags) VALUES (new.id, new.content, new.preview, new.tags);
-            END;
-            ",
-        )?;
+        apply_idempotent_schema(conn)?;
         conn.execute("INSERT INTO schema_migrations (version) VALUES (1)", [])?;
     }
 
