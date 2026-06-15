@@ -141,8 +141,11 @@ export default function ContentRouter({
             onCreateGroup={async (name) => { await api.createFileGroup(name); await refreshFileGroups(); }}
             onDeleteGroup={async (id) => { await api.deleteFileGroup(id); await refreshFileGroups(); await refreshFileFavorites(); }}
             onRenameGroup={async (id, name) => { await api.renameFileGroup(id, name); await refreshFileGroups(); }}
+            onReorderGroups={async (ids) => { await api.reorderFileGroups(ids); await refreshFileGroups(); }}
             onAddFile={async (groupId, path, n, isFolder) => { await api.addFileFavorite(groupId, path, n, isFolder); await refreshFileFavorites(); }}
             onRemoveFile={async (id) => { await api.removeFileFavorite(id); await refreshFileFavorites(); }}
+            onReorderFiles={async (ids) => { await api.reorderFileFavorites(ids); await refreshFileFavorites(); }}
+            onError={showToast}
           />
         );
       case 'tags':

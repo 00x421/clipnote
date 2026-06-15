@@ -1,6 +1,7 @@
 use crate::AppState;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
+use tauri_plugin_dialog::DialogExt;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct FileGroup {
@@ -145,10 +146,17 @@ pub fn add_file_favorite(
     if path.is_empty() {
         return Err("文件路径不能为空".to_string());
     }
+    let p = std::path::Path::new(path);
+    if !p.exists() {
+        return Err(format!("路径不存在: {}", path));
+    }
+    // Trust the filesystem over the caller's flag — catches mismatches
+    let actual_is_folder = p.is_dir();
+    let _ = is_folder;
     let conn = state.db.lock().map_err(|e| e.to_string())?;
     let now = now_timestamp();
 
-    let folder_flag = if is_folder { 1 } else { 0 };
+    let folder_flag = if actual_is_folder { 1 } else { 0 };
     conn.execute(
         "INSERT INTO file_favorites (group_id, path, name, is_folder, sort_order, created_at) VALUES (?1, ?2, ?3, ?4, 0, ?5)",
         params![group_id, path, name, folder_flag, now],
@@ -163,5 +171,47 @@ pub fn remove_file_favorite(state: tauri::State<AppState>, id: i64) -> Result<()
     let conn = state.db.lock().map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM file_favorites WHERE id = ?", [id])
         .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn pick_file_favorite(app: tauri::AppHandle, is_folder: bool) -> Result<Option<String>, String> {
+    let picked = if is_folder {
+        app.dialog()
+            .file()
+            .set_title("选择文件夹")
+            .blocking_pick_folder()
+    } else {
+        app.dialog()
+            .file()
+            .set_title("选择文件")
+            .blocking_pick_file()
+    };
+    Ok(picked.and_then(|fp| fp.into_path().ok().map(|p| p.to_string_lossy().to_string())))
+}
+
+#[tauri::command]
+pub fn reorder_file_groups(state: tauri::State<AppState>, ids: Vec<i64>) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    for (i, id) in ids.iter().enumerate() {
+        conn.execute(
+            "UPDATE file_groups SET sort_order = ?1 WHERE id = ?2",
+            rusqlite::params![i as i32, id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn reorder_file_favorites(state: tauri::State<AppState>, ids: Vec<i64>) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    for (i, id) in ids.iter().enumerate() {
+        conn.execute(
+            "UPDATE file_favorites SET sort_order = ?1 WHERE id = ?2",
+            rusqlite::params![i as i32, id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
