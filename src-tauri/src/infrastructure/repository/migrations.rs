@@ -204,25 +204,12 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
         conn.execute("INSERT INTO schema_migrations (version) VALUES (2)", [])?;
     }
 
-    // Migration 3: Tag management tables (saved_tags + entry_tags)
+    // Migration 3: Tag management tables (saved_tags + entry_tags).
+    // Tables and indexes are created by apply_idempotent_schema; this
+    // migration only seeds the default system tags (version-gated so user
+    // deletions are respected on subsequent boots).
     if current_version < 3 {
-        conn.execute_batch(
-            "
-            CREATE TABLE IF NOT EXISTS saved_tags (
-                name TEXT PRIMARY KEY,
-                color TEXT
-            );
-
-            CREATE TABLE IF NOT EXISTS entry_tags (
-                entry_id INTEGER NOT NULL,
-                tag TEXT NOT NULL,
-                PRIMARY KEY (entry_id, tag)
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_entry_tags_tag ON entry_tags (tag);
-            CREATE INDEX IF NOT EXISTS idx_entry_tags_entry ON entry_tags (entry_id);
-            ",
-        )?;
+        apply_idempotent_schema(conn)?;
 
         let _ = conn.execute(
             "INSERT OR IGNORE INTO saved_tags (name) VALUES ('sensitive')",
