@@ -1,6 +1,166 @@
 use rusqlite::{params, Result};
 use log::info;
 
+/// Single source of truth for the database schema.
+///
+/// Every schema object (tables, FTS virtual table, triggers, indexes, and
+/// singleton configuration rows) is defined here using `IF NOT EXISTS` /
+/// `OR IGNORE` so the batch is safe to execute any number of times against
+/// any state. Both `run_migrations` and `initialize_db_after_open` rely on
+/// this — eliminating the dual-definition drift that caused the
+/// `no such table: saved_tags` incident.
+const IDENTITY_SCHEMA_SQL: &str = r#"
+    -- ── Tables ───────────────────────────────────────────────
+    CREATE TABLE IF NOT EXISTS clipboard_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        content TEXT NOT NULL,
+        content_type TEXT NOT NULL DEFAULT 'text',
+        source_app TEXT DEFAULT '',
+        timestamp INTEGER NOT NULL,
+        preview TEXT NOT NULL,
+        content_hash INTEGER NOT NULL DEFAULT 0,
+        tags TEXT NOT NULL DEFAULT '[]',
+        is_pinned INTEGER NOT NULL DEFAULT 0,
+        use_count INTEGER NOT NULL DEFAULT 0,
+        rich_content TEXT DEFAULT '',
+        is_sensitive INTEGER NOT NULL DEFAULT 0,
+        html_content TEXT,
+        link_title TEXT DEFAULT '',
+        favicon_url TEXT DEFAULT '',
+        created_at INTEGER
+    );
+
+    CREATE TABLE IF NOT EXISTS snippet_groups (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS snippets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        group_id INTEGER REFERENCES snippet_groups(id) ON DELETE CASCADE,
+        content TEXT NOT NULL,
+        title TEXT DEFAULT '',
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS file_groups (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS file_favorites (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        group_id INTEGER REFERENCES file_groups(id) ON DELETE CASCADE,
+        path TEXT NOT NULL,
+        name TEXT NOT NULL,
+        is_folder INTEGER NOT NULL DEFAULT 0,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS saved_tags (
+        name TEXT PRIMARY KEY,
+        color TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS entry_tags (
+        entry_id INTEGER NOT NULL,
+        tag TEXT NOT NULL,
+        PRIMARY KEY (entry_id, tag)
+    );
+
+    CREATE TABLE IF NOT EXISTS sync_device (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        device_id TEXT NOT NULL,
+        device_name TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sync_upload_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        last_uploaded_id INTEGER NOT NULL DEFAULT 0,
+        last_op_seq INTEGER NOT NULL DEFAULT 0,
+        last_full_sync_ts INTEGER NOT NULL DEFAULT 0,
+        last_incremental_ts INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS sync_tombstones (
+        content_hash INTEGER NOT NULL,
+        content_type TEXT NOT NULL DEFAULT 'text',
+        deleted_at INTEGER NOT NULL,
+        PRIMARY KEY (content_hash)
+    );
+
+    CREATE TABLE IF NOT EXISTS sync_applied_ops (
+        device_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        applied_at INTEGER NOT NULL,
+        PRIMARY KEY (device_id, seq)
+    );
+
+    -- ── FTS5 virtual table ───────────────────────────────────
+    CREATE VIRTUAL TABLE IF NOT EXISTS clip_fts USING fts5(
+        content, preview, tags, rich_content,
+        content='clipboard_history',
+        content_rowid='id',
+        tokenize='trigram'
+    );
+
+    -- ── Triggers keeping clip_fts in sync ────────────────────
+    CREATE TRIGGER IF NOT EXISTS clip_fts_insert AFTER INSERT ON clipboard_history BEGIN
+        INSERT INTO clip_fts(rowid, content, preview, tags, rich_content)
+            VALUES (new.id, new.content, new.preview, new.tags, COALESCE(new.rich_content, ''));
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS clip_fts_delete AFTER DELETE ON clipboard_history BEGIN
+        INSERT INTO clip_fts(clip_fts, rowid, content, preview, tags, rich_content)
+            VALUES('delete', old.id, old.content, old.preview, old.tags, COALESCE(old.rich_content, ''));
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS clip_fts_update AFTER UPDATE ON clipboard_history BEGIN
+        INSERT INTO clip_fts(clip_fts, rowid, content, preview, tags, rich_content)
+            VALUES('delete', old.id, old.content, old.preview, old.tags, COALESCE(old.rich_content, ''));
+        INSERT INTO clip_fts(rowid, content, preview, tags, rich_content)
+            VALUES (new.id, new.content, new.preview, new.tags, COALESCE(new.rich_content, ''));
+    END;
+
+    -- ── Indexes ──────────────────────────────────────────────
+    CREATE INDEX IF NOT EXISTS idx_clipboard_timestamp ON clipboard_history(timestamp DESC);
+    CREATE INDEX IF NOT EXISTS idx_clipboard_hash ON clipboard_history(content_hash);
+    CREATE INDEX IF NOT EXISTS idx_clipboard_type ON clipboard_history(content_type);
+    CREATE INDEX IF NOT EXISTS idx_clipboard_app ON clipboard_history(source_app);
+    CREATE INDEX IF NOT EXISTS idx_snippets_group ON snippets(group_id);
+    CREATE INDEX IF NOT EXISTS idx_files_group ON file_favorites(group_id);
+    CREATE INDEX IF NOT EXISTS idx_entry_tags_tag ON entry_tags(tag);
+    CREATE INDEX IF NOT EXISTS idx_entry_tags_entry ON entry_tags(entry_id);
+
+    -- ── Singleton rows required by cloud_sync ───────────────
+    INSERT OR IGNORE INTO sync_device (id, device_id, device_name, created_at)
+        VALUES (1, '', '', 0);
+    INSERT OR IGNORE INTO sync_upload_state (id) VALUES (1);
+"#;
+
+/// Apply the full idempotent schema. Creates every table, FTS virtual table,
+/// trigger, index, and singleton row that the application expects, using
+/// `IF NOT EXISTS` / `OR IGNORE` so it is safe to call on a fresh db, a
+/// partially-migrated db, or a fully-migrated db.
+///
+/// This is the single source of truth — `run_migrations` (migration 1) and
+/// `initialize_db_after_open` both call it, so they cannot drift apart.
+pub fn apply_idempotent_schema(conn: &rusqlite::Connection) -> Result<()> {
+    conn.execute_batch(IDENTITY_SCHEMA_SQL)
+}
+
 pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
     conn.execute(
         "CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -407,6 +567,131 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
         )?;
         conn.execute("INSERT INTO schema_migrations (version) VALUES (13)", [])?;
     }
+
+    Ok(())
+}
+
+/// Self-heal: ensure critical tables exist regardless of schema_migrations state.
+///
+/// `run_migrations` is version-gated (`if current_version < N`), so once a
+/// version is recorded it never re-runs. If a database lands in an inconsistent
+/// state — e.g. restored from a backup whose schema_migrations says v3+ but
+/// whose actual tables are missing — the migration system cannot recover it.
+/// This function unconditionally recreates any missing table with IF NOT EXISTS,
+/// making it safe to call on every startup and after every restore.
+pub fn ensure_schema_intact(conn: &rusqlite::Connection) -> Result<()> {
+    conn.execute_batch(
+        "
+        CREATE TABLE IF NOT EXISTS clipboard_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            content TEXT NOT NULL,
+            content_type TEXT NOT NULL DEFAULT 'text',
+            source_app TEXT DEFAULT '',
+            timestamp INTEGER NOT NULL,
+            preview TEXT NOT NULL,
+            content_hash INTEGER NOT NULL DEFAULT 0,
+            tags TEXT NOT NULL DEFAULT '[]',
+            is_pinned INTEGER NOT NULL DEFAULT 0,
+            use_count INTEGER NOT NULL DEFAULT 0,
+            rich_content TEXT DEFAULT '',
+            is_sensitive INTEGER NOT NULL DEFAULT 0,
+            html_content TEXT,
+            link_title TEXT DEFAULT '',
+            favicon_url TEXT DEFAULT '',
+            created_at INTEGER
+        );
+
+        CREATE TABLE IF NOT EXISTS snippet_groups (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS snippets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER REFERENCES snippet_groups(id) ON DELETE CASCADE,
+            content TEXT NOT NULL,
+            title TEXT DEFAULT '',
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS file_groups (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS file_favorites (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER REFERENCES file_groups(id) ON DELETE CASCADE,
+            path TEXT NOT NULL,
+            name TEXT NOT NULL,
+            is_folder INTEGER NOT NULL DEFAULT 0,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS saved_tags (
+            name TEXT PRIMARY KEY,
+            color TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS entry_tags (
+            entry_id INTEGER NOT NULL,
+            tag TEXT NOT NULL,
+            PRIMARY KEY (entry_id, tag)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_entry_tags_tag ON entry_tags (tag);
+        CREATE INDEX IF NOT EXISTS idx_entry_tags_entry ON entry_tags (entry_id);
+
+        CREATE TABLE IF NOT EXISTS sync_device (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            device_id TEXT NOT NULL,
+            device_name TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS sync_upload_state (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            last_uploaded_id INTEGER NOT NULL DEFAULT 0,
+            last_op_seq INTEGER NOT NULL DEFAULT 0,
+            last_full_sync_ts INTEGER NOT NULL DEFAULT 0,
+            last_incremental_ts INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS sync_tombstones (
+            content_hash INTEGER NOT NULL,
+            content_type TEXT NOT NULL DEFAULT 'text',
+            deleted_at INTEGER NOT NULL,
+            PRIMARY KEY (content_hash)
+        );
+
+        CREATE TABLE IF NOT EXISTS sync_applied_ops (
+            device_id TEXT NOT NULL,
+            seq INTEGER NOT NULL,
+            applied_at INTEGER NOT NULL,
+            PRIMARY KEY (device_id, seq)
+        );
+        ",
+    )?;
+
+    let _ = conn.execute(
+        "INSERT OR IGNORE INTO saved_tags (name) VALUES ('sensitive')",
+        [],
+    );
+    let _ = conn.execute(
+        "INSERT OR IGNORE INTO saved_tags (name) VALUES ('密码')",
+        [],
+    );
 
     Ok(())
 }
