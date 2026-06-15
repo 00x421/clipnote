@@ -107,7 +107,7 @@ export async function incrementUseCount(id: number): Promise<void> {
 }
 
 // Tag management
-export async function getAllTags(): Promise<Record<string, number>> {
+export async function getAllTags(): Promise<Array<[string, number]>> {
   return safeInvoke('get_all_tags');
 }
 
@@ -133,6 +133,10 @@ export async function getTagColors(): Promise<Record<string, string>> {
 
 export async function getEntriesByTag(tag: string): Promise<ClipboardEntry[]> {
   return safeInvoke('get_entries_by_tag', { tag });
+}
+
+export async function reorderTags(names: string[]): Promise<void> {
+  return safeInvoke('reorder_tags', { names });
 }
 
 // Paste queue
