@@ -20,37 +20,16 @@ pub fn open_data_folder(state: tauri::State<'_, AppState>) -> Result<(), String>
 
 /// Opens a folder picker dialog and returns the selected path.
 #[tauri::command]
-pub fn pick_data_folder() -> Result<Option<String>, String> {
-    #[cfg(target_os = "windows")]
-    {
-        let result = std::thread::spawn(move || {
-            let output = std::process::Command::new("powershell")
-                .args([
-                    "-NoProfile",
-                    "-Command",
-                    "Add-Type -AssemblyName System.Windows.Forms; $fb = New-Object System.Windows.Forms.FolderBrowserDialog; $fb.Description = '选择数据存储路径'; $fb.ShowNewFolderButton = $true; if ($fb.ShowDialog() -eq 'OK') { $fb.SelectedPath } else { '' }",
-                ])
-                .output()
-                .map_err(|e| e.to_string())?;
-            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if path.is_empty() {
-                Ok(None)
-            } else {
-                Ok(Some(path))
-            }
-        });
+pub async fn pick_data_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
 
-        match result.join() {
-            Ok(Ok(path)) => Ok(path),
-            Ok(Err(e)) => Err(e),
-            Err(_) => Err("文件夹选择器失败".to_string()),
-        }
-    }
+    let folder = app
+        .dialog()
+        .file()
+        .set_title("选择数据存储路径")
+        .blocking_pick_folder();
 
-    #[cfg(not(target_os = "windows"))]
-    {
-        Ok(None)
-    }
+    Ok(folder.and_then(|fp| fp.into_path().ok().map(|p| p.to_string_lossy().to_string())))
 }
 
 /// Migrates all data to a new directory with hot-swap (no restart required).

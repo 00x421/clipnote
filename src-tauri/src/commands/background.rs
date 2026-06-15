@@ -1,45 +1,27 @@
-use std::path::PathBuf;
+use tauri_plugin_dialog::DialogExt;
 
 use crate::AppState;
 
 /// Opens a file picker dialog for selecting a background image,
 /// copies it to the data directory, and updates the setting.
 #[tauri::command]
-pub fn pick_background_image(state: tauri::State<'_, AppState>) -> Result<Option<String>, String> {
+pub async fn pick_background_image(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<Option<String>, String> {
     let data_dir = state.data_dir.lock().map_err(|e| e.to_string())?.clone();
 
-    #[cfg(target_os = "windows")]
-    let selected = {
-        let result = std::thread::spawn(move || {
-            let output = std::process::Command::new("powershell")
-                .args([
-                    "-NoProfile",
-                    "-Command",
-                    "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $ofd = New-Object System.Windows.Forms.OpenFileDialog; $ofd.Title = '选择背景图片'; $ofd.Filter = '图片文件|*.jpg;*.jpeg;*.png;*.webp'; $ofd.Multiselect = $false; if ($ofd.ShowDialog() -eq 'OK') { $ofd.FileName } else { '' }",
-                ])
-                .output()
-                .map_err(|e| e.to_string())?;
-            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if path.is_empty() {
-                Ok::<Option<String>, String>(None)
-            } else {
-                Ok(Some(path))
-            }
-        });
-        match result.join() {
-            Ok(Ok(path)) => path,
-            Ok(Err(e)) => return Err(e),
-            Err(_) => return Err("文件选择器失败".to_string()),
-        }
-    };
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("图片文件", &["jpg", "jpeg", "png", "webp"])
+        .set_title("选择背景图片")
+        .blocking_pick_file();
 
-    #[cfg(not(target_os = "windows"))]
-    let selected: Option<String> = None;
-
-    let src_path = match selected {
-        Some(p) => PathBuf::from(p),
-        None => return Ok(None), // user cancelled
+    let Some(fp) = picked else {
+        return Ok(None); // user cancelled
     };
+    let src_path = fp.into_path().map_err(|_| "无效路径".to_string())?;
 
     // Determine actual format from file header to avoid MIME mismatch
     let ext = {

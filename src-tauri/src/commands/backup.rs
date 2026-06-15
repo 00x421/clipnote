@@ -1,61 +1,35 @@
 use std::path::Path;
 
 use tauri::Emitter;
+use tauri_plugin_dialog::DialogExt;
 
 use crate::AppState;
 use crate::services::backup;
 use crate::services::webdav;
 
 #[tauri::command]
-pub fn pick_backup_path() -> Result<Option<String>, String> {
-    #[cfg(target_os = "windows")]
-    {
-        let result = std::thread::spawn(move || {
-            let output = std::process::Command::new("powershell")
-                .args([
-                    "-NoProfile",
-                    "-Command",
-                    "Add-Type -AssemblyName System.Windows.Forms; $sfd = New-Object System.Windows.Forms.SaveFileDialog; $sfd.Filter = '备份文件 (*.zip)|*.zip'; $sfd.FileName = 'clipnote_backup.zip'; $sfd.Title = '选择备份保存路径'; if ($sfd.ShowDialog() -eq 'OK') { $sfd.FileName } else { '' }",
-                ])
-                .output()
-                .map_err(|e| e.to_string())?;
-            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if path.is_empty() { Ok(None) } else { Ok(Some(path)) }
-        });
-        match result.join() {
-            Ok(Ok(path)) => Ok(path),
-            Ok(Err(e)) => Err(e),
-            Err(_) => Err("文件选择器失败".to_string()),
-        }
-    }
-    #[cfg(not(target_os = "windows"))]
-    { Ok(None) }
+pub async fn pick_backup_path(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let path = app
+        .dialog()
+        .file()
+        .set_title("选择备份保存路径")
+        .set_file_name("clipnote_backup.zip")
+        .add_filter("备份文件", &["zip"])
+        .blocking_save_file();
+
+    Ok(path.and_then(|fp| fp.into_path().ok().map(|p| p.to_string_lossy().to_string())))
 }
 
 #[tauri::command]
-pub fn pick_restore_file() -> Result<Option<String>, String> {
-    #[cfg(target_os = "windows")]
-    {
-        let result = std::thread::spawn(move || {
-            let output = std::process::Command::new("powershell")
-                .args([
-                    "-NoProfile",
-                    "-Command",
-                    "Add-Type -AssemblyName System.Windows.Forms; $ofd = New-Object System.Windows.Forms.OpenFileDialog; $ofd.Filter = '备份文件 (*.zip)|*.zip'; $ofd.Title = '选择备份文件'; if ($ofd.ShowDialog() -eq 'OK') { $ofd.FileName } else { '' }",
-                ])
-                .output()
-                .map_err(|e| e.to_string())?;
-            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if path.is_empty() { Ok(None) } else { Ok(Some(path)) }
-        });
-        match result.join() {
-            Ok(Ok(path)) => Ok(path),
-            Ok(Err(e)) => Err(e),
-            Err(_) => Err("文件选择器失败".to_string()),
-        }
-    }
-    #[cfg(not(target_os = "windows"))]
-    { Ok(None) }
+pub async fn pick_restore_file(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let path = app
+        .dialog()
+        .file()
+        .set_title("选择备份文件")
+        .add_filter("备份文件", &["zip"])
+        .blocking_pick_file();
+
+    Ok(path.and_then(|fp| fp.into_path().ok().map(|p| p.to_string_lossy().to_string())))
 }
 
 #[tauri::command]
