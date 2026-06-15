@@ -110,6 +110,12 @@ fn do_migration(
          PRAGMA auto_vacuum = INCREMENTAL;",
     ).map_err(|e| e.to_string())?;
 
+    // Run the full init sequence: the new path may contain a stale or partial
+    // db (e.g. user pointed the data folder at a manual backup copy). This
+    // ensures schema is current and self-heals any missing objects.
+    crate::infrastructure::repository::migrations::initialize_db_after_open(&conn)
+        .map_err(|e| format!("初始化新位置的数据库失败: {}", e))?;
+
     let read_conn = rusqlite::Connection::open_with_flags(
         &db_path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
