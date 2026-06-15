@@ -161,6 +161,34 @@ pub fn apply_idempotent_schema(conn: &rusqlite::Connection) -> Result<()> {
     conn.execute_batch(IDENTITY_SCHEMA_SQL)
 }
 
+/// Complete database initialization sequence — called from every db-open path.
+///
+/// Runs:
+///   1. `run_migrations`   — version-gated data backfills and ALTERs
+///   2. `apply_idempotent_schema` — self-heal: ensures every table, FTS,
+///      trigger, index, and singleton row exists regardless of how the db
+///      file landed on disk (handles partial/corrupt restores, manual file
+///      copies, and any other path that bypassed migrations)
+///   3. `seed_default_settings` / `seed_default_snippets` — idempotent seeders
+///   4. FTS rebuild — keeps the search index in sync with clipboard_history
+///      rows. Logs on failure instead of swallowing, so a missing clip_fts
+///      (shouldn't happen after step 2, but defensive) surfaces visibly.
+pub fn initialize_db_after_open(conn: &rusqlite::Connection) -> Result<()> {
+    run_migrations(conn)?;
+    apply_idempotent_schema(conn)?;
+    seed_default_settings(conn)?;
+    seed_default_snippets(conn)?;
+
+    if let Err(e) = conn.execute("INSERT INTO clip_fts(clip_fts) VALUES('rebuild')", []) {
+        log::warn!(
+            "FTS rebuild after open failed (search may be incomplete): {}",
+            e
+        );
+    }
+
+    Ok(())
+}
+
 pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
     conn.execute(
         "CREATE TABLE IF NOT EXISTS schema_migrations (
