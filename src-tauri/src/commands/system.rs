@@ -92,44 +92,47 @@ pub fn open_content(content: String, content_type: String) -> Result<(), String>
     }
 }
 
+#[cfg(target_os = "windows")]
+fn shell_execute(subject: &str) -> Result<(), String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let wide: Vec<u16> = subject.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let _ = ShellExecuteW(
+            None,
+            PCWSTR::null(),
+            PCWSTR(wide.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        );
+    }
+    Ok(())
+}
+
 fn open_url(url: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        Command::new("cmd")
-            .args(["/C", "start", "", &shell_escape_arg(url)])
-            .spawn()
-            .map_err(|e| e.to_string())?;
+        shell_execute(url)
     }
     #[cfg(not(target_os = "windows"))]
     {
         Command::new("open").arg(url).spawn().map_err(|e| e.to_string())?;
+        Ok(())
     }
-    Ok(())
 }
 
 fn open_with_default_app(path: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        Command::new("cmd")
-            .args(["/C", "start", "", &shell_escape_arg(path)])
-            .spawn()
-            .map_err(|e| e.to_string())?;
+        shell_execute(path)
     }
     #[cfg(not(target_os = "windows"))]
     {
         Command::new("open").arg(path).spawn().map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "windows")]
-fn shell_escape_arg(s: &str) -> String {
-    let needs_quoting = s.chars().any(|c| matches!(c, ' ' | '&' | '|' | '<' | '>' | '^' | '"' | '%'));
-    if needs_quoting {
-        let escaped = s.replace('"', "\"\"");
-        format!("\"{}\"", escaped)
-    } else {
-        s.to_string()
+        Ok(())
     }
 }
 
