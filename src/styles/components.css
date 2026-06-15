@@ -447,7 +447,7 @@
 .inline-tag:hover { background: rgba(var(--accent-rgb), 0.18); }
 .inline-tag-x { cursor: pointer; opacity: 0.4; margin-left: 1px; font-size: 11px; }
 .inline-tag-x:hover { opacity: 1; }
-.inline-tag-add { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: var(--radius-pill); font-size: 12px; font-weight: 400; color: var(--text-3); background: var(--surface); border: 1px solid var(--border); cursor: pointer; transition: background 0.1s, color 0.1s; }
+.inline-tag-add { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 8px; border-radius: var(--radius-pill); font-size: 11px; font-weight: 400; color: var(--text-3); background: var(--surface); border: 1px solid var(--border); cursor: pointer; white-space: nowrap; transition: background 0.1s, color 0.1s; }
 .inline-tag-add:hover { color: var(--accent); border-color: rgba(var(--accent-rgb), 0.3); background: var(--surface-hover); }
 .inline-tag-input { border: none; background: var(--surface); border-radius: var(--radius-pill); padding: 2px 8px; font-size: 10px; font-family: var(--font); color: var(--text); outline: none; width: 56px; box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.3); }
 
@@ -622,34 +622,23 @@
   display: flex;
   flex-direction: column;
 }
-.tag-sidebar-count { padding: 8px 8px 4px; font-size: 11px; color: var(--text-3); text-align: center; }
-.tag-sidebar-list { flex: 1; overflow-y: auto; }
-.tag-sidebar-item {
+.tag-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex-shrink: 0; box-shadow: 0 0 0 1px rgba(0,0,0,0.08); }
+.tag-count-badge { font-size: 10px; color: var(--text-3); background: var(--surface); padding: 1px 6px; border-radius: var(--radius-pill); flex-shrink: 0; line-height: 1.4; }
+.nav-item.group-item:hover .tag-count-badge { opacity: 0; }
+.color-popover {
+  position: absolute;
+  right: 6px;
+  top: calc(100% - 4px);
+  z-index: 50;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  font-size: 13px;
-  cursor: pointer;
+  gap: 4px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  margin: 0 6px;
-  transition: background 0.15s ease;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.18);
 }
-.tag-sidebar-item:hover { background: var(--surface-hover); }
-.tag-sidebar-item.active { background: rgba(var(--accent-rgb), 0.08); color: var(--accent); }
-.tag-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
-.tag-sidebar-item.active .tag-dot { background: var(--accent); }
-.tag-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tag-count { font-size: 11px; color: var(--text-3); }
-.tag-sidebar-item.active .tag-count { color: var(--accent); }
-.tag-content { flex: 1; overflow-y: auto; padding: 8px 16px; }
-.tag-entry { margin-bottom: 6px; }
-.tag-entry-row { display: flex; align-items: center; justify-content: space-between; }
-.tag-entry-preview { font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-.tag-entry-actions { display: flex; gap: 4px; opacity: 0; transition: opacity 0.12s; }
-.clip-card:hover .tag-entry-actions { opacity: 1; }
-.tag-entry-meta { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
-.tag-entry-time { font-size: 11px; color: var(--text-3); }
 
 /* ====== Responsive ====== */
 @media (max-width: 860px) {

@@ -1,5 +1,4 @@
 use crate::domain::models::ClipboardEntry;
-use crate::infrastructure::encryption;
 use rusqlite::{params, Connection};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -13,14 +12,6 @@ pub struct TagRepo {
 impl TagRepo {
     pub fn new(conn: Arc<Mutex<Connection>>, read_conn: Arc<Mutex<Connection>>) -> Self {
         Self { conn, read_conn }
-    }
-
-    fn maybe_decrypt_text(&self, value: &str) -> String {
-        if value.starts_with(crate::infrastructure::encryption::ENCRYPT_PREFIX) {
-            encryption::decrypt_value(value).unwrap_or_else(|| value.to_string())
-        } else {
-            value.to_string()
-        }
     }
 
     fn refresh_entry_tags_json(conn: &Connection, entry_id: i64) -> Result<(), String> {
@@ -175,8 +166,6 @@ impl TagRepo {
     pub fn delete_globally(&self, name: &str) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
 
-        let _ = conn.execute("DELETE FROM saved_tags WHERE name = ?", params![name]);
-
         let mut stmt = conn
             .prepare("SELECT entry_id FROM entry_tags WHERE tag = ?")
             .map_err(|e| e.to_string())?;
@@ -185,25 +174,13 @@ impl TagRepo {
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
             .collect();
+        drop(stmt);
+
+        let _ = conn.execute("DELETE FROM saved_tags WHERE name = ?", params![name]);
+        let _ = conn.execute("DELETE FROM entry_tags WHERE tag = ?", params![name]);
 
         for id in ids {
-            // Clean up attachment files for image entries
-            let content_opt: Option<String> = conn
-                .query_row(
-                    "SELECT content FROM clipboard_history WHERE id = ?",
-                    params![id],
-                    |row| row.get(0),
-                )
-                .ok();
-            if let Some(content) = content_opt {
-                let decrypted = self.maybe_decrypt_text(&content);
-                let path = std::path::Path::new(&decrypted);
-                if decrypted.contains("attachments") && path.exists() {
-                    let _ = std::fs::remove_file(path);
-                }
-            }
-            let _ = conn.execute("DELETE FROM entry_tags WHERE entry_id = ?", params![id]);
-            let _ = conn.execute("DELETE FROM clipboard_history WHERE id = ?", params![id]);
+            Self::refresh_entry_tags_json(&conn, id)?;
         }
         Ok(())
     }
@@ -374,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn delete_globally_removes_tagged_entries() {
+    fn delete_globally_removes_tag_but_keeps_entries() {
         let (tag_repo, clip_repo) = setup();
         let id1 = clip_repo.add_clipboard(&make_request("entry1")).unwrap();
         let id2 = clip_repo.add_clipboard(&make_request("entry2")).unwrap();
@@ -384,8 +361,17 @@ mod tests {
 
         tag_repo.delete_globally("temporary").unwrap();
 
-        assert!(clip_repo.get_clipboard_detail(id1).is_err());
-        assert!(clip_repo.get_clipboard_detail(id2).is_err());
+        // entries themselves are preserved
+        assert!(clip_repo.get_clipboard_detail(id1).is_ok());
+        assert!(clip_repo.get_clipboard_detail(id2).is_ok());
+
+        // tag no longer appears in the global tag list
+        let counts = tag_repo.get_all_with_counts().unwrap();
+        assert!(!counts.contains_key("temporary"));
+
+        // the entries no longer carry this tag
+        let detail1 = clip_repo.get_clipboard_detail(id1).unwrap();
+        assert!(!detail1.tags.contains(&"temporary".to_string()));
     }
 
     #[test]
