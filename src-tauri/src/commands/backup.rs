@@ -82,6 +82,12 @@ pub fn restore_backup(
          PRAGMA auto_vacuum = INCREMENTAL;",
     ).map_err(|e| e.to_string())?;
 
+    // Run the full init sequence: migrations (handles version upgrades from
+    // older backups) + self-heal (recreates any missing schema object) +
+    // seeders (ensure settings/snippets defaults exist) + FTS rebuild.
+    crate::infrastructure::repository::migrations::initialize_db_after_open(&conn)
+        .map_err(|e| format!("初始化恢复的数据库失败: {}", e))?;
+
     let read_conn = rusqlite::Connection::open_with_flags(
         &db_path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -179,6 +185,15 @@ pub fn webdav_download_restore(
          PRAGMA synchronous = NORMAL;
          PRAGMA auto_vacuum = INCREMENTAL;",
     ).map_err(|e| e.to_string())?;
+
+    // The backup file's schema may lag the current code version, or land in an
+    // inconsistent state where schema_migrations says a version is applied but
+    // its tables are missing. Run migrations (handles new versions) and then
+    // self-heal (unconditionally recreates any missing table).
+    crate::infrastructure::repository::migrations::run_migrations(&conn)
+        .map_err(|e| format!("迁移恢复的数据库失败: {}", e))?;
+    crate::infrastructure::repository::migrations::ensure_schema_intact(&conn)
+        .map_err(|e| format!("自愈表结构失败: {}", e))?;
 
     let read_conn = rusqlite::Connection::open_with_flags(
         &db_path,
