@@ -170,7 +170,7 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
         [],
     )?;
 
-    let current_version: i32 = conn
+    let starting_version: i32 = conn
         .query_row(
             "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
             [],
@@ -181,13 +181,13 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
     // Migration 1: Initial baseline — all core tables, indexes, FTS, triggers.
     // Delegates to apply_idempotent_schema so the schema definition lives in
     // exactly one place (IDENTITY_SCHEMA_SQL).
-    if current_version < 1 {
+    if starting_version < 1 {
         apply_idempotent_schema(conn)?;
         conn.execute("INSERT INTO schema_migrations (version) VALUES (1)", [])?;
     }
 
     // Migration 2: Add rich_content, is_sensitive, html_content columns
-    if current_version < 2 {
+    if starting_version < 2 {
         let columns = [
             ("rich_content", "TEXT DEFAULT ''"),
             ("is_sensitive", "INTEGER NOT NULL DEFAULT 0"),
@@ -208,7 +208,7 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
     // Tables and indexes are created by apply_idempotent_schema; this
     // migration only seeds the default system tags (version-gated so user
     // deletions are respected on subsequent boots).
-    if current_version < 3 {
+    if starting_version < 3 {
         apply_idempotent_schema(conn)?;
 
         let _ = conn.execute(
@@ -224,7 +224,7 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
     }
 
     // Migration 4: Backfill entry_tags from existing JSON tags
-    if current_version < 4 {
+    if starting_version < 4 {
         conn.execute("BEGIN", [])?;
         let backfill = (|| -> Result<()> {
             let mut stmt = conn.prepare("SELECT id, tags FROM clipboard_history")?;
@@ -260,7 +260,7 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
     }
 
     // Migration 5: Add link_title and favicon_url for URL entries
-    if current_version < 5 {
+    if starting_version < 5 {
         let columns = [
             ("link_title", "TEXT DEFAULT ''"),
             ("favicon_url", "TEXT DEFAULT ''"),
@@ -277,7 +277,7 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
     }
 
     // Migration 6: Ensure html_content column exists (safety for older DBs)
-    if current_version < 6 {
+    if starting_version < 6 {
         if !has_column(conn, "clipboard_history", "html_content")? {
             conn.execute(
                 "ALTER TABLE clipboard_history ADD COLUMN html_content TEXT",
@@ -288,7 +288,7 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
     }
 
     // Migration 7: Convert email/phone content types to text
-    if current_version < 7 {
+    if starting_version < 7 {
         conn.execute(
             "UPDATE clipboard_history SET content_type = 'text' WHERE content_type IN ('email', 'phone')",
             [],
@@ -297,7 +297,7 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
     }
 
     // Migration 8: Update favicon URLs from Google to Yandex
-    if current_version < 8 {
+    if starting_version < 8 {
         conn.execute(
             "UPDATE clipboard_history SET favicon_url = REPLACE(favicon_url, 'https://www.google.com/s2/favicons?domain=', 'https://favicon.yandex.net/favicon/v2/') WHERE favicon_url LIKE 'https://www.google.com/s2/favicons%'",
             [],
@@ -306,7 +306,7 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
     }
 
     // Migration 9: Backfill "sensitive" tag for entries flagged is_sensitive
-    if current_version < 9 {
+    if starting_version < 9 {
         // Ensure table exists (defensive: migration 3 should have created it)
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS entry_tags (
@@ -348,7 +348,7 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
     }
 
     // Migration 10: Add created_at column for first-copy tracking
-    if current_version < 10 {
+    if starting_version < 10 {
         if !has_column(conn, "clipboard_history", "created_at")? {
             conn.execute(
                 "ALTER TABLE clipboard_history ADD COLUMN created_at INTEGER",
@@ -367,13 +367,13 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
     // are created by apply_idempotent_schema, so this migration is now a
     // no-op. The version record is still inserted so older binaries that
     // upgrade to this version don't try to recreate tables.
-    if current_version < 11 {
+    if starting_version < 11 {
         apply_idempotent_schema(conn)?;
         conn.execute("INSERT INTO schema_migrations (version) VALUES (11)", [])?;
     }
 
     // Migration 12: Rebuild FTS to include rich_content for OCR text search
-    if current_version < 12 {
+    if starting_version < 12 {
         conn.execute("BEGIN", [])?;
         let m12 = (|| -> Result<()> {
             conn.execute_batch(
@@ -416,7 +416,7 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
     }
 
     // Migration 13: Migrate privacy_protection boolean to privacy_categories JSON array
-    if current_version < 13 {
+    if starting_version < 13 {
         let all_categories = serde_json::to_string(
             crate::services::sensitive_detector::PRIVACY_CATEGORY_IDS,
         )
@@ -448,6 +448,22 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
             params![migrated],
         )?;
         conn.execute("INSERT INTO schema_migrations (version) VALUES (13)", [])?;
+    }
+
+    // Log if this run upgraded the schema (useful for diagnosing cross-version
+    // backup restores that auto-backfill data via migrations 4/9/13).
+    let ending_version: i32 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    if ending_version > starting_version {
+        info!(
+            "Database schema upgraded: v{} -> v{}",
+            starting_version, ending_version
+        );
     }
 
     Ok(())
