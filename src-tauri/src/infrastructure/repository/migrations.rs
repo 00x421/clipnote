@@ -616,3 +616,207 @@ fn has_column(conn: &rusqlite::Connection, table_name: &str, column_name: &str) 
     }
     Ok(false)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::Connection;
+
+    /// Open an in-memory db with the same shape init_database uses (after
+    /// apply_idempotent_schema runs).
+    fn fresh_db() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        apply_idempotent_schema(&conn).unwrap();
+        conn
+    }
+
+    #[test]
+    fn apply_idempotent_schema_creates_all_tables() {
+        let conn = fresh_db();
+
+        let tables: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+
+        let expected = [
+            "clipboard_history",
+            "snippet_groups",
+            "snippets",
+            "file_groups",
+            "file_favorites",
+            "settings",
+            "saved_tags",
+            "entry_tags",
+            "sync_device",
+            "sync_upload_state",
+            "sync_tombstones",
+            "sync_applied_ops",
+            "clip_fts",
+            "clip_fts_data",    // auto-created by fts5
+            "clip_fts_idx",     // auto-created by fts5
+            "clip_fts_config",  // auto-created by fts5
+            "clip_fts_docsize", // auto-created by fts5
+        ];
+        for name in expected {
+            assert!(
+                tables.iter().any(|t| t == name),
+                "missing table: {} (have: {:?})",
+                name,
+                tables
+            );
+        }
+    }
+
+    #[test]
+    fn apply_idempotent_schema_creates_fts_triggers() {
+        let conn = fresh_db();
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name LIKE 'clip_fts_%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 3, "expected 3 FTS triggers (insert/delete/update)");
+    }
+
+    #[test]
+    fn apply_idempotent_schema_creates_all_indexes() {
+        let conn = fresh_db();
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                 WHERE type='index' AND name LIKE 'idx_%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            count >= 8,
+            "expected at least 8 idx_* indexes, got {}",
+            count
+        );
+    }
+
+    #[test]
+    fn apply_idempotent_schema_seeds_sync_singletons() {
+        let conn = fresh_db();
+        let device_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sync_device WHERE id = 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(device_count, 1);
+        let upload_state_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sync_upload_state WHERE id = 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(upload_state_count, 1);
+    }
+
+    #[test]
+    fn apply_idempotent_schema_is_idempotent() {
+        let conn = Connection::open_in_memory().unwrap();
+        apply_idempotent_schema(&conn).unwrap();
+        // Second invocation must not error
+        apply_idempotent_schema(&conn).unwrap();
+    }
+
+    #[test]
+    fn initialize_db_after_open_seeds_defaults_on_fresh_db() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize_db_after_open(&conn).unwrap();
+
+        // settings defaults
+        let theme: String = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'theme'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(theme, "system");
+
+        // saved_tags defaults (migration 3 ran on fresh db)
+        let sensitive: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM saved_tags WHERE name = 'sensitive'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(sensitive, 1);
+
+        // snippet groups seeded
+        let group_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM snippet_groups", [], |r| r.get(0))
+            .unwrap();
+        assert!(group_count >= 2, "expected default snippet groups");
+    }
+
+    #[test]
+    fn initialize_db_after_open_self_heals_dropped_table() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize_db_after_open(&conn).unwrap();
+
+        // Simulate corruption: drop a critical table
+        conn.execute("DROP TABLE saved_tags", []).unwrap();
+
+        // Re-running init must recreate the table (via apply_idempotent_schema)
+        initialize_db_after_open(&conn).unwrap();
+
+        // Table exists again; query should succeed and return 0 rows
+        // (default tag insertion is version-gated in migration 3, so it
+        // does NOT re-run — preserving user deletions).
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM saved_tags", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn saved_tags_deletions_persist_across_reinit() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize_db_after_open(&conn).unwrap();
+
+        // User deletes both system tags
+        conn.execute("DELETE FROM saved_tags", []).unwrap();
+        let after_delete: i64 = conn
+            .query_row("SELECT COUNT(*) FROM saved_tags", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(after_delete, 0);
+
+        // Re-init (simulates next boot) — must NOT resurrect defaults
+        initialize_db_after_open(&conn).unwrap();
+        let after_reinit: i64 = conn
+            .query_row("SELECT COUNT(*) FROM saved_tags", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(after_reinit, 0, "deleted tags must stay deleted");
+    }
+
+    #[test]
+    fn run_migrations_logs_upgrade_when_version_changes() {
+        // Indirectly verified: a fresh db starts at v0, after run_migrations
+        // the schema_migrations table records all versions 1..=13.
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn).unwrap();
+
+        let max_version: i32 = conn
+            .query_row(
+                "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(max_version, 13);
+    }
+}
