@@ -70,17 +70,8 @@ fn init_database() -> Result<(rusqlite::Connection, rusqlite::Connection, std::p
     )
     .map_err(|e| e.to_string())?;
 
-    crate::infrastructure::repository::migrations::run_migrations(&conn)
+    crate::infrastructure::repository::migrations::initialize_db_after_open(&conn)
         .map_err(|e| e.to_string())?;
-
-    crate::infrastructure::repository::migrations::seed_default_settings(&conn)
-        .map_err(|e| e.to_string())?;
-
-    crate::infrastructure::repository::migrations::seed_default_snippets(&conn)
-        .map_err(|e| e.to_string())?;
-
-    // Rebuild FTS index after migrations
-    let _ = conn.execute("INSERT INTO clip_fts(clip_fts) VALUES('rebuild')", []);
 
     // Open a read-only connection for concurrent reads (WAL allows this without locking)
     let read_conn = rusqlite::Connection::open_with_flags(
