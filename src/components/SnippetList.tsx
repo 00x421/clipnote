@@ -1,9 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
-import { Plus, Copy, Trash2, Pencil, FileText, X } from 'lucide-react';
+import { Plus, Copy, Trash2, Pencil, FileText, X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { setClipboardContent } from '../hooks/useApi';
+import { useAppState } from '../store/AppContext';
 import type { SnippetGroup, Snippet } from '../types';
 
 interface SnippetListProps {
@@ -104,6 +105,9 @@ export default function SnippetList({ groups, snippets, onCreateGroup, onDeleteG
   const [editingSnippet, setEditingSnippet] = useState<Snippet | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editContent, setEditContent] = useState('');
+  const { state, dispatch } = useAppState();
+  const sidebarCollapsed = state.sidebarCollapsed.snippets;
+  const setSidebarCollapsed = (v: boolean) => dispatch({ type: 'SET_SIDEBAR_COLLAPSED', payload: { key: 'snippets', value: v } });
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -190,34 +194,45 @@ export default function SnippetList({ groups, snippets, onCreateGroup, onDeleteG
   return (
     <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
       {/* Group list */}
-      <div style={{ width: 160, borderRight: '1px solid var(--mica-border)', background: 'var(--mica-layer)', display: 'flex', flexDirection: 'column' }}>
-        <div style={{ padding: 8 }}>
-          <button className="win-btn" style={{ width: '100%', justifyContent: 'center' }} onClick={() => setShowAddGroup(true)}>
-            <Plus size={14} /> 新建分组
+      <div style={{ width: sidebarCollapsed ? 28 : 160, borderRight: '1px solid var(--mica-border)', background: 'var(--mica-layer)', display: 'flex', flexDirection: 'column', transition: 'width 0.15s ease', overflow: 'hidden' }}>
+        {sidebarCollapsed ? (
+          <button className="win-btn icon-only" style={{ margin: '8px auto', width: 28, height: 28 }} onClick={() => setSidebarCollapsed(false)} title="展开侧栏">
+            <ChevronRight size={14} />
           </button>
-        </div>
-        <div style={{ flex: 1, overflowY: 'auto' }}>
-          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleGroupDragEnd}>
-            <SortableContext items={groups.map(g => g.id)} strategy={verticalListSortingStrategy}>
-              {groups.map(group => (
-                <SortableGroupItem
-                  key={group.id}
-                  group={group}
-                  active={selectedGroupId === group.id}
-                  renaming={renamingGroupId === group.id}
-                  renameValue={renameValue}
-                  renameRef={renameRef}
-                  onSelect={() => { setSelectedGroupId(group.id); setRenamingGroupId(null); }}
-                  onRenameStart={() => handleRenameStart(group)}
-                  onRenameConfirm={handleRenameConfirm}
-                  onRenameCancel={() => setRenamingGroupId(null)}
-                  onRenameChange={setRenameValue}
-                  onDelete={onDeleteGroup ? () => onDeleteGroup(group.id) : undefined}
-                />
-              ))}
-            </SortableContext>
-          </DndContext>
-        </div>
+        ) : (
+          <>
+            <div style={{ padding: 8, display: 'flex', gap: 4 }}>
+              <button className="win-btn" style={{ flex: 1, justifyContent: 'center' }} onClick={() => setShowAddGroup(true)}>
+                <Plus size={14} /> 新建分组
+              </button>
+              <button className="win-btn icon-only" style={{ width: 28, height: 28, flexShrink: 0 }} onClick={() => setSidebarCollapsed(true)} title="折叠侧栏">
+                <ChevronLeft size={14} />
+              </button>
+            </div>
+            <div style={{ flex: 1, overflowY: 'auto' }}>
+              <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleGroupDragEnd}>
+                <SortableContext items={groups.map(g => g.id)} strategy={verticalListSortingStrategy}>
+                  {groups.map(group => (
+                    <SortableGroupItem
+                      key={group.id}
+                      group={group}
+                      active={selectedGroupId === group.id}
+                      renaming={renamingGroupId === group.id}
+                      renameValue={renameValue}
+                      renameRef={renameRef}
+                      onSelect={() => { setSelectedGroupId(group.id); setRenamingGroupId(null); }}
+                      onRenameStart={() => handleRenameStart(group)}
+                      onRenameConfirm={handleRenameConfirm}
+                      onRenameCancel={() => setRenamingGroupId(null)}
+                      onRenameChange={setRenameValue}
+                      onDelete={onDeleteGroup ? () => onDeleteGroup(group.id) : undefined}
+                    />
+                  ))}
+                </SortableContext>
+              </DndContext>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Snippet list */}

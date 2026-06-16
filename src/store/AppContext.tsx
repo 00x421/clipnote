@@ -14,6 +14,7 @@ interface AppState {
   contentTypeFilter: string;
   isLoading: boolean;
   windowMode: WindowMode;
+  sidebarCollapsed: { snippets: boolean; files: boolean; tags: boolean };
 }
 
 export type AppAction =
@@ -34,6 +35,7 @@ export type AppAction =
   | { type: 'SET_LOADING'; payload: boolean }
   | { type: 'UPDATE_CLIPBOARD_ENTRY'; payload: ClipboardEntry }
   | { type: 'SET_WINDOW_MODE'; payload: WindowMode }
+  | { type: 'SET_SIDEBAR_COLLAPSED'; payload: { key: 'snippets' | 'files' | 'tags'; value: boolean } }
   | { type: 'SET_SETTING'; payload: { key: string; value: string } };
 
 export const initialState: AppState = {
@@ -77,6 +79,7 @@ export const initialState: AppState = {
   contentTypeFilter: '',
   isLoading: true,
   windowMode: 'normal',
+  sidebarCollapsed: { snippets: false, files: false, tags: false },
 };
 
 export function appReducer(state: AppState, action: AppAction): AppState {
@@ -134,6 +137,8 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       };
     case 'SET_WINDOW_MODE':
       return { ...state, windowMode: action.payload };
+    case 'SET_SIDEBAR_COLLAPSED':
+      return { ...state, sidebarCollapsed: { ...state.sidebarCollapsed, [action.payload.key]: action.payload.value } };
     case 'SET_SETTING': {
       const { key, value } = action.payload;
       const boolKeys = new Set(['autostart', 'deduplicate', 'sequential_mode', 'clipboard_monitoring', 'cloud_sync_enabled', 'cloud_sync_images', 'enable_top_snap']);
