@@ -436,3 +436,11 @@ export interface InstalledApp {
 export async function listInstalledApps(): Promise<InstalledApp[]> {
   return safeInvoke('list_installed_apps');
 }
+
+export interface IconRequest {
+  app_name: string;
+  exe_path: string;
+}
+export async function getAppIconPaths(items: IconRequest[]): Promise<Array<string | null>> {
+  return safeInvoke('get_app_icon_paths', { items });
+}

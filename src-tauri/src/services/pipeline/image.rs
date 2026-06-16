@@ -82,10 +82,30 @@ pub fn get_icons_dir() -> std::path::PathBuf {
     crate::global_state::get_current_data_dir().join("icons")
 }
 
-fn cache_app_icon(exe_path: &str, app_name: &str) {
+// Serializes icon extraction + cache writes across threads. Without this,
+// two concurrent `get_or_cache_icon_path` calls for the same `app_name`
+// (e.g. the lazy-load effect firing while `addManual` also fires for the
+// same app) could both pass the `icon_path.exists()` check, both run
+// `extract_icon_from_exe`, and both `fs::write` to the same PNG path —
+// racing on the file write and potentially leaving a truncated cache.
+fn icon_write_lock() -> &'static std::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+}
+
+pub fn cache_app_icon(exe_path: &str, app_name: &str) {
     let icons_dir = get_icons_dir();
     let _ = std::fs::create_dir_all(&icons_dir);
     let icon_path = icons_dir.join(format!("{}.png", app_name));
+    if icon_path.exists() {
+        return;
+    }
+
+    // Hold the lock across extraction + write so concurrent callers for the
+    // same app serialize. Cheap path (icon already cached) short-circuits
+    // above before acquiring the lock.
+    let _guard = icon_write_lock().lock().ok();
+    // Re-check inside the lock: another thread may have just written it.
     if icon_path.exists() {
         return;
     }
@@ -94,6 +114,21 @@ fn cache_app_icon(exe_path: &str, app_name: &str) {
         if let Some(png_bytes) = extract_icon_from_exe(exe_path) {
             let _ = std::fs::write(&icon_path, png_bytes);
         }
+    }
+}
+
+/// Return the cached icon path for `app_name`, extracting it from `exe_path`
+/// on first request. Returns None if extraction fails (or on non-Windows).
+pub fn get_or_cache_icon_path(exe_path: &str, app_name: &str) -> Option<std::path::PathBuf> {
+    let icons_dir = get_icons_dir();
+    let icon_path = icons_dir.join(format!("{}.png", app_name));
+    if !icon_path.exists() {
+        cache_app_icon(exe_path, app_name);
+    }
+    if icon_path.exists() {
+        Some(icon_path)
+    } else {
+        None
     }
 }
 
