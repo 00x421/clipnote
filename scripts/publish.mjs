@@ -33,16 +33,21 @@ execSync('npm run build:signed', { cwd: ROOT, stdio: 'inherit' });
 
 // 3. Locate the artifacts tauri produces.
 // Tauri 2 with `createUpdaterArtifacts: true` + NSIS target emits:
-//   *-setup.exe       (NSIS installer — same file used for manual install + updater)
-//   *-setup.exe.sig   (minisign signature for updater verification)
+//   <productName>_<version>_x64-setup.exe       (NSIS installer — same file used for manual install + updater)
+//   <productName>_<version>_x64-setup.exe.sig   (minisign signature for updater verification)
+//
+// Match by exact expected filename instead of globbing — otherwise stale
+// binaries from previous builds (different version) in the bundle dir get
+// picked up at random by readdirSync, producing a manifest whose `version`
+// field doesn't match the actual binary it points to.
 const bundleDir = join(ROOT, 'src-tauri/target/release/bundle/nsis');
-const files = readdirSync(bundleDir);
-const setupExeName = files.find(f => /-setup\.exe$/.test(f));
-const setupSigName = setupExeName ? `${setupExeName}.sig` : null;
+const setupExeName = `ClipNote_${version}_x64-setup.exe`;
+const setupSigName = `${setupExeName}.sig`;
 
-if (!setupExeName || !setupSigName) {
-  console.error('ERROR: Build artifacts missing in', bundleDir);
-  console.error('  Found:', files);
+if (!existsSync(join(bundleDir, setupExeName))) {
+  console.error(`ERROR: Expected ${setupExeName} not found in ${bundleDir}`);
+  console.error('  Found:', readdirSync(bundleDir));
+  console.error('  Check that tauri.conf.json version matches package.json version.');
   process.exit(1);
 }
 if (!existsSync(join(bundleDir, setupSigName))) {
