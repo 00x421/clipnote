@@ -38,3 +38,6 @@ src-tauri/target/
 .env
 .env.local
 src-tauri/.tauri/clipnote-updater.key
+
+# Local clone of the release repo (used by scripts/publish.mjs)
+.release-repo/

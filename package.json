@@ -1,7 +1,7 @@
 {
   "name": "clipnote",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.10",
   "description": "剪记 - 本地剪贴板工具",
   "type": "module",
   "scripts": {
@@ -11,7 +11,8 @@
     "tauri": "tauri",
     "test": "vitest run",
     "test:watch": "vitest",
-    "build:signed": "dotenv -e .env -- tauri build"
+    "build:signed": "dotenv -e .env -- tauri build",
+    "publish": "node scripts/publish.mjs"
   },
   "dependencies": {
     "@crabnebula/tauri-plugin-drag": "^2.1.0",
