@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Serialize, Clone)]
@@ -6,6 +6,12 @@ pub struct InstalledApp {
     pub name: String,
     pub exe_name: String,
     pub exe_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct IconRequest {
+    pub app_name: String,
+    pub exe_path: String,
 }
 
 #[cfg(target_os = "windows")]
@@ -149,4 +155,26 @@ pub fn list_installed_apps() -> Result<Vec<InstalledApp>, String> {
     #[cfg(not(target_os = "windows"))]
     let apps = stub_impl::list();
     Ok(apps)
+}
+
+/// Resolve icon paths for a batch of apps. Icons are extracted from each
+/// exe on first request and cached as PNGs in the icons dir; subsequent
+/// calls are cheap stat checks.
+///
+/// Runs on a blocking thread so the main thread doesn't stall while
+/// walking 50+ exes through ExtractIconExW.
+#[tauri::command]
+pub async fn get_app_icon_paths(items: Vec<IconRequest>) -> Result<Vec<Option<String>>, String> {
+    tokio::task::spawn_blocking(move || {
+        let out: Vec<Option<String>> = items
+            .into_iter()
+            .map(|req| {
+                crate::services::pipeline::image::get_or_cache_icon_path(&req.exe_path, &req.app_name)
+                    .map(|p| p.to_string_lossy().to_string())
+            })
+            .collect();
+        out
+    })
+    .await
+    .map_err(|e| e.to_string())
 }

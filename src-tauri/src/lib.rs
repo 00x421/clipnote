@@ -252,6 +252,7 @@ pub fn run() {
             commands::cloud_sync::cloud_sync_trigger_now,
             // Installed apps (for source-app blacklist picker)
             commands::installed_apps::list_installed_apps,
+            commands::installed_apps::get_app_icon_paths,
         ])
         .setup(|app| {
             info!("ClipNote setup...");
