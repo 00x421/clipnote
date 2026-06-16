@@ -346,6 +346,7 @@ function SortableTagItem({
         transition,
         cursor: isDragging ? 'grabbing' : (disabled ? 'text' : 'grab'),
         opacity: isDragging ? 0.5 : 1,
+        ...(colorPickerOpen ? { zIndex: 60 } : {}),
       }}
       {...(disabled ? {} : attributes)}
       {...(disabled ? {} : listeners)}
