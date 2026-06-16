@@ -33,13 +33,14 @@ interface ClipboardListProps {
   onTogglePin?: (id: number, pinned: boolean) => void;
   onDelete?: (id: number) => void;
   onOpen?: (id: number) => void;
+  onPastePlain?: (id: number) => void;
   onDoubleClick?: (id: number) => void;
   endReached?: () => void;
   maskOptions?: MaskOptions;
   onUpdateEntry?: (entry: ClipboardEntry) => void;
 }
 
-export default function ClipboardList({ items, selectedIds, focusedIndex, virtuosoRef, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onOpen, onDoubleClick, endReached, maskOptions, onUpdateEntry }: ClipboardListProps) {
+export default function ClipboardList({ items, selectedIds, focusedIndex, virtuosoRef, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onOpen, onPastePlain, onDoubleClick, endReached, maskOptions, onUpdateEntry }: ClipboardListProps) {
   const [revealedIds, setRevealedIds] = useState<Set<number>>(new Set());
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [expandedDetail, setExpandedDetail] = useState<ClipboardEntry | null>(null);
@@ -218,6 +219,7 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
                 onTogglePin={onTogglePin}
                 onDelete={onDelete}
                 onOpen={onOpen}
+                onPastePlain={onPastePlain}
                 onDoubleClick={onDoubleClick}
                 onToggleExpand={() => setExpandedId(prev => prev === entry.id ? null : entry.id)}
                 onToggleReveal={() => toggleReveal(entry.id)}

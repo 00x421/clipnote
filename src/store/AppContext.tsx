@@ -73,6 +73,7 @@ export const initialState: AppState = {
     cloud_sync_device_name: '',
     cloud_sync_folder: 'clipnote_sync',
     enable_top_snap: true,
+    excluded_apps: '[]',
   },
   searchQuery: '',
   sourceAppFilter: '',

@@ -250,6 +250,8 @@ pub fn run() {
             commands::cloud_sync::cloud_sync_enable,
             commands::cloud_sync::cloud_sync_disable,
             commands::cloud_sync::cloud_sync_trigger_now,
+            // Installed apps (for source-app blacklist picker)
+            commands::installed_apps::list_installed_apps,
         ])
         .setup(|app| {
             info!("ClipNote setup...");
@@ -272,6 +274,7 @@ pub fn run() {
                     // never read None during early clipboard events.
                     global_state::set_custom_sensitive_patterns(&settings.custom_sensitive_patterns);
                     global_state::set_privacy_categories(&settings.privacy_categories);
+                    global_state::set_excluded_apps(&settings.excluded_apps);
                     if settings.cloud_sync_enabled && !settings.webdav_url.is_empty() {
                         services::cloud_sync::start_sync_loop(app_handle.clone());
                     }

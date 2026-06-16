@@ -45,6 +45,14 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
     api.playSound().catch(e => console.warn('playSound failed:', e));
   }, [windowPinned, dispatch]);
 
+  const pasteItemPlain = useCallback(async (id: number) => {
+    const d = await api.getClipboardDetail(id);
+    await api.pasteContent(d.content, d.content_type, windowPinned);
+    api.incrementUseCount(id).catch(e => console.warn('incrementUseCount failed:', e));
+    bumpUseCount(historyRef, dispatch, id);
+    api.playSound().catch(e => console.warn('playSound failed:', e));
+  }, [windowPinned, dispatch]);
+
   const openItem = useCallback(async (id: number) => {
     const d = await api.getClipboardDetail(id);
     await api.openContent(d.content, d.content_type);
@@ -90,5 +98,5 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
     historyRef.current = history;
   }, []);
 
-  return { copyItem, pasteItem, openItem, togglePin, updateTags, snapPaste, deleteItem, deleteSelected, syncHistory };
+  return { copyItem, pasteItem, pasteItemPlain, openItem, togglePin, updateTags, snapPaste, deleteItem, deleteSelected, syncHistory };
 }

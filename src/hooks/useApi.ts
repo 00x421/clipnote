@@ -425,3 +425,14 @@ CMD_LABELS['prepare_drag_file'] = '准备拖拽文件';
 export async function prepareDragFile(content: string, ext: string): Promise<string> {
   return safeInvoke('prepare_drag_file', { content, ext });
 }
+
+// 已安装应用列表（用于排除应用选择）
+CMD_LABELS['list_installed_apps'] = '加载应用列表';
+export interface InstalledApp {
+  name: string;
+  exe_name: string;
+  exe_path: string | null;
+}
+export async function listInstalledApps(): Promise<InstalledApp[]> {
+  return safeInvoke('list_installed_apps');
+}

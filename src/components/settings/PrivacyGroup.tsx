@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ShieldCheck, Eye } from 'lucide-react';
 import type { Settings as SettingsType } from '../../types';
 import { CustomPatternsRow } from './CustomPatternsRow';
+import { ExcludedAppsRow } from './ExcludedAppsRow';
 import { getPrivacyCategoryIds } from '../../hooks/useApi';
 
 // Display labels for known category IDs. The authoritative ID list comes
@@ -101,6 +102,7 @@ export function PrivacyGroup({ settings, onUpdateSetting }: PrivacyGroupProps) {
           onChange={e => onUpdateSetting('privacy_suffix_visible', e.target.value)} />
       </div>
       <CustomPatternsRow patterns={settings.custom_sensitive_patterns} onUpdateSetting={onUpdateSetting} />
+      <ExcludedAppsRow value={settings.excluded_apps} onUpdateSetting={onUpdateSetting} />
     </>
   );
 }

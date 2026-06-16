@@ -1,6 +1,7 @@
 export { SettingsGroup } from './SettingsGroup';
 export { HotkeyRecorder } from './HotkeyRecorder';
 export { CustomPatternsRow } from './CustomPatternsRow';
+export { ExcludedAppsRow } from './ExcludedAppsRow';
 export { AppearanceGroup } from './AppearanceGroup';
 export { GeneralGroup } from './GeneralGroup';
 export { ClipboardGroup } from './ClipboardGroup';
