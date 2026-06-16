@@ -23,27 +23,65 @@ export function useWindowManager(): UseWindowManagerResult {
   const [shown, setShown] = useState(false);
 
   useEffect(() => {
-    const initSize = async () => {
-      try {
-        const factor = await appWindow.scaleFactor();
-        const size = await appWindow.outerSize();
-        const w = size.width / factor;
-        setTitleCompact(w <= 600);
-        if (w <= 520) setSidebarCollapsed(true);
-      } catch (e) { console.warn('Failed to get window size:', e); }
-    };
-    initSize();
-    const unlisten = appWindow.onResized(({ payload: size }) => {
-      const w = size.width;
-      if (w <= 520) {
+    // Three triggers call apply():
+    //   1. ResizeObserver on the current .app-window — fires on DOM layout
+    //      changes, reads clientWidth (CSS pixels, no scaleFactor math).
+    //   2. Tauri's native onResized — backup signal for fast drags / cold
+    //      layout where the DOM lags behind the actual OS window. Payload is
+    //      PhysicalSize so we don't read it — only use it as a re-check ping.
+    //   3. MutationObserver on document.body — re-attaches RO when the app
+    //      swaps between .app-window (normal mode) and .snap-root (snap/pill).
+    //      Without this, RO would hold a stale reference to the unmounted
+    //      .app-window after exiting snap, and auto-collapse would silently
+    //      stop working for the rest of the session.
+    let ro: ResizeObserver | null = null;
+    let currentEl: HTMLElement | null = null;
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+
+    const apply = () => {
+      const el = document.querySelector('.app-window') as HTMLElement | null;
+      if (!el) return;
+      const w = el.clientWidth;
+      setTitleCompact(w <= 600);
+      if (w <= 500) {
         if (!sidebarManualRef.current) setSidebarCollapsed(true);
       } else {
         sidebarManualRef.current = false;
         setSidebarCollapsed(false);
       }
-      setTitleCompact(w <= 600);
+    };
+
+    const sync = () => {
+      const el = document.querySelector('.app-window') as HTMLElement | null;
+      if (el === currentEl) return;
+      ro?.disconnect();
+      ro = null;
+      currentEl = el;
+      if (!el) return;
+      ro = new ResizeObserver(apply);
+      ro.observe(el);
+      apply();
+    };
+
+    sync();
+    const mo = new MutationObserver(sync);
+    mo.observe(document.body, { childList: true, subtree: true });
+
+    appWindow.onResized(() => apply()).then(fn => {
+      // Cleanup may have run before the promise resolved (e.g. StrictMode
+      // double-mount in dev). In that case unsubscribe immediately so we
+      // don't leak a native listener holding a stale DOM closure.
+      if (cancelled) fn();
+      else unlisten = fn;
     });
-    return () => { unlisten.then(fn => fn()); };
+
+    return () => {
+      cancelled = true;
+      mo.disconnect();
+      ro?.disconnect();
+      unlisten?.();
+    };
   }, []);
 
   useEffect(() => {
