@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Braces, FileText, Camera, Check, Clipboard, Type, Copy } from 'lucide-react';
+import { Braces, FileText, Camera, Check, Clipboard, Type, Copy, ClipboardPaste } from 'lucide-react';
 import type { ClipboardEntry } from '../../types';
 import { copyContentAsImage } from '../../utils/copyAsImage';
 import * as api from '../../hooks/useApi';
@@ -8,12 +8,13 @@ function isJsonContent(content: string): boolean {
   try { JSON.parse(content); return true; } catch { return false; }
 }
 
-export function QuickActions({ entry, content, formatted, onToggleFormat, onCopyAsText, onCopyPath, onUpdateEntry }: {
+export function QuickActions({ entry, content, formatted, onToggleFormat, onCopyAsText, onPastePlain, onCopyPath, onUpdateEntry }: {
   entry: ClipboardEntry;
   content: string;
   formatted: boolean;
   onToggleFormat: () => void;
   onCopyAsText: () => void;
+  onPastePlain?: () => void;
   onCopyPath?: () => void;
   onUpdateEntry?: (updated: ClipboardEntry) => void;
 }) {
@@ -37,6 +38,13 @@ export function QuickActions({ entry, content, formatted, onToggleFormat, onCopy
       label: 'Copy as Text',
       onClick: onCopyAsText,
     });
+    if (onPastePlain) {
+      actions.push({
+        icon: <ClipboardPaste size={11} />,
+        label: 'Paste Plain',
+        onClick: onPastePlain,
+      });
+    }
   }
 
   if (onCopyPath) {

@@ -79,6 +79,7 @@ export interface Settings {
   cloud_sync_device_name: string;
   cloud_sync_folder: string;
   enable_top_snap: boolean;
+  excluded_apps: string;
 }
 
 export type TabType = 'history' | 'snippets' | 'files' | 'tags' | 'settings';

@@ -120,6 +120,7 @@ function AppContent() {
                 onTogglePin: actions.togglePin,
                 onDelete: history.handleDeleteClipboard,
                 onOpen: actions.openItem,
+                onPastePlain: actions.pasteItemPlain,
                 onDoubleClick: actions.pasteItem,
                 loadMore,
                 hasActiveFilter: history.hasActiveFilter,

@@ -12,13 +12,25 @@ pub struct ValidatedContent {
     pub content_hash: i64,
 }
 
-/// Validate the transformed content: check echo prevention.
+/// Validate the transformed content: check echo prevention and source-app blacklist.
 /// Deduplication is handled at the persistence stage (DB-level).
 /// Returns None if the entry should be skipped.
 pub fn validate(transformed: &TransformedContent) -> Option<ValidatedContent> {
     // Echo prevention: skip if we just wrote this content ourselves
     if is_echo(transformed.content_hash) {
         return None;
+    }
+
+    // Source-app blacklist: skip captures from apps the user excluded
+    // (e.g. password managers). Match is case-insensitive against exe name.
+    if !transformed.source_app.is_empty() {
+        let excluded = crate::global_state::get_excluded_apps();
+        if excluded
+            .iter()
+            .any(|e| e.eq_ignore_ascii_case(&transformed.source_app))
+        {
+            return None;
+        }
     }
 
     Some(ValidatedContent {

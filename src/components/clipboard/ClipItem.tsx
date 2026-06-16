@@ -32,6 +32,7 @@ export interface ClipItemProps {
   onTogglePin?: (id: number, pinned: boolean) => void;
   onDelete?: (id: number) => void;
   onOpen?: (id: number) => void;
+  onPastePlain?: (id: number) => void;
   onDoubleClick?: (id: number) => void;
   onToggleExpand: () => void;
   onToggleReveal: () => void;
@@ -44,7 +45,7 @@ export interface ClipItemProps {
 export const ClipItem = memo(function ClipItem({
   entry, isExpanded, isSelected, isFocused, isMasked, isRevealed, showActions,
   expandedDetail, formatted, imageDims, maskOptions,
-  onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onOpen, onDoubleClick,
+  onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onOpen, onPastePlain, onDoubleClick,
   onToggleExpand, onToggleReveal, onImageLoad, onToggleFormat, onPrefetch, onUpdateEntry,
 }: ClipItemProps) {
   const [expandOpen, setExpandOpen] = useState(false);
@@ -202,6 +203,7 @@ export const ClipItem = memo(function ClipItem({
               onToggleFormat={onToggleFormat}
               onCopyAsText={handleCopyAsText}
               onUpdateEntry={onUpdateEntry}
+              onPastePlain={onPastePlain ? () => onPastePlain(entry.id) : undefined}
               {...(isImage && content && !content.startsWith('data:') ? { onCopyPath: () => { navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([content], { type: 'text/plain' }) })]); } } : {})}
             />
           </div>

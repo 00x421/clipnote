@@ -72,3 +72,29 @@ pub fn set_privacy_categories(json: &str) {
         *guard = Some(json.to_string());
     }
 }
+
+/// Cached excluded source apps (JSON array of exe-name strings) for the
+/// clipboard-monitoring blacklist. The validation stage reads this hot path
+/// on every clipboard change, so we cache it in memory rather than querying
+/// the DB each time.
+pub static EXCLUDED_APPS: Mutex<Option<String>> = Mutex::new(None);
+
+/// Returns cached excluded apps as a Vec<String> (lower-cased for case-insensitive
+/// comparison against source_app).
+pub fn get_excluded_apps() -> Vec<String> {
+    if let Ok(guard) = EXCLUDED_APPS.lock() {
+        if let Some(ref json) = *guard {
+            if let Ok(apps) = serde_json::from_str::<Vec<String>>(json) {
+                return apps.into_iter().map(|s| s.to_ascii_lowercase()).collect();
+            }
+        }
+    }
+    Vec::new()
+}
+
+/// Updates the cached excluded apps.
+pub fn set_excluded_apps(json: &str) {
+    if let Ok(mut guard) = EXCLUDED_APPS.lock() {
+        *guard = Some(json.to_string());
+    }
+}

@@ -12,4 +12,5 @@ pub mod data_path;
 pub mod background;
 pub mod backup;
 pub mod cloud_sync;
+pub mod installed_apps;
 

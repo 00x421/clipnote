@@ -48,6 +48,8 @@ pub struct Settings {
     pub cloud_sync_folder: String,
     #[serde(default = "default_true")]
     pub enable_top_snap: bool,
+    #[serde(default)]
+    pub excluded_apps: String,
 }
 
 fn default_true() -> bool { true }
@@ -85,6 +87,7 @@ impl Default for Settings {
             cloud_sync_device_name: String::new(),
             cloud_sync_folder: default_sync_folder(),
             enable_top_snap: true,
+            excluded_apps: "[]".to_string(),
         }
     }
 }
@@ -139,6 +142,7 @@ impl SettingsRepo {
                 "cloud_sync_device_name" => settings.cloud_sync_device_name = value,
                 "cloud_sync_folder" => settings.cloud_sync_folder = value,
                 "enable_top_snap" => settings.enable_top_snap = value == "true",
+                "excluded_apps" => settings.excluded_apps = value,
                 _ => {}
             }
         }
@@ -197,6 +201,7 @@ const VALID_KEYS: &[&str] = &[
     "cloud_sync_device_name",
     "cloud_sync_folder",
     "enable_top_snap",
+    "excluded_apps",
 ];
 
 fn validate_setting(key: &str, value: &str) -> Result<(), String> {
@@ -311,6 +316,18 @@ fn validate_setting(key: &str, value: &str) -> Result<(), String> {
             }
             if trimmed.contains('/') || trimmed.contains('\\') {
                 return Err("同步目录名不能包含 / 或 \\".into());
+            }
+        }
+        "excluded_apps" => {
+            let apps: Vec<String> = serde_json::from_str(value)
+                .map_err(|_| "excluded_apps must be a JSON array of strings")?;
+            if apps.len() > 200 {
+                return Err("excluded_apps 不能超过 200 个".into());
+            }
+            for a in &apps {
+                if a.len() > 200 {
+                    return Err("每个应用名不能超过 200 字符".into());
+                }
             }
         }
         _ => {}

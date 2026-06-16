@@ -23,6 +23,7 @@ interface HistoryTabProps {
   onTogglePin: (id: number, pinned: boolean) => void;
   onDelete: (id: number) => void;
   onOpen: (id: number) => void;
+  onPastePlain?: (id: number) => void;
   onDoubleClick: (id: number) => void;
   loadMore?: () => void;
   hasActiveFilter: boolean;
@@ -113,6 +114,7 @@ export default function ContentRouter({
             onTogglePin={historyProps.onTogglePin}
             onDelete={historyProps.onDelete}
             onOpen={historyProps.onOpen}
+            onPastePlain={historyProps.onPastePlain}
             onDoubleClick={historyProps.onDoubleClick}
             endReached={historyProps.hasActiveFilter ? undefined : historyProps.loadMore}
             onUpdateEntry={(entry) => dispatch({ type: 'UPDATE_CLIPBOARD_ENTRY', payload: entry })}

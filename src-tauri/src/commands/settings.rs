@@ -18,6 +18,9 @@ pub fn set_setting(state: tauri::State<AppState>, key: String, value: String) ->
     if key == "privacy_categories" {
         crate::global_state::set_privacy_categories(&value);
     }
+    if key == "excluded_apps" {
+        crate::global_state::set_excluded_apps(&value);
+    }
     Ok(())
 }
 
