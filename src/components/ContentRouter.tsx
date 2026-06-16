@@ -8,6 +8,7 @@ import SnippetList from './SnippetList';
 import FileList from './FileList';
 import TagManager from './TagManager';
 import SettingsPanel from './SettingsPanel';
+import { MarqueeInput } from './MarqueeInput';
 import * as api from '../hooks/useApi';
 
 interface HistoryTabProps {
@@ -78,7 +79,7 @@ export default function ContentRouter({
       {activeTab === 'history' && <div className="content-header">
         <div className="search-box" role="search">
           <Search size={14} />
-          <input
+          <MarqueeInput
             type="text"
             ref={historyProps.searchInputRef}
             placeholder="搜索剪贴板..."

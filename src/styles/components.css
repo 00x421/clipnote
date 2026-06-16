@@ -531,6 +531,17 @@
 }
 .setting-row-icon { color: var(--text-3); display: flex; align-items: center; flex-shrink: 0; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid var(--border); }
+
+/* Marquee scroll for overflowing placeholder text in narrow inputs.
+   Distance is set via --placeholder-distance (px); when 0 the keyframe
+   effectively does nothing. */
+@keyframes placeholderMarquee {
+  0%, 12% { transform: translateX(0); }
+  88%, 100% { transform: translateX(calc(-1 * var(--placeholder-distance, 0px))); }
+}
+.placeholder-marquee {
+  animation: placeholderMarquee 5s ease-in-out infinite alternate;
+}
 .setting-row:last-child { border-bottom: none; }
 .setting-label { font-size: 13px; font-weight: 400; }
 .setting-sublabel { font-size: 11px; color: var(--text-3); margin-top: 2px; }
