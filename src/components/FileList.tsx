@@ -1,9 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
-import { Plus, Trash2, Folder, File, ExternalLink, FolderOpen, Pencil, X, FolderClosed } from 'lucide-react';
+import { Plus, Trash2, Folder, File, ExternalLink, FolderOpen, Pencil, X, FolderClosed, ChevronLeft, ChevronRight } from 'lucide-react';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, rectSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { openFile, pickFileFavorite } from '../hooks/useApi';
+import { useAppState } from '../store/AppContext';
 import type { FileGroup, FileFavorite } from '../types';
 
 interface FileListProps {
@@ -142,6 +143,9 @@ export default function FileList({ groups, files, onCreateGroup, onDeleteGroup, 
   const [newGroupName, setNewGroupName] = useState('');
   const [renamingGroupId, setRenamingGroupId] = useState<number | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  const { state, dispatch } = useAppState();
+  const sidebarCollapsed = state.sidebarCollapsed.files;
+  const setSidebarCollapsed = (v: boolean) => dispatch({ type: 'SET_SIDEBAR_COLLAPSED', payload: { key: 'files', value: v } });
   const renameRef = useRef<HTMLInputElement>(null);
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
@@ -236,34 +240,45 @@ export default function FileList({ groups, files, onCreateGroup, onDeleteGroup, 
   return (
     <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
       {/* Group list */}
-      <div style={{ width: 160, borderRight: '1px solid var(--mica-border)', background: 'var(--mica-layer)', display: 'flex', flexDirection: 'column' }}>
-        <div style={{ padding: 8 }}>
-          <button className="win-btn" style={{ width: '100%', justifyContent: 'center' }} onClick={() => setShowAddGroup(true)}>
-            <Plus size={14} /> 新建分组
+      <div style={{ width: sidebarCollapsed ? 28 : 160, borderRight: '1px solid var(--mica-border)', background: 'var(--mica-layer)', display: 'flex', flexDirection: 'column', transition: 'width 0.15s ease', overflow: 'hidden' }}>
+        {sidebarCollapsed ? (
+          <button className="win-btn icon-only" style={{ margin: '8px auto', width: 28, height: 28 }} onClick={() => setSidebarCollapsed(false)} title="展开侧栏">
+            <ChevronRight size={14} />
           </button>
-        </div>
-        <div style={{ flex: 1, overflowY: 'auto' }}>
-          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleGroupDragEnd}>
-            <SortableContext items={groups.map(g => g.id)} strategy={verticalListSortingStrategy}>
-              {groups.map(group => (
-                <SortableGroupItem
-                  key={group.id}
-                  group={group}
-                  active={selectedGroupId === group.id}
-                  renaming={renamingGroupId === group.id}
-                  renameValue={renameValue}
-                  renameRef={renameRef}
-                  onSelect={() => { setSelectedGroupId(group.id); setRenamingGroupId(null); }}
-                  onRenameStart={() => handleRenameStart(group)}
-                  onRenameConfirm={handleRenameConfirm}
-                  onRenameCancel={() => setRenamingGroupId(null)}
-                  onRenameChange={setRenameValue}
-                  onDelete={onDeleteGroup ? () => onDeleteGroup(group.id) : undefined}
-                />
-              ))}
-            </SortableContext>
-          </DndContext>
-        </div>
+        ) : (
+          <>
+            <div style={{ padding: 8, display: 'flex', gap: 4 }}>
+              <button className="win-btn" style={{ flex: 1, justifyContent: 'center' }} onClick={() => setShowAddGroup(true)}>
+                <Plus size={14} /> 新建分组
+              </button>
+              <button className="win-btn icon-only" style={{ width: 28, height: 28, flexShrink: 0 }} onClick={() => setSidebarCollapsed(true)} title="折叠侧栏">
+                <ChevronLeft size={14} />
+              </button>
+            </div>
+            <div style={{ flex: 1, overflowY: 'auto' }}>
+              <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleGroupDragEnd}>
+                <SortableContext items={groups.map(g => g.id)} strategy={verticalListSortingStrategy}>
+                  {groups.map(group => (
+                    <SortableGroupItem
+                      key={group.id}
+                      group={group}
+                      active={selectedGroupId === group.id}
+                      renaming={renamingGroupId === group.id}
+                      renameValue={renameValue}
+                      renameRef={renameRef}
+                      onSelect={() => { setSelectedGroupId(group.id); setRenamingGroupId(null); }}
+                      onRenameStart={() => handleRenameStart(group)}
+                      onRenameConfirm={handleRenameConfirm}
+                      onRenameCancel={() => setRenamingGroupId(null)}
+                      onRenameChange={setRenameValue}
+                      onDelete={onDeleteGroup ? () => onDeleteGroup(group.id) : undefined}
+                    />
+                  ))}
+                </SortableContext>
+              </DndContext>
+            </div>
+          </>
+        )}
       </div>
 
       {/* File list */}

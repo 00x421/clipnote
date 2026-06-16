@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef } from 'react';
-import { Copy, Tag, Pencil, Trash2, Palette, Plus, X } from 'lucide-react';
+import { Copy, Tag, Pencil, Trash2, Palette, Plus, X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import * as api from '../hooks/useApi';
 import { getClipboardDetail, setClipboardContent, incrementUseCount } from '../hooks/useApi';
 import { refreshTagColors } from './clipboard/TagRow';
+import { useAppState } from '../store/AppContext';
 import type { ClipboardEntry } from '../types';
 
 interface TagManagerProps {
@@ -25,6 +26,9 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
   const [colorPickerTag, setColorPickerTag] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [newTagName, setNewTagName] = useState('');
+  const { state, dispatch } = useAppState();
+  const sidebarCollapsed = state.sidebarCollapsed.tags;
+  const setSidebarCollapsed = (v: boolean) => dispatch({ type: 'SET_SIDEBAR_COLLAPSED', payload: { key: 'tags', value: v } });
   const renameRef = useRef<HTMLInputElement>(null);
 
   const sensors = useSensors(
@@ -184,45 +188,56 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
   return (
     <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
       {/* Tag list sidebar */}
-      <div style={{ width: 160, borderRight: '1px solid var(--mica-border)', background: 'var(--mica-layer)', display: 'flex', flexDirection: 'column' }}>
-        <div style={{ padding: 8 }}>
-          <button className="win-btn accent" style={{ width: '100%', justifyContent: 'center' }} onClick={() => setShowCreate(true)}>
-            <Plus size={14} /> 新建标签
+      <div style={{ width: sidebarCollapsed ? 28 : 160, borderRight: '1px solid var(--mica-border)', background: 'var(--mica-layer)', display: 'flex', flexDirection: 'column', transition: 'width 0.15s ease', overflow: 'hidden' }}>
+        {sidebarCollapsed ? (
+          <button className="win-btn icon-only" style={{ margin: '8px auto', width: 28, height: 28 }} onClick={() => setSidebarCollapsed(false)} title="展开侧栏">
+            <ChevronRight size={14} />
           </button>
-        </div>
-        <div style={{ flex: 1, overflowY: 'auto' }}>
-          {tagList.length === 0 ? (
-            <div style={{ padding: '12px 8px', fontSize: 11, color: 'var(--text-3)', textAlign: 'center', lineHeight: 1.6 }}>
-              暂无标签<br />点击上方按钮新建
+        ) : (
+          <>
+            <div style={{ padding: 8, display: 'flex', gap: 4 }}>
+              <button className="win-btn accent" style={{ flex: 1, justifyContent: 'center' }} onClick={() => setShowCreate(true)}>
+                <Plus size={14} /> 新建标签
+              </button>
+              <button className="win-btn icon-only" style={{ width: 28, height: 28, flexShrink: 0 }} onClick={() => setSidebarCollapsed(true)} title="折叠侧栏">
+                <ChevronLeft size={14} />
+              </button>
             </div>
-          ) : (
-            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-              <SortableContext items={tagList.map(([n]) => n)} strategy={verticalListSortingStrategy}>
-                {tagList.map(([tag, count]) => (
-                  <SortableTagItem
-                    key={tag}
-                    tag={tag}
-                    count={count}
-                    color={tagColors[tag]}
-                    active={selectedTag === tag}
-                    renaming={renamingTag === tag}
-                    renameValue={renameValue}
-                    renameRef={renameRef}
-                    colorPickerOpen={colorPickerTag === tag}
-                    onSelect={() => { setSelectedTag(selectedTag === tag ? null : tag); setColorPickerTag(null); }}
-                    onRenameStart={() => { setRenamingTag(tag); setRenameValue(tag); }}
-                    onRenameConfirm={handleRenameConfirm}
-                    onRenameCancel={() => setRenamingTag(null)}
-                    onRenameChange={setRenameValue}
-                    onColorToggle={() => setColorPickerTag(tag)}
-                    onColorChange={(c) => handleColorChange(tag, c)}
-                    onDelete={() => setDeletingTag(tag)}
-                  />
-                ))}
-              </SortableContext>
-            </DndContext>
-          )}
-        </div>
+            <div style={{ flex: 1, overflowY: 'auto' }}>
+              {tagList.length === 0 ? (
+                <div style={{ padding: '12px 8px', fontSize: 11, color: 'var(--text-3)', textAlign: 'center', lineHeight: 1.6 }}>
+                  暂无标签<br />点击上方按钮新建
+                </div>
+              ) : (
+                <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+                  <SortableContext items={tagList.map(([n]) => n)} strategy={verticalListSortingStrategy}>
+                    {tagList.map(([tag, count]) => (
+                      <SortableTagItem
+                        key={tag}
+                        tag={tag}
+                        count={count}
+                        color={tagColors[tag]}
+                        active={selectedTag === tag}
+                        renaming={renamingTag === tag}
+                        renameValue={renameValue}
+                        renameRef={renameRef}
+                        colorPickerOpen={colorPickerTag === tag}
+                        onSelect={() => { setSelectedTag(selectedTag === tag ? null : tag); setColorPickerTag(null); }}
+                        onRenameStart={() => { setRenamingTag(tag); setRenameValue(tag); }}
+                        onRenameConfirm={handleRenameConfirm}
+                        onRenameCancel={() => setRenamingTag(null)}
+                        onRenameChange={setRenameValue}
+                        onColorToggle={() => setColorPickerTag(tag)}
+                        onColorChange={(c) => handleColorChange(tag, c)}
+                        onDelete={() => setDeletingTag(tag)}
+                      />
+                    ))}
+                  </SortableContext>
+                </DndContext>
+              )}
+            </div>
+          </>
+        )}
       </div>
 
       {/* Tag content */}
