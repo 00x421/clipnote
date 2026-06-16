@@ -32,18 +32,6 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
         <ClipboardGroup settings={settings} onUpdateSetting={onUpdateSetting} />
       </SettingsGroup>
 
-      <SettingsGroup title="键盘导航" icon={<Keyboard size={14} />} defaultOpen={false}>
-        <div className="shortcut-list">
-          <div className="shortcut-row"><span className="shortcut-desc">上下移动焦点</span><span className="shortcut-keys"><kbd>↑</kbd><kbd>↓</kbd></span></div>
-          <div className="shortcut-row"><span className="shortcut-desc">粘贴当前条目</span><span className="shortcut-keys"><kbd>Enter</kbd></span></div>
-          <div className="shortcut-row"><span className="shortcut-desc">删除当前条目</span><span className="shortcut-keys"><kbd>Delete</kbd></span></div>
-          <div className="shortcut-row"><span className="shortcut-desc">清除选中 / 隐藏窗口</span><span className="shortcut-keys"><kbd>Esc</kbd></span></div>
-          <div className="shortcut-row"><span className="shortcut-desc">聚焦搜索框</span><span className="shortcut-keys"><kbd>/</kbd> <span className="shortcut-or">或</span> <kbd>Ctrl</kbd><kbd>F</kbd></span></div>
-          <div className="shortcut-row"><span className="shortcut-desc">全选</span><span className="shortcut-keys"><kbd>Ctrl</kbd><kbd>A</kbd></span></div>
-          <div className="shortcut-row"><span className="shortcut-desc">快速粘贴置顶项</span><span className="shortcut-keys"><kbd>Alt</kbd><kbd>1</kbd>~<kbd>9</kbd></span></div>
-        </div>
-      </SettingsGroup>
-
       <SettingsGroup title="隐私" icon={<Shield size={14} />} defaultOpen={false}>
         <PrivacyGroup settings={settings} onUpdateSetting={onUpdateSetting} />
       </SettingsGroup>
@@ -54,6 +42,18 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
 
       <SettingsGroup title="云端同步" icon={<Cloud size={14} />} defaultOpen={false}>
         <CloudSyncGroup settings={settings} onUpdateSetting={onUpdateSetting} />
+      </SettingsGroup>
+
+      <SettingsGroup title="键盘导航" icon={<Keyboard size={14} />} defaultOpen={false}>
+        <div className="shortcut-list">
+          <div className="shortcut-row"><span className="shortcut-desc">上下移动焦点</span><span className="shortcut-keys"><kbd>↑</kbd><kbd>↓</kbd></span></div>
+          <div className="shortcut-row"><span className="shortcut-desc">粘贴当前条目</span><span className="shortcut-keys"><kbd>Enter</kbd></span></div>
+          <div className="shortcut-row"><span className="shortcut-desc">删除当前条目</span><span className="shortcut-keys"><kbd>Delete</kbd></span></div>
+          <div className="shortcut-row"><span className="shortcut-desc">清除选中 / 隐藏窗口</span><span className="shortcut-keys"><kbd>Esc</kbd></span></div>
+          <div className="shortcut-row"><span className="shortcut-desc">聚焦搜索框</span><span className="shortcut-keys"><kbd>/</kbd> <span className="shortcut-or">或</span> <kbd>Ctrl</kbd><kbd>F</kbd></span></div>
+          <div className="shortcut-row"><span className="shortcut-desc">全选</span><span className="shortcut-keys"><kbd>Ctrl</kbd><kbd>A</kbd></span></div>
+          <div className="shortcut-row"><span className="shortcut-desc">快速粘贴置顶项</span><span className="shortcut-keys"><kbd>Alt</kbd><kbd>1</kbd>~<kbd>9</kbd></span></div>
+        </div>
       </SettingsGroup>
 
       <SettingsGroup title="关于" icon={<Info size={14} />} defaultOpen={false}>
