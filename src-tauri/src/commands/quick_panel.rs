@@ -1,6 +1,7 @@
 use crate::global_state::LAST_ACTIVE_HWND;
 use crate::domain::models::calc_hash;
 use crate::services::pipeline;
+use crate::commands::system::write_html_and_text;
 use arboard::Clipboard;
 use base64::Engine;
 use std::sync::atomic::Ordering;
@@ -150,6 +151,16 @@ fn write_text_with_retry(content: &str) -> Result<(), String> {
     Err("Failed to write text to clipboard".into())
 }
 
+fn write_html_with_retry(html: &str, text: &str) -> Result<(), String> {
+    for _ in 0..5 {
+        if write_html_and_text(html, text).is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    Err("Failed to write HTML to clipboard".into())
+}
+
 fn write_image_with_retry(content: &str) -> Result<(), String> {
     let rgba = if content.starts_with("data:") {
         let b64 = content.split(',').nth(1).ok_or("Invalid data URL")?;
@@ -212,6 +223,7 @@ pub async fn paste_content(
     content: String,
     content_type: String,
     pinned: bool,
+    html_content: Option<String>,
 ) -> Result<(), String> {
     // 0. Mark hash for echo prevention before writing
     pipeline::mark_written_hash(calc_hash(&content));
@@ -219,6 +231,8 @@ pub async fn paste_content(
     // 1. Write to clipboard (with retry)
     if content_type == "image" {
         write_image_with_retry(&content)?;
+    } else if let Some(html) = html_content.as_ref().filter(|h| !h.trim().is_empty()) {
+        write_html_with_retry(html, &content)?;
     } else {
         write_text_with_retry(&content)?;
     }

@@ -236,8 +236,15 @@ pub fn prepare_drag_file(content: String, ext: String) -> Result<String, String>
 }
 
 #[tauri::command]
-pub fn set_clipboard_html(html: String) -> Result<(), String> {
-    pipeline::mark_written_hash(calc_hash(&html));
+pub fn set_clipboard_html(html: String, text: String) -> Result<(), String> {
+    pipeline::mark_written_hash(calc_hash(&text));
+    write_html_and_text(&html, &text)
+}
+
+/// Write both CF_HTML (UTF-8 with proper header) and CF_UNICODETEXT to the
+/// clipboard in a single atomic operation. Public so quick_panel::paste_content
+/// can reuse it for the unified paste path.
+pub fn write_html_and_text(html: &str, text: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         use windows::Win32::System::DataExchange::{
@@ -248,6 +255,8 @@ pub fn set_clipboard_html(html: String) -> Result<(), String> {
         use windows::Win32::Foundation::HANDLE;
         use windows::core::PCWSTR;
 
+        let html_payload = build_cf_html(html);
+
         unsafe {
             if OpenClipboard(None).is_err() {
                 return Err("Failed to open clipboard".to_string());
@@ -255,42 +264,142 @@ pub fn set_clipboard_html(html: String) -> Result<(), String> {
 
             let _ = EmptyClipboard();
 
+            // CF_HTML
             let cf_html_name: Vec<u16> = "HTML Format\0".encode_utf16().collect();
             let cf_html = RegisterClipboardFormatW(PCWSTR(cf_html_name.as_ptr()));
-
-            let html_bytes = html.encode_utf16().chain(std::iter::once(0u16)).collect::<Vec<u16>>();
-            let byte_len = html_bytes.len() * 2;
-
-            let h_mem = GlobalAlloc(GMEM_MOVEABLE, byte_len).map_err(|e| {
-                let _ = CloseClipboard();
-                e.to_string()
-            })?;
-
-            let ptr = GlobalLock(h_mem);
-            if ptr.is_null() {
-                let _ = CloseClipboard();
-                return Err("Failed to lock memory".to_string());
+            if cf_html != 0 {
+                let alloc_size = html_payload.len() + 1; // +1 for null terminator
+                if let Ok(h_mem) = GlobalAlloc(GMEM_MOVEABLE, alloc_size) {
+                    let ptr = GlobalLock(h_mem);
+                    if !ptr.is_null() {
+                        std::ptr::copy_nonoverlapping(html_payload.as_ptr(), ptr as *mut u8, html_payload.len());
+                        std::ptr::write(ptr.add(html_payload.len()) as *mut u8, 0u8);
+                        let _ = GlobalUnlock(h_mem);
+                        let _ = SetClipboardData(cf_html, Some(HANDLE(h_mem.0)));
+                    }
+                }
             }
 
-            std::ptr::copy_nonoverlapping(html_bytes.as_ptr() as *const u8, ptr as *mut u8, byte_len);
-            let _ = GlobalUnlock(h_mem);
+            // CF_UNICODETEXT (plain text fallback for apps that don't read HTML)
+            let text_wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0u16)).collect();
+            let byte_len = text_wide.len() * 2;
+            if let Ok(h_text) = GlobalAlloc(GMEM_MOVEABLE, byte_len) {
+                let ptr = GlobalLock(h_text);
+                if !ptr.is_null() {
+                    std::ptr::copy_nonoverlapping(text_wide.as_ptr() as *const u8, ptr as *mut u8, byte_len);
+                    let _ = GlobalUnlock(h_text);
+                    let _ = SetClipboardData(0x000D_u32, Some(HANDLE(h_text.0))); // CF_UNICODETEXT = 13
+                }
+            }
 
-            let _ = SetClipboardData(cf_html, Some(HANDLE(h_mem.0)));
-
-            // Close Win32 clipboard first so arboard can open it. There is a tiny
-            // race window where another app could seize the clipboard between
-            // CloseClipboard and arboard's OpenClipboard, but this ordering is still
-            // safer than holding the Win32 clipboard open while arboard tries to open it.
             let _ = CloseClipboard();
-
-            let mut cb = Clipboard::new().map_err(|e| e.to_string())?;
-            cb.set_text(&html).map_err(|e| e.to_string())?;
         }
+        Ok(())
     }
     #[cfg(not(target_os = "windows"))]
     {
+        // No CF_HTML on non-Windows; just write plain text.
+        let _ = html;
         let mut cb = Clipboard::new().map_err(|e| e.to_string())?;
-        cb.set_text(&html).map_err(|e| e.to_string())?;
+        cb.set_text(text).map_err(|e| e.to_string())
     }
-    Ok(())
+}
+
+/// Build a CF_HTML byte payload with the required Version/StartHTML/EndHTML/
+/// StartFragment/EndFragment header. All offsets are byte offsets into the
+/// returned buffer (CF_HTML is UTF-8 on Windows).
+#[cfg(target_os = "windows")]
+fn build_cf_html(fragment: &str) -> Vec<u8> {
+    let format_header = |start_html: usize, end_html: usize, start_fragment: usize, end_fragment: usize| -> String {
+        format!(
+            "Version:0.9\r\nStartHTML:{:010}\r\nEndHTML:{:010}\r\nStartFragment:{:010}\r\nEndFragment:{:010}\r\n",
+            start_html, end_html, start_fragment, end_fragment,
+        )
+    };
+
+    // Compute header length with a dummy pass so we know where HTML starts.
+    let header_len = format_header(0, 0, 0, 0).len();
+
+    let ctx_start = "<html><body>\r\n<!--StartFragment-->";
+    let ctx_end = "<!--EndFragment-->\r\n</body>\r\n</html>";
+
+    let start_html = header_len;
+    let start_fragment = start_html + ctx_start.len();
+    let end_fragment = start_fragment + fragment.as_bytes().len();
+    let end_html = end_fragment + ctx_end.len();
+
+    let header = format_header(start_html, end_html, start_fragment, end_fragment);
+    debug_assert_eq!(header.len(), header_len);
+
+    let mut bytes = Vec::with_capacity(end_html);
+    bytes.extend_from_slice(header.as_bytes());
+    bytes.extend_from_slice(ctx_start.as_bytes());
+    bytes.extend_from_slice(fragment.as_bytes());
+    bytes.extend_from_slice(ctx_end.as_bytes());
+    bytes
+}
+
+#[cfg(test)]
+#[cfg(target_os = "windows")]
+mod tests {
+    use super::*;
+
+    fn parse_cf_html_header(payload: &[u8]) -> (usize, usize, usize, usize) {
+        let s = std::str::from_utf8(payload).unwrap();
+        let mut vals = [0usize; 4];
+        let keys = ["StartHTML:", "EndHTML:", "StartFragment:", "EndFragment:"];
+        for (i, key) in keys.iter().enumerate() {
+            let pos = s.find(key).unwrap();
+            let num_start = pos + key.len();
+            let num_end = s[num_start..].find(|c: char| !c.is_ascii_digit()).map(|e| num_start + e).unwrap();
+            vals[i] = s[num_start..num_end].parse().unwrap();
+        }
+        (vals[0], vals[1], vals[2], vals[3])
+    }
+
+    #[test]
+    fn cf_html_offsets_correct_for_ascii_fragment() {
+        let payload = build_cf_html("<b>Hello</b>");
+        let (start_html, end_html, start_frag, end_frag) = parse_cf_html_header(&payload);
+
+        // StartHTML points to "<html><body>"
+        let html_tag = std::str::from_utf8(&payload[start_html..start_html + 5]).unwrap();
+        assert_eq!(html_tag, "<html");
+
+        // StartFragment points to "<b>"
+        assert_eq!(payload[start_frag..].iter().take(3).copied().collect::<Vec<_>>(), b"<b>");
+
+        // EndFragment points right after "</b>"
+        assert_eq!(&payload[end_frag..end_frag + 7], b"<!--End");
+
+        assert_eq!(end_html, payload.len());
+        assert!(start_html < start_frag);
+        assert!(start_frag < end_frag);
+        assert!(end_frag < end_html);
+    }
+
+    #[test]
+    fn cf_html_offsets_correct_for_multibyte_fragment() {
+        // Chinese chars are 3 bytes each in UTF-8; offsets must be byte offsets,
+        // not char counts. This is the bug class that broke the old impl.
+        let fragment = "<p>你好世界</p>";
+        let payload = build_cf_html(fragment);
+        let (_, _, start_frag, end_frag) = parse_cf_html_header(&payload);
+
+        let extracted = std::str::from_utf8(&payload[start_frag..end_frag]).unwrap();
+        assert_eq!(extracted, fragment);
+    }
+
+    #[test]
+    fn cf_html_header_has_required_fields() {
+        let payload = build_cf_html("x");
+        let s = std::str::from_utf8(&payload).unwrap();
+        assert!(s.starts_with("Version:0.9\r\n"));
+        assert!(s.contains("StartHTML:"));
+        assert!(s.contains("EndHTML:"));
+        assert!(s.contains("StartFragment:"));
+        assert!(s.contains("EndFragment:"));
+        assert!(s.contains("<!--StartFragment-->"));
+        assert!(s.contains("<!--EndFragment-->"));
+    }
 }

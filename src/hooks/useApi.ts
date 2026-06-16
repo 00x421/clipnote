@@ -252,6 +252,11 @@ export async function setClipboardImage(dataUrl: string): Promise<void> {
   return safeInvoke('set_clipboard_image', { dataUrl });
 }
 
+// 写入富文本：CF_HTML + CF_UNICODETEXT 同时设置，粘贴到 Word/富文本框时保留格式
+export async function setClipboardHtml(html: string, text: string): Promise<void> {
+  return safeInvoke('set_clipboard_html', { html, text });
+}
+
 export async function openFile(path: string): Promise<void> {
   return safeInvoke('open_file', { path });
 }
@@ -265,8 +270,8 @@ export async function getAppIconPath(appName: string): Promise<string | null> {
 }
 
 // 统一粘贴：写入剪贴板 + 恢复前台窗口 + 模拟 Ctrl+V
-export async function pasteContent(content: string, contentType: string, pinned: boolean): Promise<void> {
-  return safeInvoke('paste_content', { content, contentType, pinned });
+export async function pasteContent(content: string, contentType: string, pinned: boolean, htmlContent?: string): Promise<void> {
+  return safeInvoke('paste_content', { content, contentType, pinned, htmlContent });
 }
 
 // 设置窗口置顶模式（always_on_top + WS_EX_NOACTIVATE）
