@@ -26,6 +26,8 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
     const d = await api.getClipboardDetail(id);
     if (d.content_type === 'image') {
       await api.setClipboardImage(d.content);
+    } else if (d.html_content) {
+      await api.setClipboardHtml(d.html_content, d.content);
     } else {
       await api.setClipboardContent(d.content);
     }
@@ -37,7 +39,7 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
 
   const pasteItem = useCallback(async (id: number) => {
     const d = await api.getClipboardDetail(id);
-    await api.pasteContent(d.content, d.content_type, windowPinned);
+    await api.pasteContent(d.content, d.content_type, windowPinned, d.html_content);
     api.incrementUseCount(id).catch(e => console.warn('incrementUseCount failed:', e));
     bumpUseCount(historyRef, dispatch, id);
     api.playSound().catch(e => console.warn('playSound failed:', e));
@@ -66,7 +68,7 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
 
   const snapPaste = useCallback(async (id: number, pinned: boolean) => {
     const d = await api.getClipboardDetail(id);
-    await api.pasteContent(d.content, d.content_type, pinned);
+    await api.pasteContent(d.content, d.content_type, pinned, d.html_content);
     api.incrementUseCount(id).catch(e => console.warn('incrementUseCount failed:', e));
     bumpUseCount(historyRef, dispatch, id);
     api.playSound().catch(e => console.warn('playSound failed:', e));
