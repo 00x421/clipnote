@@ -4,6 +4,7 @@ import { Pin, X, Search, Inbox, ChevronsDown, ChevronsUp } from 'lucide-react';
 import type { ClipboardEntry } from '../types';
 import { SnapClipCard } from './snap/SnapClipCard';
 import { PRIMARY_FILTERS, MORE_FILTERS, ALL_FILTERS } from './snap/constants';
+import { MarqueeInput } from './MarqueeInput';
 
 interface SnapPanelProps {
   items: ClipboardEntry[];
@@ -215,7 +216,7 @@ export default function SnapPanel({
           </div>
           <div className="snap-h-search">
             <Search size={12} className="snap-h-search-icon" />
-            <input
+            <MarqueeInput
               className="snap-search-input snap-h-search-input"
               type="text"
               placeholder="搜索…"
@@ -297,7 +298,7 @@ export default function SnapPanel({
 
       <div className="snap-search">
         <Search className="snap-search-icon" size={14} />
-        <input
+        <MarqueeInput
           className="snap-search-input"
           type="text"
           placeholder="搜索剪贴板内容…"
