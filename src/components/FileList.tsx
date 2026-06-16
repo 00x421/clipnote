@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
-import { Plus, Trash2, Folder, File, ExternalLink, FolderOpen, Pencil, X, FolderClosed, GripVertical } from 'lucide-react';
+import { Plus, Trash2, Folder, File, ExternalLink, FolderOpen, Pencil, X, FolderClosed } from 'lucide-react';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
-import { SortableContext, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
+import { SortableContext, verticalListSortingStrategy, rectSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { openFile, pickFileFavorite } from '../hooks/useApi';
 import type { FileGroup, FileFavorite } from '../types';
@@ -103,10 +103,8 @@ function SortableFileCard({
     <div
       ref={setNodeRef}
       className="clip-card file-card"
-      role="button"
-      tabIndex={0}
       style={{
-        cursor: 'pointer',
+        cursor: isDragging ? 'grabbing' : 'grab',
         transform: CSS.Transform.toString(transform),
         transition,
         opacity: isDragging ? 0.4 : 1,
@@ -116,25 +114,17 @@ function SortableFileCard({
       }}
       onClick={onOpen}
       onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(); } }}
+      {...attributes}
+      {...listeners}
     >
-      <button
-        className="drag-handle"
-        title="拖拽排序"
-        onClick={e => e.stopPropagation()}
-        {...attributes}
-        {...listeners}
-        style={{ flexShrink: 0, cursor: isDragging ? 'grabbing' : 'grab', background: 'transparent', border: 'none', color: 'var(--text-3)', display: 'flex', alignItems: 'center', padding: 2 }}
-      >
-        <GripVertical size={14} />
-      </button>
-      {file.is_folder ? <Folder size={16} style={{ color: 'var(--type-file-fg)', flexShrink: 0 }} /> : <File size={16} style={{ color: 'var(--mica-text-tertiary)', flexShrink: 0 }} />}
+      {file.is_folder ? <Folder size={16} style={{ color: 'var(--type-file-fg)', flexShrink: 0, alignSelf: 'flex-start', marginTop: 2 }} /> : <File size={16} style={{ color: 'var(--mica-text-tertiary)', flexShrink: 0, alignSelf: 'flex-start', marginTop: 2 }} />}
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{file.name}</div>
-        <div className="clip-card-footer" style={{ marginTop: 2 }}>
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%', display: 'block' }}>{file.path}</span>
+        <div style={{ fontSize: 13, lineHeight: 1.4, overflowWrap: 'anywhere' }}>{file.name}</div>
+        <div className="clip-card-footer" style={{ marginTop: 2, overflowWrap: 'break-word' }}>
+          <span style={{ display: 'block', wordBreak: 'break-all' }}>{file.path}</span>
         </div>
       </div>
-      <div className="clip-card-actions" onClick={e => e.stopPropagation()}>
+      <div className="clip-card-actions" style={{ position: 'relative', right: 'auto', bottom: 'auto', flexShrink: 0 }} onClick={e => e.stopPropagation()}>
         <button className="clip-act-btn" title="打开" onClick={onOpen}>
           <ExternalLink size={14} />
         </button>
@@ -295,8 +285,8 @@ export default function FileList({ groups, files, onCreateGroup, onDeleteGroup, 
             </div>
           ) : (
             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleFileDragEnd}>
-              <SortableContext items={filteredFiles.map(f => f.id)} strategy={verticalListSortingStrategy}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <SortableContext items={filteredFiles.map(f => f.id)} strategy={rectSortingStrategy}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: 6 }}>
                   {filteredFiles.map(file => (
                     <SortableFileCard
                       key={file.id}
