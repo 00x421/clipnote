@@ -36,9 +36,6 @@
   flex-shrink: 0;
   transition: border-color 0.2s ease;
 }
-.app-window.pinned .titlebar {
-  border-top: 2px solid var(--accent);
-}
 
 .tb-left {
   display: flex;
