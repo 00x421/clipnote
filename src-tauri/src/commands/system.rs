@@ -66,6 +66,16 @@ pub fn open_content(content: String, content_type: String) -> Result<(), String>
 
     match content_type.as_str() {
         "url" => open_url(&content),
+        "files" => {
+            let first = content.lines().next().unwrap_or(&content).trim();
+            if first.is_empty() {
+                return Err("No file path".to_string());
+            }
+            if !std::path::Path::new(first).exists() {
+                return Err("File not found".to_string());
+            }
+            open_folder_with_selection(first)
+        }
         "image" => {
             if content.starts_with("data:") {
                 let path = save_data_url_to_temp(&content, &temp_dir, &filename)?;
@@ -89,6 +99,24 @@ pub fn open_content(content: String, content_type: String) -> Result<(), String>
             let path = save_text_to_temp(&content, &temp_dir, &filename)?;
             open_with_default_app(&path)
         }
+    }
+}
+
+/// Open the parent folder of `path` in Explorer with `path` selected.
+/// Mirrors `open_folder`'s direct-spawn approach (do NOT route through
+/// shell_execute — it would treat "explorer /select,..." as a file path).
+fn open_folder_with_selection(path: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("explorer")
+            .arg(format!("/select,\"{}\"", path))
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        open_with_default_app(path)
     }
 }
 
@@ -173,6 +201,9 @@ fn save_text_to_temp(
 
 #[tauri::command]
 pub fn open_file(path: String) -> Result<(), String> {
+    if !std::path::Path::new(&path).exists() {
+        return Err("File not found".to_string());
+    }
     open_with_default_app(&path)
 }
 
@@ -239,6 +270,142 @@ pub fn prepare_drag_file(content: String, ext: String) -> Result<String, String>
 pub fn set_clipboard_html(html: String, text: String) -> Result<(), String> {
     pipeline::mark_written_hash(calc_hash(&text));
     write_html_and_text(&html, &text)
+}
+
+#[tauri::command]
+pub fn set_clipboard_files(paths: Vec<String>) -> Result<(), String> {
+    let joined = paths.join("\n");
+    pipeline::mark_written_hash(calc_hash(&joined));
+    write_files_to_clipboard(&paths)
+}
+
+/// Write a list of file paths to the clipboard as CF_HDROP so Explorer and
+/// other file-aware apps accept a paste. Also writes CF_UNICODETEXT with the
+/// `\n`-joined paths as a fallback so text-only targets (Notepad, browser
+/// search boxes, terminals) still produce a usable paste — Windows does not
+/// auto-synthesize CF_UNICODETEXT from CF_HDROP.
+///
+/// Public so quick_panel::paste_content and paste_queue::paste_next_step
+/// can reuse it.
+pub fn write_files_to_clipboard(paths: &[String]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Err("No paths to write".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::System::DataExchange::{
+            OpenClipboard, CloseClipboard, EmptyClipboard, SetClipboardData,
+        };
+        use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+        use windows::Win32::Foundation::HANDLE;
+
+        let hdrop_payload = build_hdrop_payload(paths);
+        let joined = paths.join("\n");
+        let text_wide: Vec<u16> = joined.encode_utf16().chain(std::iter::once(0u16)).collect();
+        let text_bytes = text_wide.len() * 2;
+
+        unsafe {
+            if OpenClipboard(None).is_err() {
+                return Err("Failed to open clipboard".to_string());
+            }
+
+            let result = (|| -> Result<(), String> {
+                let _ = EmptyClipboard();
+
+                // CF_HDROP (0x000F)
+                let h_drop = GlobalAlloc(GMEM_MOVEABLE, hdrop_payload.len())
+                    .map_err(|e| format!("GlobalAlloc(CF_HDROP) failed: {}", e))?;
+                let transferred_drop;
+                {
+                    let ptr = GlobalLock(h_drop);
+                    if ptr.is_null() {
+                        return Err("GlobalLock(CF_HDROP) returned null".to_string());
+                    }
+                    std::ptr::copy_nonoverlapping(
+                        hdrop_payload.as_ptr(),
+                        ptr as *mut u8,
+                        hdrop_payload.len(),
+                    );
+                    let _ = GlobalUnlock(h_drop);
+                    let r = SetClipboardData(0x000F_u32, Some(HANDLE(h_drop.0)));
+                    transferred_drop = r.is_ok();
+                }
+                if !transferred_drop {
+                    // Ownership did not transfer to the system. windows-rs 0.61 no
+                    // longer exposes GlobalFree, so we cannot reclaim the allocation
+                    // here — match the write_html_and_text pattern (best-effort).
+                    return Err("SetClipboardData(CF_HDROP) failed".to_string());
+                }
+
+                // CF_UNICODETEXT (0x000D) — fallback so text targets accept the paste
+                let h_text = GlobalAlloc(GMEM_MOVEABLE, text_bytes)
+                    .map_err(|e| format!("GlobalAlloc(CF_UNICODETEXT) failed: {}", e))?;
+                {
+                    let ptr = GlobalLock(h_text);
+                    if ptr.is_null() {
+                        // CF_HDROP already succeeded; the text fallback is best-effort.
+                        return Ok(());
+                    }
+                    std::ptr::copy_nonoverlapping(
+                        text_wide.as_ptr() as *const u8,
+                        ptr as *mut u8,
+                        text_bytes,
+                    );
+                    let _ = GlobalUnlock(h_text);
+                    if SetClipboardData(0x000D_u32, Some(HANDLE(h_text.0))).is_err() {
+                        // Best-effort: CF_HDROP already on clipboard.
+                    }
+                }
+                Ok(())
+            })();
+
+            let _ = CloseClipboard();
+            result?;
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        // Non-Windows: no CF_HDROP equivalent via arboard; degrade to text.
+        let joined = paths.join("\n");
+        let mut cb = Clipboard::new().map_err(|e| e.to_string())?;
+        cb.set_text(joined).map_err(|e| e.to_string())
+    }
+}
+
+/// Build the CF_HDROP byte payload from a list of file paths.
+///
+/// Layout (little-endian throughout):
+///   - 20-byte DROPFILES header: { pFiles=20, pt.x=0, pt.y=0, fNC=0, fWide=1 }
+///   - Each path as UTF-16 LE, NUL-terminated (one extra 0u16 after each path)
+///   - One additional 0u16 terminator after the last path
+///
+/// `BOOL` in Win32 is `int` (4 bytes); value 1 encodes as `[1, 0, 0, 0]`.
+/// Total bytes = 20 + sum((path.len_utf16 + 1) * 2 for each path) + 2.
+pub fn build_hdrop_payload(paths: &[String]) -> Vec<u8> {
+    let path_bytes: usize = paths
+        .iter()
+        .map(|p| (p.encode_utf16().count() + 1) * 2)
+        .sum();
+    let mut buf = Vec::with_capacity(20 + path_bytes + 2);
+
+    buf.extend_from_slice(&20u32.to_le_bytes()); // pFiles: offset to path data
+    buf.extend_from_slice(&0i32.to_le_bytes());  // pt.x
+    buf.extend_from_slice(&0i32.to_le_bytes());  // pt.y
+    buf.extend_from_slice(&0i32.to_le_bytes());  // fNC (BOOL = int)
+    buf.extend_from_slice(&1i32.to_le_bytes());  // fWide: UTF-16 (BOOL = int)
+
+    for p in paths {
+        for u in p.encode_utf16() {
+            buf.extend_from_slice(&u.to_le_bytes());
+        }
+        buf.extend_from_slice(&0u16.to_le_bytes()); // per-path NUL terminator
+    }
+    buf.extend_from_slice(&0u16.to_le_bytes()); // list terminator
+
+    buf
 }
 
 /// Write both CF_HTML (UTF-8 with proper header) and CF_UNICODETEXT to the
@@ -401,5 +568,94 @@ mod tests {
         assert!(s.contains("EndFragment:"));
         assert!(s.contains("<!--StartFragment-->"));
         assert!(s.contains("<!--EndFragment-->"));
+    }
+}
+
+#[cfg(test)]
+mod hdrop_tests {
+    use super::build_hdrop_payload;
+
+    /// Decode the DROPFILES header (20 bytes) and return (pFiles, fNC, fWide).
+    fn parse_header(buf: &[u8]) -> (u32, i32, i32) {
+        assert!(buf.len() >= 20, "payload shorter than 20-byte header");
+        let p_files = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]);
+        let f_nc = i32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]);
+        let f_wide = i32::from_le_bytes([buf[16], buf[17], buf[18], buf[19]]);
+        (p_files, f_nc, f_wide)
+    }
+
+    /// Extract UTF-16 LE path strings from the payload body (starting at byte 20).
+    fn extract_paths(buf: &[u8]) -> Vec<String> {
+        let body = &buf[20..];
+        let units: Vec<u16> = body
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        let mut paths = Vec::new();
+        let mut current = Vec::new();
+        for u in units {
+            if u == 0 {
+                if current.is_empty() {
+                    break; // final terminator
+                }
+                let s = String::from_utf16_lossy(&current);
+                paths.push(s);
+                current.clear();
+            } else {
+                current.push(u);
+            }
+        }
+        paths
+    }
+
+    #[test]
+    fn header_layout_is_correct() {
+        let payload = build_hdrop_payload(&["C:\\a.txt".to_string()]);
+        let (p_files, f_nc, f_wide) = parse_header(&payload);
+        assert_eq!(p_files, 20, "pFiles must point to byte 20");
+        assert_eq!(f_nc, 0, "fNC must be 0 (client coords)");
+        assert_eq!(f_wide, 1, "fWide must be 1 (UTF-16)");
+    }
+
+    #[test]
+    fn single_path_has_two_terminators() {
+        // 1 path → 1 per-path NUL + 1 list terminator = 2 NUL units (4 bytes)
+        let payload = build_hdrop_payload(&["C:\\a.txt".to_string()]);
+        // 20 header + 8 utf16 chars * 2 + 2 NULs * 2 = 20 + 16 + 4 = 40
+        assert_eq!(payload.len(), 40);
+
+        let paths = extract_paths(&payload);
+        assert_eq!(paths, vec!["C:\\a.txt".to_string()]);
+    }
+
+    #[test]
+    fn two_paths_have_three_terminators() {
+        // 2 paths → 2 per-path NULs + 1 list terminator = 3 NUL units
+        let payload = build_hdrop_payload(&[
+            "C:\\a.txt".to_string(),
+            "C:\\b.txt".to_string(),
+        ]);
+        let paths = extract_paths(&payload);
+        assert_eq!(paths.len(), 2);
+        assert_eq!(paths[0], "C:\\a.txt");
+        assert_eq!(paths[1], "C:\\b.txt");
+    }
+
+    #[test]
+    fn chinese_path_utf16_le_encoded() {
+        // 中文 path: C:\测试\文件.txt
+        let path = "C:\\测试\\文件.txt";
+        let payload = build_hdrop_payload(&[path.to_string()]);
+        let paths = extract_paths(&payload);
+        assert_eq!(paths, vec![path.to_string()]);
+    }
+
+    #[test]
+    fn empty_path_list_produces_terminator_only_body() {
+        // Even with no paths, header + list terminator should be valid.
+        let payload = build_hdrop_payload(&[]);
+        assert_eq!(payload.len(), 22); // 20 header + 2-byte terminator
+        let paths = extract_paths(&payload);
+        assert!(paths.is_empty());
     }
 }

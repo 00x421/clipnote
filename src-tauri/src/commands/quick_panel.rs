@@ -195,6 +195,16 @@ fn write_image_with_retry(content: &str) -> Result<(), String> {
     Err("Failed to write image to clipboard".into())
 }
 
+fn write_files_with_retry(paths: &[String]) -> Result<(), String> {
+    for _ in 0..5 {
+        if crate::commands::system::write_files_to_clipboard(paths).is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    Err("Failed to write files to clipboard".into())
+}
+
 /// Set window pinned mode: always_on_top + WS_EX_NOACTIVATE (prevents stealing focus)
 #[tauri::command]
 pub fn set_window_pinned(app: tauri::AppHandle, pinned: bool) -> Result<(), String> {
@@ -225,11 +235,32 @@ pub async fn paste_content(
     pinned: bool,
     html_content: Option<String>,
 ) -> Result<(), String> {
-    // 0. Mark hash for echo prevention before writing
-    pipeline::mark_written_hash(calc_hash(&content));
+    // 0. Mark hash for echo prevention before writing.
+    // For files: hash the canonical (trimmed/filtered/re-joined) form so it
+    // matches what transform_files will re-hash after discovery reads the
+    // CF_HDROP back. Raw stored content may have whitespace/empties that
+    // write_files_with_retry strips before writing.
+    let echo_hash = if content_type == "files" {
+        let paths: Vec<String> = content
+            .lines()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        calc_hash(&paths.join("\n"))
+    } else {
+        calc_hash(&content)
+    };
+    pipeline::mark_written_hash(echo_hash);
 
     // 1. Write to clipboard (with retry)
-    if content_type == "image" {
+    if content_type == "files" {
+        let paths: Vec<String> = content
+            .lines()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        write_files_with_retry(&paths)?;
+    } else if content_type == "image" {
         write_image_with_retry(&content)?;
     } else if let Some(html) = html_content.as_ref().filter(|h| !h.trim().is_empty()) {
         write_html_with_retry(html, &content)?;

@@ -1,4 +1,4 @@
-import { ClipboardList, Pin, AlignLeft, Link2, ImageIcon, Film, Music, Palette, Code2, File, MoreHorizontal, MessageSquare, Folder, Tag, Settings, Mail, Phone, ChevronDown } from 'lucide-react';
+import { ClipboardList, Pin, AlignLeft, Link2, ImageIcon, Film, Music, Palette, Code2, File, Files, MoreHorizontal, MessageSquare, Folder, Tag, Settings, Mail, Phone, ChevronDown } from 'lucide-react';
 import { useAppState } from '../store/AppContext';
 import type { TabType, ClipboardEntry } from '../types';
 import { useState, useMemo } from 'react';
@@ -40,6 +40,7 @@ const commonTypes: { key: string; label: string; icon: React.ReactNode }[] = [
 ];
 
 const rareTypes: { key: string; label: string; icon: React.ReactNode }[] = [
+  { key: 'files', label: '多文件', icon: <Files size={16} /> },
   { key: 'video', label: '视频', icon: <Film size={16} /> },
   { key: 'audio', label: '音频', icon: <Music size={16} /> },
   { key: 'color', label: '颜色', icon: <Palette size={16} /> },

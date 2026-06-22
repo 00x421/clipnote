@@ -6,10 +6,8 @@ import { useImageSrc } from '../../hooks/useImageCache';
 import CodeBlock from '../CodeBlock';
 import UrlPreview from '../UrlPreview';
 import RichTextPreview from '../RichTextPreview';
-
-function isImagePath(content: string): boolean {
-  return /\.(png|jpg|jpeg|bmp|webp|gif|svg|tiff?)$/i.test(content);
-}
+import { FileListExpanded } from './FileListExpanded';
+import { isImagePath, splitFilePaths } from './helpers';
 
 export function ExpandedContent({ entry, detail, masked, maskOptions, onImageLoad, formatted }: {
   entry: ClipboardEntry;
@@ -19,7 +17,8 @@ export function ExpandedContent({ entry, detail, masked, maskOptions, onImageLoa
   onImageLoad?: (w: number, h: number) => void;
   formatted?: boolean;
 }) {
-  const isImage = entry.content_type === 'image' || isImagePath(entry.content);
+  const isImage = entry.content_type !== 'files'
+    && (entry.content_type === 'image' || isImagePath(entry.content));
   const imageSrc = useImageSrc(isImage && !entry.content.startsWith('data:') ? entry.content : null);
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -55,6 +54,9 @@ export function ExpandedContent({ entry, detail, masked, maskOptions, onImageLoa
     );
   }
 
+  if (entry.content_type === 'files') {
+    return <FileListExpanded paths={splitFilePaths(content)} />;
+  }
   if (entry.content_type === 'url') {
     return <UrlPreview url={content} linkTitle={linkTitle} faviconUrl={faviconUrl} />;
   }

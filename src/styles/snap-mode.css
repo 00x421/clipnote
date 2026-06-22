@@ -350,7 +350,8 @@
   color: var(--type-image);
 }
 
-.snap-card-type[data-type="file"] {
+.snap-card-type[data-type="file"],
+.snap-card-type[data-type="files"] {
   background: var(--type-file-bg);
   color: var(--type-file);
 }

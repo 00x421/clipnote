@@ -29,6 +29,7 @@ pub fn is_echo(hash: i64) -> bool {
 pub enum RawClipboardContent {
     Text(String),
     Image { rgba: Vec<u8>, width: usize, height: usize },
+    Files(Vec<String>),
     #[allow(dead_code)]
     Empty,
 }

@@ -208,6 +208,43 @@
   display: block;
   margin: 0 auto;
 }
+
+.expanded-files-header {
+  font-size: 11px;
+  color: var(--text-2);
+  margin-bottom: 6px;
+}
+.expanded-files-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.expanded-file-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+.expanded-file-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+.expanded-file-open {
+  flex-shrink: 0;
+}
 .expanded-ocr-text {
   margin-top: 10px;
   text-align: left;

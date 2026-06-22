@@ -196,6 +196,7 @@ pub fn run() {
             commands::system::get_app_icon_path,
             commands::system::play_sound,
             commands::system::set_clipboard_html,
+            commands::system::set_clipboard_files,
             commands::system::prepare_drag_file,
             // URL preview
             commands::url_preview::fetch_link_title,

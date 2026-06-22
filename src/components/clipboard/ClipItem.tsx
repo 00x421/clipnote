@@ -58,9 +58,10 @@ export const ClipItem = memo(function ClipItem({
     setExpandOpen(false);
   }, [isExpanded]);
 
-  const isImage = entry.content_type === 'image' || isImagePath(entry.content);
+  const isImage = entry.content_type !== 'files'
+    && (entry.content_type === 'image' || isImagePath(entry.content));
   const content = isExpanded ? (expandedDetail?.content ?? entry.content) : entry.content;
-  const isTextLike = !isImage && entry.content_type !== 'url' && entry.content_type !== 'email' && entry.content_type !== 'phone';
+  const isTextLike = !isImage && entry.content_type !== 'url' && entry.content_type !== 'email' && entry.content_type !== 'phone' && entry.content_type !== 'files';
   const createdAt = entry.created_at || 0;
 
   const handleCopyAsText = () => {
@@ -79,6 +80,15 @@ export const ClipItem = memo(function ClipItem({
     const { content_type, content } = entryData;
 
     try {
+      // Multi-file: drag all paths as a batch
+      if (content_type === 'files') {
+        const paths = content.split('\n').map(s => s.trim()).filter(Boolean);
+        if (paths.length > 0) {
+          await startDrag({ item: paths, icon: paths[0] });
+        }
+        return;
+      }
+
       // File-like types (image/file/video/audio): drag the actual file
       if (content_type === 'image' || content_type === 'file' || content_type === 'video' || content_type === 'audio') {
         if (content.startsWith('data:')) {

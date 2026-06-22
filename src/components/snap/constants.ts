@@ -7,6 +7,7 @@ export const TYPE_LABELS: Record<string, string> = {
   audio: '音频',
   color: '颜色',
   file: '文件',
+  files: '多文件',
   email: '邮件',
   phone: '电话',
   rich_text: '富文本',
@@ -23,6 +24,7 @@ export const PRIMARY_FILTERS = [
 export const MORE_FILTERS = [
   { id: 'code', label: '代码' },
   { id: 'file', label: '文件' },
+  { id: 'files', label: '多文件' },
   { id: 'video', label: '视频' },
   { id: 'audio', label: '音频' },
   { id: 'color', label: '颜色' },
