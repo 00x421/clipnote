@@ -70,7 +70,7 @@ const CONTENT_TRUNCATE_LEN: usize = 2000;
 const TRUNCATE_SUFFIX: &str = "\n\n... [Truncated for speed]";
 
 pub fn truncate_content(content: &str, content_type: &str) -> String {
-    if content_type == "image" || content.len() <= CONTENT_TRUNCATE_LEN {
+    if content_type == "image" || content_type == "files" || content.len() <= CONTENT_TRUNCATE_LEN {
         return content.to_string();
     }
     let truncated: String = content.chars().take(CONTENT_TRUNCATE_LEN).collect();

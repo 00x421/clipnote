@@ -70,17 +70,36 @@ pub async fn paste_next_step(app_handle: tauri::AppHandle) {
     };
 
     if let Some(id) = id_opt {
-        let content_opt = db_state
+        let entry_opt = db_state
             .clipboard_repo
-            .get_entry_content(id)
+            .get_entry_content_and_type(id)
             .unwrap_or(None);
 
-        if let Some(content) = content_opt {
-            // Mark hash for echo prevention before writing
-            pipeline::mark_written_hash(calc_hash(&content));
+        if let Some((content, content_type)) = entry_opt {
+            // For files: hash the canonical (trimmed/filtered/re-joined) form so it
+            // matches what transform_files hashed on ingestion. Raw stored content
+            // may have whitespace/empties that the write path strips.
+            let paths: Vec<String> = if content_type == "files" {
+                content
+                    .lines()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            } else {
+                Vec::new()
+            };
 
-            // Write to clipboard directly
-            if let Ok(mut cb) = arboard::Clipboard::new() {
+            let echo_hash = if content_type == "files" {
+                calc_hash(&paths.join("\n"))
+            } else {
+                calc_hash(&content)
+            };
+            pipeline::mark_written_hash(echo_hash);
+
+            // Write to clipboard: CF_HDROP for multi-file, text otherwise
+            if content_type == "files" {
+                let _ = crate::commands::system::write_files_to_clipboard(&paths);
+            } else if let Ok(mut cb) = arboard::Clipboard::new() {
                 let _ = cb.set_text(&content);
             }
 

@@ -257,6 +257,12 @@ export async function setClipboardHtml(html: string, text: string): Promise<void
   return safeInvoke('set_clipboard_html', { html, text });
 }
 
+// 写入多文件路径（CF_HDROP），粘贴到资源管理器时作为文件粘贴
+CMD_LABELS['set_clipboard_files'] = '写入文件列表';
+export async function setClipboardFiles(paths: string[]): Promise<void> {
+  return safeInvoke('set_clipboard_files', { paths });
+}
+
 export async function openFile(path: string): Promise<void> {
   return safeInvoke('open_file', { path });
 }

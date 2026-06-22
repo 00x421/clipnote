@@ -26,6 +26,9 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
     const d = await api.getClipboardDetail(id);
     if (d.content_type === 'image') {
       await api.setClipboardImage(d.content);
+    } else if (d.content_type === 'files') {
+      const paths = d.content.split('\n').map(s => s.trim()).filter(Boolean);
+      await api.setClipboardFiles(paths);
     } else if (d.html_content) {
       await api.setClipboardHtml(d.html_content, d.content);
     } else {

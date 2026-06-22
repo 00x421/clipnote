@@ -520,6 +520,25 @@ impl ClipboardRepo {
         }
     }
 
+    pub fn get_entry_content_and_type(&self, id: i64) -> Result<Option<(String, String)>, String> {
+        let conn = self.read_db.lock().map_err(|e| e.to_string())?;
+        let result = conn.query_row(
+            "SELECT content, content_type FROM clipboard_history WHERE id = ?",
+            params![id],
+            |row| {
+                let content: String = row.get(0)?;
+                let content_type: String = row.get(1)?;
+                Ok((content, content_type))
+            },
+        );
+        match result {
+            Ok((content, content_type)) => {
+                Ok(Some((self.maybe_decrypt_text(&content), content_type)))
+            }
+            Err(_) => Ok(None),
+        }
+    }
+
     pub fn update_link_metadata(&self, id: i64, title: &str, favicon: &str) -> Result<(), String> {
         let conn = self.db.lock().map_err(|e| e.to_string())?;
         conn.execute(

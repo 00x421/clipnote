@@ -39,6 +39,7 @@ export const SnapClipCard = memo(function SnapClipCard({
   const isUrl = item.content_type === 'url';
   const isRichText = item.content_type === 'rich_text';
   const isFile = item.content_type === 'file';
+  const isFiles = item.content_type === 'files';
   const isColor = item.content_type === 'color';
   const isSensitive = item.is_sensitive || isSensitiveEntry(item.tags);
   const shouldMask = isSensitive;
@@ -56,13 +57,15 @@ export const SnapClipCard = memo(function SnapClipCard({
   const handleOpen = useCallback(() => {
     if (isUrl) {
       api.openContent(item.content, 'url').catch(e => console.error('打开链接失败:', e));
+    } else if (isFiles) {
+      api.openContent(item.content, 'files').catch(e => console.error('打开文件失败:', e));
     } else if (isFile) {
       const path = item.content.split('\n')[0].trim();
       api.openContent(path, 'file').catch(e => console.error('打开文件失败:', e));
     } else {
       api.openContent(item.content, item.content_type).catch(e => console.error('打开内容失败:', e));
     }
-  }, [item.content, item.content_type, isUrl, isFile]);
+  }, [item.content, item.content_type, isUrl, isFile, isFiles]);
 
   const urlTitle = (shouldMask && !revealed) ? maskedText : ((item.link_title && isUrl) ? item.link_title : realText);
 

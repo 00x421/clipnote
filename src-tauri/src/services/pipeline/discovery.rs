@@ -21,8 +21,10 @@ pub fn discover() -> Option<RawClipboardContent> {
 
     // Check file references (CF_HDROP) — when copying files in Explorer
     if let Some(paths) = get_file_drop_paths() {
-        if !paths.is_empty() {
-            return Some(RawClipboardContent::Text(paths.join("\n")));
+        match paths.len() {
+            0 => {}
+            1 => return Some(RawClipboardContent::Text(paths.into_iter().next().unwrap())),
+            _ => return Some(RawClipboardContent::Files(paths)),
         }
     }
 

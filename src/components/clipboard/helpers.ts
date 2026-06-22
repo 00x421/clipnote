@@ -3,7 +3,22 @@ export function getAppShort(app: string): string {
 }
 
 export function isImagePath(content: string): boolean {
+  // Anchored to end-of-string. Multi-file content (`content_type === 'files'`)
+  // is excluded at the call site via `content_type !== 'files'`, so this regex
+  // only runs on single-path strings. Do NOT add the `m` flag — it would make
+  // the regex match end-of-any-line and misclassify multi-line text/code
+  // entries whose middle line happens to end in an image extension.
   return /\.(png|jpg|jpeg|bmp|webp|gif|svg|tiff?)$/i.test(content);
+}
+
+export function splitFilePaths(content: string): string[] {
+  return content.split('\n').map(s => s.trim()).filter(Boolean);
+}
+
+export function basename(path: string): string {
+  const norm = path.replace(/\\/g, '/');
+  const idx = norm.lastIndexOf('/');
+  return idx >= 0 ? norm.slice(idx + 1) : path;
 }
 
 export function getTypeLabel(type: string): string {
@@ -16,6 +31,7 @@ export function getTypeLabel(type: string): string {
     case 'email': return '邮箱';
     case 'phone': return '电话';
     case 'file': return '文件';
+    case 'files': return '多文件';
     default: return '文本';
   }
 }
