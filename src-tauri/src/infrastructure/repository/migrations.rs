@@ -493,6 +493,18 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
         conn.execute("INSERT INTO schema_migrations (version) VALUES (14)", [])?;
     }
 
+    // Migration 15: Migrate pre-v0.1.12 users off retention_days=3 (the old
+    // aggressive default that silently deleted ~990 entries on app launch).
+    // Only touches value='3' (never-modified default); user-set values are preserved.
+    if starting_version < 15 {
+        conn.execute(
+            "UPDATE settings SET value = '0'
+             WHERE key = 'retention_days' AND value = '3'",
+            [],
+        )?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (15)", [])?;
+    }
+
     // Log if this run upgraded the schema (useful for diagnosing cross-version
     // backup restores that auto-backfill data via migrations 4/9/13).
     let ending_version: i32 = conn
@@ -821,7 +833,7 @@ mod tests {
     #[test]
     fn run_migrations_logs_upgrade_when_version_changes() {
         // Indirectly verified: a fresh db starts at v0, after run_migrations
-        // the schema_migrations table records all versions 1..=14.
+        // the schema_migrations table records all versions 1..=15.
         let conn = Connection::open_in_memory().unwrap();
         run_migrations(&conn).unwrap();
 
@@ -832,6 +844,80 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(max_version, 14);
+        assert_eq!(max_version, 15);
+    }
+
+    #[test]
+    fn migration_15_changes_retention_3_to_0() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn).unwrap();
+        seed_default_settings(&conn).unwrap();
+
+        // Simulate an old user whose DB had retention_days=3 (the pre-v0.1.12 default)
+        conn.execute(
+            "UPDATE settings SET value = '3' WHERE key = 'retention_days'",
+            [],
+        ).unwrap();
+        // Roll back to version 14 to simulate an old DB
+        conn.execute(
+            "DELETE FROM schema_migrations WHERE version = 15",
+            [],
+        ).unwrap();
+
+        // Re-run migrations — migration 15 should reset it to 0
+        run_migrations(&conn).unwrap();
+
+        let value: String = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'retention_days'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(value, "0", "retention_days=3 should be migrated to 0");
+    }
+
+    #[test]
+    fn migration_15_preserves_user_set_retention() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn).unwrap();
+        seed_default_settings(&conn).unwrap();
+
+        // User explicitly set retention_days to 7 (not the old default 3)
+        conn.execute(
+            "UPDATE settings SET value = '7' WHERE key = 'retention_days'",
+            [],
+        ).unwrap();
+
+        run_migrations(&conn).unwrap();
+
+        let value: String = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'retention_days'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(value, "7", "user-set retention_days must not be migrated");
+    }
+
+    #[test]
+    fn migration_15_is_idempotent() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn).unwrap();
+        seed_default_settings(&conn).unwrap();
+
+        // Run migrations multiple times — should not error, not duplicate rows
+        run_migrations(&conn).unwrap();
+        run_migrations(&conn).unwrap();
+
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM schema_migrations WHERE version = 15",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1, "migration 15 should only be recorded once");
     }
 }
