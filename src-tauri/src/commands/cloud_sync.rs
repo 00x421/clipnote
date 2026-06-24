@@ -3,7 +3,7 @@ use crate::services::cloud_sync;
 
 #[tauri::command]
 pub fn cloud_sync_get_status(state: tauri::State<'_, AppState>) -> Result<serde_json::Value, String> {
-    let status = cloud_sync::get_status(&state);
+    let status = cloud_sync::get_status(&state)?;
     Ok(serde_json::to_value(status).map_err(|e| e.to_string())?)
 }
 
