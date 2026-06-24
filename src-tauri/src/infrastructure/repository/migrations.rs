@@ -518,7 +518,7 @@ pub fn seed_default_settings(conn: &rusqlite::Connection) -> Result<()> {
         ("theme", "system"),
         ("hotkey", "Alt+C"),
         ("autostart", "true"),
-        ("retention_days", "3"),
+        ("retention_days", "0"),
         ("max_history", "1000"),
         ("deduplicate", "true"),
         ("enable_top_snap", "true"),

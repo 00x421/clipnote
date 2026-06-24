@@ -63,7 +63,7 @@ impl Default for Settings {
             theme: "system".to_string(),
             hotkey: "Alt+C".to_string(),
             autostart: true,
-            retention_days: 3,
+            retention_days: 0,
             max_history: 1000,
             deduplicate: true,
             style: "mica".to_string(),
@@ -442,7 +442,7 @@ mod tests {
         assert_eq!(settings.theme, "system");
         assert_eq!(settings.hotkey, "Alt+C");
         assert!(settings.autostart);
-        assert_eq!(settings.retention_days, 3);
+        assert_eq!(settings.retention_days, 0);
         assert_eq!(settings.max_history, 1000);
     }
 
