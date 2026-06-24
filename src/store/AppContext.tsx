@@ -49,7 +49,7 @@ export const initialState: AppState = {
     theme: 'system',
     hotkey: 'Alt+C',
     autostart: true,
-    retention_days: 3,
+    retention_days: 0,
     max_history: 1000,
     deduplicate: true,
     style: 'mica',

@@ -119,7 +119,7 @@ impl SettingsRepo {
                 "theme" => settings.theme = value,
                 "hotkey" => settings.hotkey = value,
                 "autostart" => settings.autostart = value == "true",
-                "retention_days" => settings.retention_days = value.parse().unwrap_or(3),
+                "retention_days" => settings.retention_days = value.parse().unwrap_or(0),
                 "max_history" => settings.max_history = value.parse().unwrap_or(1000),
                 "deduplicate" => settings.deduplicate = value == "true",
                 "style" => settings.style = value,
@@ -468,5 +468,19 @@ mod tests {
     fn get_nonexistent_returns_none() {
         let repo = setup();
         assert_eq!(repo.get("nonexistent_key").unwrap(), None);
+    }
+
+    #[test]
+    fn get_settings_falls_back_to_zero_on_corrupt_retention_days() {
+        let repo = setup();
+        // Inject a non-numeric value directly bypassing validate_setting
+        repo.db.lock().unwrap().execute(
+            "UPDATE settings SET value = 'not_a_number' WHERE key = 'retention_days'",
+            [],
+        ).unwrap();
+        let settings = repo.get_settings().unwrap();
+        // Corrupt value must fall back to 0 (safe default = 永久保留),
+        // NOT to 3 (which would trigger cleanup_expired data loss).
+        assert_eq!(settings.retention_days, 0);
     }
 }
