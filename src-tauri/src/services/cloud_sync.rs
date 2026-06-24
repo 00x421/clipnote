@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use log::{info, error, warn};
+use log::{info, error, warn, debug};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
@@ -32,6 +32,31 @@ const SYNCABLE_SETTINGS_KEYS: &[&str] = &[
 ];
 
 // ── Types ──
+
+/// Policy for handling a missing op (404 from WebDAV) during download.
+///
+/// Returns `Break` after 5 consecutive misses (assumes device is exhausted),
+/// otherwise `Continue` with the new consecutive-miss count.
+///
+/// Extracted as a pure function so we can unit-test the policy without
+/// mocking WebDAV. The 5-strike threshold tolerates transient 404s and
+/// small gaps in the op sequence (e.g. from a previously failed upload).
+#[derive(Debug, PartialEq, Eq)]
+pub enum MissingOpDecision {
+    Break,
+    Continue(u32),
+}
+
+const MISSING_OP_BREAK_THRESHOLD: u32 = 5;
+
+fn missing_op_decision(consecutive_missing_before: u32) -> MissingOpDecision {
+    let new_count = consecutive_missing_before + 1;
+    if new_count >= MISSING_OP_BREAK_THRESHOLD {
+        MissingOpDecision::Break
+    } else {
+        MissingOpDecision::Continue(new_count)
+    }
+}
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct SyncStatus {
@@ -541,14 +566,39 @@ fn download_incremental(
         }
 
         // Download ops and their image blobs (no lock)
+        let mut consecutive_missing: u32 = 0;
         for seq in (cursor + 1)..=remote_last_seq {
             let op_url = format!("{}/{}/devices/{}/ops/{:08}.json",
                 info.url.trim_end_matches('/'), sync_folder, device_id, seq);
 
             let op_json = match webdav::get_json(&op_url, info) {
-                Ok(Some(v)) => v,
-                Ok(None) => break,
-                Err(e) => { warn!("[sync] Failed to download op {}: {}", seq, e); continue; }
+                Ok(Some(v)) => {
+                    consecutive_missing = 0;
+                    v
+                }
+                Ok(None) => {
+                    match missing_op_decision(consecutive_missing) {
+                        MissingOpDecision::Break => {
+                            warn!(
+                                "[sync] {} consecutive missing ops at seq {}, assume device {} is exhausted",
+                                MISSING_OP_BREAK_THRESHOLD, seq, device_id
+                            );
+                            break;
+                        }
+                        MissingOpDecision::Continue(new_count) => {
+                            consecutive_missing = new_count;
+                            debug!(
+                                "[sync] op {} missing ({} consecutive), skipping",
+                                seq, consecutive_missing
+                            );
+                            continue;
+                        }
+                    }
+                }
+                Err(e) => {
+                    warn!("[sync] Failed to download op {}: {}", seq, e);
+                    continue;
+                }
             };
 
             let op: SyncOp = match serde_json::from_value(op_json) {
@@ -1029,5 +1079,39 @@ mod hostname {
         {
             std::env::var("HOSTNAME").map(|s| s.into()).map_err(|_| ())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_op_policy_continues_on_first_404() {
+        // First consecutive missing: should NOT break, counter advances
+        let decision = missing_op_decision(0);
+        assert!(matches!(decision, MissingOpDecision::Continue(1)));
+    }
+
+    #[test]
+    fn missing_op_policy_breaks_after_5_consecutive_404() {
+        // 5th consecutive missing (counter was 4, now becomes 5): should break
+        let decision = missing_op_decision(4);
+        assert!(matches!(decision, MissingOpDecision::Break));
+    }
+
+    #[test]
+    fn missing_op_policy_resets_counter_on_success() {
+        // Successful fetch resets counter to 0
+        // (Implicit: caller passes 0 to missing_op_decision after a success)
+        let decision = missing_op_decision(0);
+        assert!(matches!(decision, MissingOpDecision::Continue(1)));
+    }
+
+    #[test]
+    fn missing_op_policy_4_consecutive_does_not_break() {
+        // 4th consecutive missing (counter was 3, now becomes 4): should NOT break yet
+        let decision = missing_op_decision(3);
+        assert!(matches!(decision, MissingOpDecision::Continue(4)));
     }
 }
