@@ -121,6 +121,12 @@ pub fn detect_sensitive(content: &str, enabled: &[String], custom_patterns: &[St
 
 // ── Category detectors ──────────────────────────────────────
 
+/// Sensitive patterns (API keys, key=value creds) are short by nature.
+/// Content longer than this is almost certainly a log/code blob, not a
+/// credential — skip the case-fold scan to avoid a full-length allocation
+/// on every clipboard event.
+const MAX_SCAN_LEN: usize = 64 * 1024;
+
 fn is_private_key(content: &str) -> bool {
     content.contains("-----BEGIN PRIVATE KEY-----")
         || content.contains("-----BEGIN RSA PRIVATE KEY-----")
@@ -129,6 +135,12 @@ fn is_private_key(content: &str) -> bool {
 }
 
 fn is_api_key_or_token(content: &str) -> bool {
+    // API keys / tokens are short credentials; a multi-KB blob is never one.
+    // Bail out before to_lowercase() to avoid a full-content heap allocation
+    // on the hot clipboard path (logs, code, large pastes).
+    if content.len() > MAX_SCAN_LEN {
+        return false;
+    }
     let lower = content.to_lowercase();
 
     const SECRET_PREFIXES: &[&str] = &[
@@ -167,6 +179,9 @@ fn is_api_key_or_token(content: &str) -> bool {
 }
 
 fn is_key_value_form(content: &str) -> bool {
+    if content.len() > MAX_SCAN_LEN {
+        return false;
+    }
     let lower = content.to_lowercase();
 
     const KV_KEYS: &[&str] = &[
