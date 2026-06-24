@@ -92,7 +92,9 @@ const IDENTITY_SCHEMA_SQL: &str = r#"
         last_uploaded_id INTEGER NOT NULL DEFAULT 0,
         last_op_seq INTEGER NOT NULL DEFAULT 0,
         last_full_sync_ts INTEGER NOT NULL DEFAULT 0,
-        last_incremental_ts INTEGER NOT NULL DEFAULT 0
+        last_incremental_ts INTEGER NOT NULL DEFAULT 0,
+        failed_seqs TEXT NOT NULL DEFAULT '[]',
+        poisoned_seqs TEXT NOT NULL DEFAULT '[]'
     );
 
     CREATE TABLE IF NOT EXISTS sync_tombstones (
@@ -505,6 +507,25 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
         conn.execute("INSERT INTO schema_migrations (version) VALUES (15)", [])?;
     }
 
+    // Migration 16: Add retry-queue columns to sync_upload_state.
+    // failed_seqs: JSON array of op seqs that failed to upload and need retry.
+    // poisoned_seqs: JSON array of op seqs that failed 3+ times, permanently skipped.
+    if starting_version < 16 {
+        if !has_column(conn, "sync_upload_state", "failed_seqs")? {
+            conn.execute(
+                "ALTER TABLE sync_upload_state ADD COLUMN failed_seqs TEXT NOT NULL DEFAULT '[]'",
+                [],
+            )?;
+        }
+        if !has_column(conn, "sync_upload_state", "poisoned_seqs")? {
+            conn.execute(
+                "ALTER TABLE sync_upload_state ADD COLUMN poisoned_seqs TEXT NOT NULL DEFAULT '[]'",
+                [],
+            )?;
+        }
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (16)", [])?;
+    }
+
     // Log if this run upgraded the schema (useful for diagnosing cross-version
     // backup restores that auto-backfill data via migrations 4/9/13).
     let ending_version: i32 = conn
@@ -833,7 +854,7 @@ mod tests {
     #[test]
     fn run_migrations_logs_upgrade_when_version_changes() {
         // Indirectly verified: a fresh db starts at v0, after run_migrations
-        // the schema_migrations table records all versions 1..=15.
+        // the schema_migrations table records all versions 1..=16.
         let conn = Connection::open_in_memory().unwrap();
         run_migrations(&conn).unwrap();
 
@@ -844,7 +865,7 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(max_version, 15);
+        assert_eq!(max_version, 16);
     }
 
     #[test]
@@ -858,9 +879,10 @@ mod tests {
             "UPDATE settings SET value = '3' WHERE key = 'retention_days'",
             [],
         ).unwrap();
-        // Roll back to version 14 to simulate an old DB
+        // Roll back to version 14 to simulate an old DB (must clear all
+        // versions >14 so starting_version resolves to 14 on re-run)
         conn.execute(
-            "DELETE FROM schema_migrations WHERE version = 15",
+            "DELETE FROM schema_migrations WHERE version >= 15",
             [],
         ).unwrap();
 
@@ -919,5 +941,53 @@ mod tests {
             )
             .unwrap();
         assert_eq!(count, 1, "migration 15 should only be recorded once");
+    }
+
+    #[test]
+    fn migration_16_adds_failed_seqs_column() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn).unwrap();
+
+        // Column should exist
+        let cols: Vec<String> = conn
+            .prepare("PRAGMA table_info(sync_upload_state)")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(1))
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert!(cols.contains(&"failed_seqs".to_string()), "failed_seqs column missing");
+        assert!(cols.contains(&"poisoned_seqs".to_string()), "poisoned_seqs column missing");
+    }
+
+    #[test]
+    fn migration_16_failed_seqs_defaults_to_empty_array() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn).unwrap();
+
+        let value: String = conn
+            .query_row(
+                "SELECT failed_seqs FROM sync_upload_state WHERE id = 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(value, "[]");
+    }
+
+    #[test]
+    fn migration_16_idempotent() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn).unwrap();
+        run_migrations(&conn).unwrap();  // second run should not error
+
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM schema_migrations WHERE version = 16",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
     }
 }
