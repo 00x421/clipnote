@@ -207,23 +207,12 @@ pub fn is_sync_running() -> bool {
     SYNC_RUNNING.load(Ordering::SeqCst)
 }
 
-pub fn get_status(state: &AppState) -> SyncStatus {
-    let settings = state.settings_repo.get_settings().unwrap_or_default();
+pub fn get_status(state: &AppState) -> Result<SyncStatus, String> {
+    let settings = state.settings_repo.get_settings().map_err(|e| e.to_string())?;
+
     let (device_id, device_name, last_inc, last_full, entries_synced) = {
-        let conn = match state.db.lock() {
-            Ok(c) => c,
-            Err(_) => return SyncStatus {
-                enabled: settings.cloud_sync_enabled,
-                device_id: String::new(),
-                device_name: String::new(),
-                last_sync_ts: 0,
-                last_full_sync_ts: 0,
-                is_syncing: SYNC_RUNNING.load(Ordering::SeqCst),
-                error: Some("DB lock failed".into()),
-                entries_synced: 0,
-                remote_device_count: 0,
-            },
-        };
+        let conn = state.db.lock().map_err(|e| format!("数据库锁失败: {}", e))?;
+
         let did: String = conn.query_row(
             "SELECT device_id FROM sync_device WHERE id = 1", [],
             |r| r.get(0),
@@ -247,7 +236,7 @@ pub fn get_status(state: &AppState) -> SyncStatus {
         (did, dn, li, lf, ec)
     };
 
-    SyncStatus {
+    Ok(SyncStatus {
         enabled: settings.cloud_sync_enabled,
         device_id,
         device_name: if device_name.is_empty() { settings.cloud_sync_device_name } else { device_name },
@@ -257,7 +246,7 @@ pub fn get_status(state: &AppState) -> SyncStatus {
         error: None,
         entries_synced: entries_synced,
         remote_device_count: 0,
-    }
+    })
 }
 
 // ── Incremental Sync ──

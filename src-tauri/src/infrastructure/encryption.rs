@@ -125,11 +125,24 @@ pub fn decrypt_value(cipher: &str) -> Option<String> {
 }
 
 #[cfg(not(windows))]
+fn warn_no_encryption_once() {
+    use std::sync::Once;
+    static WARNED: Once = Once::new();
+    WARNED.call_once(|| {
+        log::warn!(
+            "DPAPI encryption unavailable on this platform — sensitive values stored in plaintext"
+        );
+    });
+}
+
+#[cfg(not(windows))]
 pub fn encrypt_value(plain: &str) -> Option<String> {
+    warn_no_encryption_once();
     Some(plain.to_string())
 }
 
 #[cfg(not(windows))]
 pub fn decrypt_value(cipher: &str) -> Option<String> {
+    warn_no_encryption_once();
     Some(cipher.to_string())
 }

@@ -217,8 +217,9 @@ fn validate_setting(key: &str, value: &str) -> Result<(), String> {
         }
         "retention_days" => {
             let v: i32 = value.parse().map_err(|_| "retention_days must be a number")?;
+            // 0 = 永久保留（cleanup_expired 跳过清理；UI 提供 "永久" 按钮）
             if v < 0 || v > 365 {
-                return Err("retention_days must be between 0 and 365".into());
+                return Err("retention_days must be between 0 and 365 (0 = 永久保留)".into());
             }
         }
         "max_history" => {
@@ -359,7 +360,9 @@ mod tests {
 
     #[test]
     fn validate_retention_days_bounds() {
-        assert!(validate_setting("retention_days", "0").is_err());
+        // 0 = 永久保留（与 cleanup_expired 的 <=0 守卫 + UI "永久" 按钮一致）
+        assert!(validate_setting("retention_days", "0").is_ok());
+        assert!(validate_setting("retention_days", "-1").is_err());
         assert!(validate_setting("retention_days", "1").is_ok());
         assert!(validate_setting("retention_days", "365").is_ok());
         assert!(validate_setting("retention_days", "366").is_err());

@@ -24,7 +24,12 @@ export function CloudSyncGroup({ settings, onUpdateSetting }: CloudSyncGroupProp
     try {
       const s = await api.cloudSyncGetStatus();
       setStatus(s);
-    } catch { /* ignore */ }
+      // Surface backend-reported soft errors (e.g. DB lock) that arrive inside
+      // a successful response — previously this field was read nowhere.
+      if (s?.error) setError(s.error);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
   }, []);
 
   useEffect(() => { loadStatus(); }, [loadStatus]);
@@ -37,11 +42,19 @@ export function CloudSyncGroup({ settings, onUpdateSetting }: CloudSyncGroupProp
 
   useEffect(() => {
     if (!settings.cloud_sync_enabled) return;
-    let unlisten: (() => void) | null = null;
+    let unlistenStatus: (() => void) | null = null;
+    let unlistenError: (() => void) | null = null;
     import('@tauri-apps/api/event').then(({ listen }) => {
-      listen('sync-status-change', () => { loadStatus(); }).then(fn => { unlisten = fn; });
+      // Sync completed — refresh the status card.
+      listen('sync-status-change', () => { loadStatus(); }).then(fn => { unlistenStatus = fn; });
+      // Sync loop failed in the background — surface it to the user. Previously
+      // this event was emitted by cloud_sync.rs but listened to by nobody,
+      // so background sync failures were completely invisible.
+      listen<string>('sync-error', (e) => {
+        setError(typeof e.payload === 'string' ? e.payload : '同步失败');
+      }).then(fn => { unlistenError = fn; });
     });
-    return () => { unlisten?.(); };
+    return () => { unlistenStatus?.(); unlistenError?.(); };
   }, [settings.cloud_sync_enabled, loadStatus]);
 
   const handleTestConnection = useCallback(async () => {

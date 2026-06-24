@@ -1,7 +1,9 @@
-use log::{error, info};
+use log::{error, info, warn};
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
-use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 use tauri::AppHandle;
 
 #[cfg(target_os = "windows")]
@@ -39,6 +41,42 @@ static LISTENER_PAUSED: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "windows")]
 static LISTENER_HWND: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
 
+/// Bounded channel feeding the single clipboard-processing worker.
+///
+/// Why a dedicated worker thread (instead of spawning a thread per event, or
+/// using `tauri::async_runtime::spawn_blocking`):
+///   - The Win32 clipboard API (`OpenClipboard`, used by `discovery` and
+///     `html` stages) is not re-entrant — two concurrent workers would race
+///     on clipboard open/close. A single worker guarantees FIFO serialization.
+///   - `spawn_blocking` uses the Tokio blocking pool (up to 512 threads),
+///     which provides no ordering or serialization guarantee.
+///   - A bounded `sync_channel` provides backpressure: if the user pastes
+///     faster than the pipeline can process, the queue fills (capacity 16)
+///     and further events are dropped with a warning instead of piling up
+///     unbounded memory.
+///
+/// Stored in a `Mutex<Option<...>>` (not `OnceLock`) so the listener can be
+/// stopped and restarted: `stop_listener` swaps in `None`, dropping the sender
+/// so the worker's `recv()` returns `Disconnected` and the thread exits.
+static CLIPBOARD_QUEUE: Mutex<Option<SyncSender<AppHandle>>> = Mutex::new(None);
+
+/// Queue capacity. Small on purpose — clipboard bursts beyond this are
+/// almost always duplicates (the pipeline dedups anyway), so dropping is safe.
+const QUEUE_CAPACITY: usize = 16;
+
+fn send_to_worker(app: AppHandle) {
+    if let Ok(guard) = CLIPBOARD_QUEUE.lock() {
+        if let Some(tx) = guard.as_ref() {
+            // try_send is non-blocking: the WndProc runs on the Win32 message
+            // pump and must never block. A full queue means the worker is still
+            // draining a burst — drop this event rather than stalling the pump.
+            if let Err(mpsc::TrySendError::Full(_)) = tx.try_send(app) {
+                warn!("Clipboard queue full — event dropped (worker backlog)");
+            }
+        }
+    }
+}
+
 pub fn set_listener_paused(paused: bool) {
     LISTENER_PAUSED.store(paused, Ordering::SeqCst);
 }
@@ -74,6 +112,55 @@ pub fn start_listener(app: AppHandle) {
 
 #[cfg(target_os = "windows")]
 fn start_win32_listener(app: AppHandle) {
+    // Spawn a single dedicated worker BEFORE registering the format listener,
+    // so the first clipboard event always has a consumer waiting.
+    //
+    // The worker drains the queue serially: each item runs the full pipeline
+    // (discovery → transform → validation → persistence → distribution) on
+    // THIS thread, off the Win32 message pump. Serialization is required
+    // because `OpenClipboard` (used in discovery/html stages) is not
+    // re-entrant — see CLIPBOARD_QUEUE docs above.
+    let (tx, rx) = mpsc::sync_channel::<AppHandle>(QUEUE_CAPACITY);
+    // Replace any previous sender (e.g. listener restarted after stop).
+    // Dropping the old sender signals its worker to exit via Disconnected.
+    if let Ok(mut guard) = CLIPBOARD_QUEUE.lock() {
+        *guard = Some(tx);
+    }
+
+    thread::spawn(move || {
+        info!("Clipboard pipeline worker started");
+        loop {
+            // recv_timeout lets the worker wake periodically to re-check its
+            // own liveness; a plain recv() would block indefinitely if the
+            // sender is held by a still-alive message thread during shutdown.
+            match rx.recv_timeout(Duration::from_secs(1)) {
+                Ok(handle) => {
+                    // catch_unwind so a panic in one pipeline run can't kill
+                    // the worker (mirrors the previous inline behaviour).
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        crate::services::pipeline::process_clipboard_change(&handle);
+                    }));
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    if !LISTENER_RUNNING.load(Ordering::SeqCst) {
+                        break;
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    // Sender dropped (stop_listener) — drain remaining items
+                    // then exit.
+                    while let Ok(handle) = rx.try_recv() {
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            crate::services::pipeline::process_clipboard_change(&handle);
+                        }));
+                    }
+                    break;
+                }
+            }
+        }
+        info!("Clipboard pipeline worker stopped");
+    });
+
     let instance = unsafe {
         windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap()
     };
@@ -156,11 +243,14 @@ unsafe extern "system" fn clipboard_wnd_proc(
             }
             let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
             if ptr != 0 {
+                // Clone the AppHandle out of the Arc-backed user data and hand
+                // it to the worker queue. This must not block — the message
+                // pump would stall. send_to_worker uses try_send and drops
+                // the event if the queue is full.
                 let arc = Arc::from_raw(ptr as *const AppHandle);
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    crate::services::pipeline::process_clipboard_change(&arc);
-                }));
+                let handle = (*arc).clone();
                 let _ = Arc::into_raw(arc);
+                send_to_worker(handle);
             }
             LRESULT(0)
         }
@@ -229,6 +319,13 @@ fn start_polling_listener(app: AppHandle) {
 #[allow(dead_code)]
 pub fn stop_listener() {
     LISTENER_RUNNING.store(false, Ordering::SeqCst);
+
+    // Drop the sender so the worker's recv() returns Disconnected and the
+    // thread drains + exits. Done before posting WM_QUIT so both halves
+    // (message thread + worker) wind down together.
+    if let Ok(mut guard) = CLIPBOARD_QUEUE.lock() {
+        *guard = None;
+    }
 
     #[cfg(target_os = "windows")]
     {
