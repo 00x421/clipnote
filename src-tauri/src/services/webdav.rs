@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::OnceLock;
 
 pub struct WebDavInfo {
     pub url: String,
@@ -11,9 +12,27 @@ pub struct RemoteResource {
     pub is_collection: bool,
 }
 
+/// Shared reqwest client reused across every WebDAV request.
+///
+/// `reqwest::blocking::Client` owns an HTTP connection pool and TLS config.
+/// Constructing one per request (the previous behaviour) threw away pooled
+/// connections, forcing a fresh TCP + TLS handshake for every PROPFIND/PUT/GET.
+/// A single incremental sync cycle can issue dozens of requests to the same
+/// host, so this saves N × (handshake cost) per cycle.
+///
+/// The client binds NO credentials — `basic_auth` is applied per request in
+/// each function below — so it is safe to reuse across different WebDAV
+/// accounts. The connection pool is internally keyed by host/scheme, so a
+/// host change just ages out the old idle connections with no correctness
+/// impact.
+fn client() -> &'static reqwest::blocking::Client {
+    static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+    CLIENT.get_or_init(reqwest::blocking::Client::new)
+}
+
 /// Test WebDAV connection by doing a PROPFIND on the base URL.
 pub fn test_connection(info: &WebDavInfo) -> Result<(), String> {
-    let client = reqwest::blocking::Client::new();
+    let client = client();
     let resp = client
         .request(reqwest::Method::from_bytes(b"PROPFIND").unwrap(), &info.url)
         .basic_auth(&info.username, Some(&info.password))
@@ -30,7 +49,7 @@ pub fn test_connection(info: &WebDavInfo) -> Result<(), String> {
 
 /// PROPFIND to list resources under a URL.
 pub fn propfind_list(url: &str, info: &WebDavInfo) -> Result<Vec<RemoteResource>, String> {
-    let client = reqwest::blocking::Client::new();
+    let client = client();
     let resp = client
         .request(reqwest::Method::from_bytes(b"PROPFIND").unwrap(), url)
         .basic_auth(&info.username, Some(&info.password))
@@ -51,7 +70,7 @@ pub fn propfind_list(url: &str, info: &WebDavInfo) -> Result<Vec<RemoteResource>
 
 /// Create a remote directory (MKCOL).
 pub fn mkcol(url: &str, info: &WebDavInfo) -> Result<(), String> {
-    let client = reqwest::blocking::Client::new();
+    let client = client();
     let resp = client
         .request(reqwest::Method::from_bytes(b"MKCOL").unwrap(), url)
         .basic_auth(&info.username, Some(&info.password))
@@ -69,7 +88,7 @@ pub fn mkcol(url: &str, info: &WebDavInfo) -> Result<(), String> {
 /// Delete a remote resource.
 #[allow(dead_code)]
 pub fn delete_remote(url: &str, info: &WebDavInfo) -> Result<(), String> {
-    let client = reqwest::blocking::Client::new();
+    let client = client();
     let resp = client
         .delete(url)
         .basic_auth(&info.username, Some(&info.password))
@@ -85,7 +104,7 @@ pub fn delete_remote(url: &str, info: &WebDavInfo) -> Result<(), String> {
 
 /// Check if a remote resource exists (HEAD).
 pub fn exists(url: &str, info: &WebDavInfo) -> Result<bool, String> {
-    let client = reqwest::blocking::Client::new();
+    let client = client();
     let resp = client
         .head(url)
         .basic_auth(&info.username, Some(&info.password))
@@ -96,7 +115,7 @@ pub fn exists(url: &str, info: &WebDavInfo) -> Result<bool, String> {
 
 /// Upload raw bytes to a URL (PUT).
 pub fn put_bytes(url: &str, info: &WebDavInfo, data: Vec<u8>) -> Result<(), String> {
-    let client = reqwest::blocking::Client::new();
+    let client = client();
     let resp = client
         .put(url)
         .basic_auth(&info.username, Some(&info.password))
@@ -114,7 +133,7 @@ pub fn put_bytes(url: &str, info: &WebDavInfo, data: Vec<u8>) -> Result<(), Stri
 
 /// Download bytes from a URL (GET).
 pub fn get_bytes(url: &str, info: &WebDavInfo) -> Result<Option<Vec<u8>>, String> {
-    let client = reqwest::blocking::Client::new();
+    let client = client();
     let resp = client
         .get(url)
         .basic_auth(&info.username, Some(&info.password))
@@ -135,7 +154,7 @@ pub fn get_bytes(url: &str, info: &WebDavInfo) -> Result<Option<Vec<u8>>, String
 
 /// Upload JSON data to a URL.
 pub fn put_json(url: &str, info: &WebDavInfo, json: &str) -> Result<(), String> {
-    let client = reqwest::blocking::Client::new();
+    let client = client();
     let resp = client
         .put(url)
         .basic_auth(&info.username, Some(&info.password))
@@ -205,7 +224,7 @@ pub fn download_backup(info: &WebDavInfo, to_path: &Path) -> Result<(), String> 
 
 pub fn get_remote_info(info: &WebDavInfo) -> Result<Option<RemoteBackupInfo>, String> {
     let url = build_url(&info.url, "clipnote_backup.zip");
-    let client = reqwest::blocking::Client::new();
+    let client = client();
     let resp = client
         .head(&url)
         .basic_auth(&info.username, Some(&info.password))
