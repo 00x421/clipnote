@@ -55,6 +55,8 @@ const CMD_LABELS: Record<string, string> = {
   cloud_sync_enable: '启用同步',
   cloud_sync_disable: '关闭同步',
   cloud_sync_trigger_now: '立即同步',
+  list_local_snapshots: '获取本地快照',
+  restore_from_snapshot: '从快照恢复',
 };
 
 function formatError(e: unknown, cmd: string): string {
@@ -368,6 +370,22 @@ export async function pickRestoreFile(): Promise<string | null> {
 
 export async function restoreBackup(fromPath: string): Promise<void> {
   return safeInvoke('restore_backup', { fromPath });
+}
+
+// 本地快照（VACUUM INTO 自动创建）
+export interface SnapshotInfo {
+  path: string;
+  size: number;
+  modified_at: number;
+  entry_count: number;
+}
+
+export async function listLocalSnapshots(): Promise<SnapshotInfo[]> {
+  return safeInvoke('list_local_snapshots');
+}
+
+export async function restoreFromSnapshot(path: string): Promise<void> {
+  return safeInvoke('restore_from_snapshot', { path });
 }
 
 // WebDAV 云备份
