@@ -563,7 +563,10 @@ fn upload_incremental(
                 warn!("[sync] failed_seqs JSON parse failed ({}), resetting to empty queue. Original JSON: {}", err, failed_json);
                 FailedSeqQueue::new(vec![])
             });
-        // Avoid duplicate accumulation: remove existing entry before push
+        // Avoid duplicate accumulation: remove existing entry before push.
+        // NOTE: this dedup pattern caps occurrences per seq at 1, so a count-based
+        // should_poison() will always return false. v0.1.13 poison logic must either
+        // change this call site or track failures at entry level (see spec deviation).
         let queue = queue.with_removed(new_seq).with_pushed(new_seq);
         conn.execute(
             "UPDATE sync_upload_state SET failed_seqs = ? WHERE id = 1",
