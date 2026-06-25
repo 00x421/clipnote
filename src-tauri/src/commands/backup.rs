@@ -1,3 +1,4 @@
+use std::io::Read;
 use std::path::Path;
 
 use serde::Serialize;
@@ -288,7 +289,10 @@ pub fn list_local_snapshots() -> Result<Vec<SnapshotInfo>, String> {
 }
 
 #[tauri::command]
-pub fn restore_from_snapshot(path: String) -> Result<(), String> {
+pub fn restore_from_snapshot(
+    state: tauri::State<'_, AppState>,
+    path: String,
+) -> Result<(), String> {
     let snapshot_path = std::path::Path::new(&path);
 
     // Verify snapshot exists
@@ -296,25 +300,82 @@ pub fn restore_from_snapshot(path: String) -> Result<(), String> {
         return Err("快照文件不存在".into());
     }
 
-    // Verify it looks like a SQLite DB (magic bytes)
-    let header = std::fs::read(snapshot_path)
+    // Verify it looks like a SQLite DB (magic bytes) — stream the header
+    // instead of slurping the whole file into memory.
+    let mut f = std::fs::File::open(snapshot_path)
         .map_err(|e| format!("读取快照失败: {}", e))?;
-    if header.len() < 16 || &header[0..16] != b"SQLite format 3\0" {
+    let mut header = [0u8; 16];
+    f.read_exact(&mut header)
+        .map_err(|e| format!("读取快照失败: {}", e))?;
+    if &header != b"SQLite format 3\0" {
         return Err("文件不是有效的 SQLite 数据库".into());
     }
 
-    let data_dir = crate::global_state::get_current_data_dir();
+    let data_dir = state.data_dir.lock().map_err(|e| e.to_string())?.clone();
+
+    // Acquire both DB locks upfront to prevent race condition
+    let mut db_guard = state.db.lock().map_err(|e| e.to_string())?;
+    let mut read_guard = state.read_db.lock().map_err(|e| e.to_string())?;
+
+    // Close real connections by replacing with in-memory placeholders.
+    // This triggers Drop on the old connections (WAL checkpoint + close)
+    // before we overwrite the file on disk — critical on Windows where the
+    // open file handle would otherwise block the rename below.
+    *db_guard = rusqlite::Connection::open_in_memory()
+        .map_err(|e| format!("关闭旧连接失败: {}", e))?;
+    *read_guard = rusqlite::Connection::open_in_memory()
+        .map_err(|e| format!("关闭旧读取连接失败: {}", e))?;
+
     let current_db = data_dir.join("clipnote.db");
     let ts = crate::domain::models::now_timestamp();
     let backup = data_dir.join(format!("clipnote.db.before-restore-{}", ts));
 
-    // Backup current DB before overwriting
+    // Backup current DB before overwriting (file is now free — old conns dropped)
     std::fs::rename(&current_db, &backup)
         .map_err(|e| format!("备份当前数据库失败: {}", e))?;
 
-    // Copy snapshot to current DB location
-    std::fs::copy(&snapshot_path, &current_db)
-        .map_err(|e| format!("恢复快照失败: {}", e))?;
+    // Copy snapshot to current DB location. If this fails, attempt to roll
+    // back the rename so the user is not left with no clipnote.db at all.
+    if let Err(copy_err) = std::fs::copy(&snapshot_path, &current_db) {
+        let original = format!("恢复快照失败: {}", copy_err);
+        match std::fs::rename(&backup, &current_db) {
+            Ok(()) => return Err(original),
+            Err(rollback_err) => {
+                return Err(format!(
+                    "{}; 回滚也失败: {}。原数据库备份在: {}",
+                    original,
+                    rollback_err,
+                    backup.to_string_lossy()
+                ));
+            }
+        }
+    }
+
+    // Reopen DB from restored file
+    let conn = rusqlite::Connection::open(&current_db)
+        .map_err(|e| format!("打开恢复的数据库失败: {}", e))?;
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA auto_vacuum = INCREMENTAL;",
+    )
+    .map_err(|e| e.to_string())?;
+
+    crate::infrastructure::repository::migrations::initialize_db_after_open(&conn)
+        .map_err(|e| format!("初始化恢复的数据库失败: {}", e))?;
+
+    let read_conn = rusqlite::Connection::open_with_flags(
+        &current_db,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| format!("打开读取连接失败: {}", e))?;
+    read_conn
+        .execute_batch("PRAGMA journal_mode = WAL;")
+        .map_err(|e| e.to_string())?;
+
+    // Swap in new connections (in-memory placeholders get dropped harmlessly)
+    *db_guard = conn;
+    *read_guard = read_conn;
 
     Ok(())
 }
