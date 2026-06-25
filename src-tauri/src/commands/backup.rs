@@ -1,11 +1,20 @@
 use std::path::Path;
 
+use serde::Serialize;
 use tauri::Emitter;
 use tauri_plugin_dialog::DialogExt;
 
 use crate::AppState;
 use crate::services::backup;
 use crate::services::webdav;
+
+#[derive(Serialize)]
+pub struct SnapshotInfo {
+    pub path: String,
+    pub size: u64,
+    pub modified_at: i64,
+    pub entry_count: i64,
+}
 
 #[tauri::command]
 pub async fn pick_backup_path(app: tauri::AppHandle) -> Result<Option<String>, String> {
@@ -222,4 +231,90 @@ pub fn webdav_get_remote_info(
         }))),
         None => Ok(None),
     }
+}
+
+// ── Local snapshot list + restore ─────────────────────────
+
+#[tauri::command]
+pub fn list_local_snapshots() -> Result<Vec<SnapshotInfo>, String> {
+    let data_dir = crate::global_state::get_current_data_dir();
+    let snapshots_dir = data_dir.join("snapshots");
+
+    if !snapshots_dir.exists() {
+        return Ok(vec![]);
+    }
+
+    let mut snapshots: Vec<SnapshotInfo> = Vec::new();
+
+    let entries: Vec<_> = std::fs::read_dir(&snapshots_dir)
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("db"))
+        .collect();
+
+    for entry in &entries {
+        let path = entry.path();
+        let metadata = path.metadata().map_err(|e| e.to_string())?;
+        let size = metadata.len();
+
+        let modified_at = metadata
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+
+        // Count entries by attaching the snapshot DB
+        let entry_count = match rusqlite::Connection::open(&path) {
+            Ok(conn) => {
+                conn.query_row("SELECT COUNT(*) FROM clipboard_history", [], |r| r.get(0))
+                    .unwrap_or(0)
+            }
+            Err(_) => 0,
+        };
+
+        snapshots.push(SnapshotInfo {
+            path: path.to_string_lossy().to_string(),
+            size,
+            modified_at,
+            entry_count,
+        });
+    }
+
+    // Sort by modified_at descending (newest first)
+    snapshots.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
+
+    Ok(snapshots)
+}
+
+#[tauri::command]
+pub fn restore_from_snapshot(path: String) -> Result<(), String> {
+    let snapshot_path = std::path::Path::new(&path);
+
+    // Verify snapshot exists
+    if !snapshot_path.exists() {
+        return Err("快照文件不存在".into());
+    }
+
+    // Verify it looks like a SQLite DB (magic bytes)
+    let header = std::fs::read(snapshot_path)
+        .map_err(|e| format!("读取快照失败: {}", e))?;
+    if header.len() < 16 || &header[0..16] != b"SQLite format 3\0" {
+        return Err("文件不是有效的 SQLite 数据库".into());
+    }
+
+    let data_dir = crate::global_state::get_current_data_dir();
+    let current_db = data_dir.join("clipnote.db");
+    let ts = crate::domain::models::now_timestamp();
+    let backup = data_dir.join(format!("clipnote.db.before-restore-{}", ts));
+
+    // Backup current DB before overwriting
+    std::fs::rename(&current_db, &backup)
+        .map_err(|e| format!("备份当前数据库失败: {}", e))?;
+
+    // Copy snapshot to current DB location
+    std::fs::copy(&snapshot_path, &current_db)
+        .map_err(|e| format!("恢复快照失败: {}", e))?;
+
+    Ok(())
 }
