@@ -549,10 +549,46 @@ impl ClipboardRepo {
         Ok(())
     }
 
+    pub fn snapshot_before_cleanup(&self) -> Result<(), String> {
+        let data_dir = crate::global_state::get_current_data_dir();
+        let snapshots_dir = data_dir.join("snapshots");
+        std::fs::create_dir_all(&snapshots_dir).map_err(|e| e.to_string())?;
+
+        let ts = now_timestamp();
+        let snapshot_path = snapshots_dir.join(format!("clipnote-pre-cleanup-{}.db", ts));
+
+        let conn = self.db.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            &format!("VACUUM INTO '{}'", snapshot_path.display()),
+            [],
+        ).map_err(|e| format!("VACUUM INTO failed: {}", e))?;
+        drop(conn);
+
+        // Rolling retention: keep last 5 snapshots
+        let mut snaps: Vec<_> = std::fs::read_dir(&snapshots_dir)
+            .map_err(|e| e.to_string())?
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("db"))
+            .collect();
+        snaps.sort_by_key(|e| e.path().metadata().ok().and_then(|m| m.modified().ok()));
+        while snaps.len() > 5 {
+            if let Some(oldest) = snaps.first() {
+                let _ = std::fs::remove_file(&oldest.path());
+                snaps.remove(0);
+            } else {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     pub fn cleanup_expired(&self, retention_days: i64) -> Result<u64, String> {
         if retention_days <= 0 {
             return Ok(0);
         }
+
+        self.snapshot_before_cleanup()?;
+
         let cutoff = now_timestamp() - (retention_days * 86400000);
         let conn = self.db.lock().map_err(|e| e.to_string())?;
 
@@ -895,5 +931,58 @@ mod tests {
 
         let remaining = repo.get_history(10, 0, None, None, false).unwrap();
         assert_eq!(remaining.len(), 1);
+    }
+
+    // Mutex to serialize snapshot tests — they share the global set_current_data_dir
+    static SNAPSHOT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn snapshot_before_cleanup_creates_db_file() {
+        let _guard = SNAPSHOT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (repo, _settings, _db) = setup();
+        let data_dir = std::env::temp_dir().join("clipnote-test-snap-create");
+        let _ = std::fs::remove_dir_all(&data_dir);
+        std::fs::create_dir_all(&data_dir).unwrap();
+        crate::global_state::set_current_data_dir(&data_dir);
+
+        repo.add_clipboard(&make_request("test snapshot content", "text")).unwrap();
+
+        let result = repo.snapshot_before_cleanup();
+        assert!(result.is_ok(), "snapshot should succeed: {:?}", result.err());
+
+        let snaps_dir = data_dir.join("snapshots");
+        let entries: Vec<_> = std::fs::read_dir(&snaps_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("db"))
+            .collect();
+        assert_eq!(entries.len(), 1, "should have exactly 1 snapshot");
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn snapshot_rolling_retention_keeps_last_5() {
+        let _guard = SNAPSHOT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (repo, _settings, _db) = setup();
+        let data_dir = std::env::temp_dir().join("clipnote-test-snap-rolling");
+        let _ = std::fs::remove_dir_all(&data_dir);
+        std::fs::create_dir_all(&data_dir).unwrap();
+        crate::global_state::set_current_data_dir(&data_dir);
+
+        for _ in 0..7 {
+            repo.snapshot_before_cleanup().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        let snaps_dir = data_dir.join("snapshots");
+        let count = std::fs::read_dir(&snaps_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("db"))
+            .count();
+        assert_eq!(count, 5, "should keep only last 5 snapshots, got {}", count);
+
+        let _ = std::fs::remove_dir_all(&data_dir);
     }
 }
