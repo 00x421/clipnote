@@ -554,8 +554,14 @@ impl ClipboardRepo {
         let snapshots_dir = data_dir.join("snapshots");
         std::fs::create_dir_all(&snapshots_dir).map_err(|e| e.to_string())?;
 
-        let ts = now_timestamp();
-        let snapshot_path = snapshots_dir.join(format!("clipnote-pre-cleanup-{}.db", ts));
+        let snapshot_path = loop {
+            let ts = now_timestamp();
+            let candidate = snapshots_dir.join(format!("clipnote-pre-cleanup-{}.db", ts));
+            if !candidate.exists() {
+                break candidate;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        };
 
         let conn = self.db.lock().map_err(|e| e.to_string())?;
         conn.execute(
