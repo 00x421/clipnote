@@ -416,6 +416,9 @@ export interface SyncStatus {
   error: string | null;
   entries_synced: number;
   remote_device_count: number;
+  pending_uploads: number;
+  days_since_sync: number | null;
+  failed_queue_size: number;
 }
 
 export async function cloudSyncGetStatus(): Promise<SyncStatus> {
