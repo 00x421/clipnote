@@ -240,6 +240,8 @@ pub fn run() {
             commands::backup::create_backup,
             commands::backup::pick_restore_file,
             commands::backup::restore_backup,
+            commands::backup::list_local_snapshots,
+            commands::backup::restore_from_snapshot,
             // WebDAV cloud backup commands
             commands::backup::webdav_test_connection,
             commands::backup::webdav_upload_backup,
