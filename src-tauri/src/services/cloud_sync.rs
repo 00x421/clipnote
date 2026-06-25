@@ -66,8 +66,6 @@ pub struct FailedSeqQueue {
     seqs: Vec<u64>,
 }
 
-const POISON_FAILURE_THRESHOLD: usize = 3;
-
 impl FailedSeqQueue {
     pub fn new(seqs: Vec<u64>) -> Self {
         Self { seqs }
@@ -81,14 +79,6 @@ impl FailedSeqQueue {
 
     pub fn to_json(&self) -> String {
         serde_json::to_string(&self.seqs).unwrap_or_else(|_| "[]".into())
-    }
-
-    pub fn seq_list(&self) -> Vec<u64> {
-        self.seqs.clone()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.seqs.is_empty()
     }
 
     /// Returns a new queue with `seq` appended. Immutable so callers can
@@ -106,20 +96,6 @@ impl FailedSeqQueue {
             next.remove(pos);
         }
         Self { seqs: next }
-    }
-
-    /// Returns true if `seq` has been queued for retry enough times to
-    /// be considered poisoned (permanently skipped + surfaced to user).
-    /// Count is the number of times `seq` appears in the queue, which
-    /// corresponds to one push per failed retry attempt.
-    pub fn should_poison(&self, seq: u64) -> bool {
-        self.seqs.iter().filter(|s| **s == seq).count() >= POISON_FAILURE_THRESHOLD
-    }
-
-    /// Returns the list of seqs that meet the poison threshold. Caller
-    /// moves these to `poisoned_seqs` and removes them from this queue.
-    pub fn poisonable(&self) -> Vec<u64> {
-        self.seqs.iter().copied().filter(|s| self.should_poison(*s)).collect()
     }
 }
 
@@ -603,8 +579,8 @@ fn upload_incremental(
             });
         // Avoid duplicate accumulation: remove existing entry before push.
         // NOTE: this dedup pattern caps occurrences per seq at 1, so a count-based
-        // should_poison() will always return false. v0.1.13 poison logic must either
-        // change this call site or track failures at entry level (see spec deviation).
+        // poison threshold won't work for v0.1.13. The v0.1.13 implementer must
+        // either change this call site or track failures at entry level (see spec).
         let queue = queue.with_removed(new_seq).with_pushed(new_seq);
         conn.execute(
             "UPDATE sync_upload_state SET failed_seqs = ? WHERE id = 1",
@@ -1250,34 +1226,34 @@ mod tests {
     fn failed_seq_queue_add_returns_new_array() {
         let q = FailedSeqQueue::new(vec![]);
         let q2 = q.with_pushed(5);
-        assert_eq!(q2.seq_list(), vec![5]);
+        assert_eq!(q2.to_json(), "[5]");
     }
 
     #[test]
     fn failed_seq_queue_push_appends() {
         let q = FailedSeqQueue::new(vec![3, 4]);
         let q2 = q.with_pushed(5);
-        assert_eq!(q2.seq_list(), vec![3, 4, 5]);
+        assert_eq!(q2.to_json(), "[3,4,5]");
     }
 
     #[test]
     fn failed_seq_queue_remove_returns_new_array() {
         let q = FailedSeqQueue::new(vec![3, 4, 5]);
         let q2 = q.with_removed(4);
-        assert_eq!(q2.seq_list(), vec![3, 5]);
+        assert_eq!(q2.to_json(), "[3,5]");
     }
 
     #[test]
     fn failed_seq_queue_remove_missing_is_noop() {
         let q = FailedSeqQueue::new(vec![3, 4]);
         let q2 = q.with_removed(99);
-        assert_eq!(q2.seq_list(), vec![3, 4]);
+        assert_eq!(q2.to_json(), "[3,4]");
     }
 
     #[test]
     fn failed_seq_queue_parse_from_json() {
-        let q = FailedSeqQueue::from_json("[3, 4, 5]").unwrap();
-        assert_eq!(q.seq_list(), vec![3, 4, 5]);
+        let q = FailedSeqQueue::from_json("[3,4,5]").unwrap();
+        assert_eq!(q.to_json(), "[3,4,5]");
     }
 
     #[test]
@@ -1285,19 +1261,6 @@ mod tests {
         let q = FailedSeqQueue::new(vec![3, 4, 5]);
         let json = q.to_json();
         let q2 = FailedSeqQueue::from_json(&json).unwrap();
-        assert_eq!(q2.seq_list(), vec![3, 4, 5]);
-    }
-
-    #[test]
-    fn failed_seq_queue_should_poison_at_3_failures() {
-        // Op 5 has been in the failed list for 3 retry cycles → poison it
-        let q = FailedSeqQueue::new(vec![5, 5, 5]);
-        assert!(q.should_poison(5));
-    }
-
-    #[test]
-    fn failed_seq_queue_should_not_poison_below_threshold() {
-        let q = FailedSeqQueue::new(vec![5, 5]);
-        assert!(!q.should_poison(5));
+        assert_eq!(q2.to_json(), "[3,4,5]");
     }
 }
