@@ -134,6 +134,9 @@ pub struct SyncStatus {
     pub error: Option<String>,
     pub entries_synced: i64,
     pub remote_device_count: usize,
+    pub pending_uploads: i64,
+    pub days_since_sync: Option<u32>,
+    pub failed_queue_size: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -300,7 +303,7 @@ pub fn is_sync_running() -> bool {
 pub fn get_status(state: &AppState) -> Result<SyncStatus, String> {
     let settings = state.settings_repo.get_settings().map_err(|e| e.to_string())?;
 
-    let (device_id, device_name, last_inc, last_full, entries_synced) = {
+    let (device_id, device_name, last_inc, last_full, entries_synced, last_uploaded_id, failed_seqs_json) = {
         let conn = state.db.lock().map_err(|e| format!("数据库锁失败: {}", e))?;
 
         let did: String = conn.query_row(
@@ -323,8 +326,40 @@ pub fn get_status(state: &AppState) -> Result<SyncStatus, String> {
             "SELECT COUNT(*) FROM sync_applied_ops", [],
             |r| r.get(0),
         ).unwrap_or(0);
-        (did, dn, li, lf, ec)
+        let lui: i64 = conn.query_row(
+            "SELECT last_uploaded_id FROM sync_upload_state WHERE id = 1", [],
+            |r| r.get(0),
+        ).unwrap_or(0);
+        let fsj: String = conn.query_row(
+            "SELECT failed_seqs FROM sync_upload_state WHERE id = 1", [],
+            |r| r.get(0),
+        ).unwrap_or_else(|_| "[]".into());
+        (did, dn, li, lf, ec, lui, fsj)
     };
+
+    // Compute pending uploads (entries newer than last_uploaded_id)
+    let pending_uploads: i64 = {
+        let conn = state.db.lock().map_err(|e| format!("数据库锁失败: {}", e))?;
+        conn.query_row(
+            "SELECT COUNT(*) FROM clipboard_history WHERE id > ?",
+            params![last_uploaded_id],
+            |r| r.get(0),
+        ).unwrap_or(0)
+    };
+
+    // Compute days since sync
+    let days_since_sync = if last_inc > 0 {
+        let now_ms = crate::domain::models::now_timestamp();
+        let delta_ms = now_ms - last_inc;
+        Some((delta_ms / 86_400_000).max(0) as u32)
+    } else {
+        None
+    };
+
+    // Compute failed_queue_size from JSON
+    let failed_queue_size: i64 = serde_json::from_str::<Vec<i64>>(&failed_seqs_json)
+        .map(|v| v.len() as i64)
+        .unwrap_or(0);
 
     Ok(SyncStatus {
         enabled: settings.cloud_sync_enabled,
@@ -336,6 +371,9 @@ pub fn get_status(state: &AppState) -> Result<SyncStatus, String> {
         error: None,
         entries_synced: entries_synced,
         remote_device_count: 0,
+        pending_uploads,
+        days_since_sync,
+        failed_queue_size,
     })
 }
 
