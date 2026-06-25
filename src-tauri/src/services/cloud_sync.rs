@@ -547,7 +547,30 @@ fn upload_incremental(
     let op_json = serde_json::to_string(&op).map_err(|e| format!("序列化失败: {}", e))?;
     let op_url = format!("{}/{}/devices/{}/ops/{:08}.json",
         info.url.trim_end_matches('/'), sync_folder, device_id, new_seq);
-    webdav::put_json(&op_url, info, &op_json)?;
+    if let Err(e) = webdav::put_json(&op_url, info, &op_json) {
+        // Don't abort the whole cycle. Record the seq for visibility (UI in 改动 7)
+        // and let the download phase still run. last_uploaded_id is NOT advanced,
+        // so next cycle's upload_incremental will naturally regenerate this op
+        // from the same entries (idempotent retry via existing state mechanism).
+        warn!("[sync] op {} upload failed, recording for visibility: {}", new_seq, e);
+        let conn = state.db.lock().map_err(|e| e.to_string())?;
+        let failed_json: String = conn.query_row(
+            "SELECT failed_seqs FROM sync_upload_state WHERE id = 1",
+            [], |r| r.get(0),
+        ).unwrap_or_else(|_| "[]".into());
+        let queue = FailedSeqQueue::from_json(&failed_json)
+            .unwrap_or_else(|err| {
+                warn!("[sync] failed_seqs JSON parse failed ({}), resetting to empty queue. Original JSON: {}", err, failed_json);
+                FailedSeqQueue::new(vec![])
+            });
+        // Avoid duplicate accumulation: remove existing entry before push
+        let queue = queue.with_removed(new_seq).with_pushed(new_seq);
+        conn.execute(
+            "UPDATE sync_upload_state SET failed_seqs = ? WHERE id = 1",
+            params![queue.to_json()],
+        ).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
 
     // Upload device info
     let info_json = serde_json::json!({
@@ -565,7 +588,9 @@ fn upload_incremental(
         let conn = state.db.lock().map_err(|e| e.to_string())?;
         let now = now_millis();
         conn.execute(
-            "UPDATE sync_upload_state SET last_uploaded_id = ?, last_op_seq = ?, last_incremental_ts = ? WHERE id = 1",
+            "UPDATE sync_upload_state
+             SET last_uploaded_id = ?, last_op_seq = ?, last_incremental_ts = ?, failed_seqs = '[]'
+             WHERE id = 1",
             params![max_id, new_seq as i64, now],
         ).map_err(|e| e.to_string())?;
     }
