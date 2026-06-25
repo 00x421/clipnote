@@ -150,6 +150,12 @@ export function CloudSyncGroup({ settings, onUpdateSetting }: CloudSyncGroupProp
     let statusText: string;
     let statusColor: string;
 
+    const days = status?.days_since_sync ?? null;
+    const pending = status?.pending_uploads ?? 0;
+    const failed = status?.failed_queue_size ?? 0;
+    const stale = days !== null && days >= 3;
+    const backlog = pending > 50;
+
     if (error) {
       statusText = error;
       statusColor = 'var(--danger, #e55)';
@@ -162,6 +168,9 @@ export function CloudSyncGroup({ settings, onUpdateSetting }: CloudSyncGroupProp
     } else if (status?.is_syncing) {
       statusText = '同步中...';
       statusColor = 'var(--accent)';
+    } else if (stale) {
+      statusText = `⚠ ${days} 天未同步`;
+      statusColor = '#e8a23d'; // orange
     } else if (status?.last_sync_ts) {
       statusText = `上次同步 ${formatTime(status.last_sync_ts)}`;
       statusColor = 'var(--text-2)';
@@ -215,6 +224,18 @@ export function CloudSyncGroup({ settings, onUpdateSetting }: CloudSyncGroupProp
             borderTop: '1px solid var(--border)',
           }}>
             <StatItem label="已同步" value={String(status?.entries_synced ?? 0)} />
+            <StatItem
+              label="待上传"
+              value={String(pending)}
+              valueColor={backlog ? '#e8a23d' : undefined}
+            />
+            {failed > 0 && (
+              <StatItem
+                label="上传失败"
+                value={String(failed)}
+                valueColor="#e55"
+              />
+            )}
             <StatItem label="增量同步" value={`每 ${formatInterval(settings.cloud_sync_interval)}`} />
             <StatItem label="全量同步" value={`每 ${formatInterval(settings.cloud_sync_full_interval)}`} />
             <StatItem label="远程设备" value={String(status?.remote_device_count ?? 0)} />
@@ -390,10 +411,10 @@ export function CloudSyncGroup({ settings, onUpdateSetting }: CloudSyncGroupProp
   );
 }
 
-function StatItem({ label, value }: { label: string; value: string }) {
+function StatItem({ label, value, valueColor }: { label: string; value: string; valueColor?: string }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-      <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--text)' }}>{value}</div>
+      <div style={{ fontSize: 13, fontWeight: 500, color: valueColor || 'var(--text)' }}>{value}</div>
       <div style={{ fontSize: 10, color: 'var(--text-3)' }}>{label}</div>
     </div>
   );
