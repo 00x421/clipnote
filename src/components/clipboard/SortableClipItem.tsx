@@ -1,9 +1,12 @@
+import { memo } from 'react';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { ClipItem } from './ClipItem';
 import type { ClipItemProps } from './ClipItem';
 
-export function SortableClipItem(props: ClipItemProps) {
+// memo: rows are rendered through Virtuoso's itemContent; without memo every
+// parent render (e.g. one keystroke in search) re-renders all visible rows.
+export const SortableClipItem = memo(function SortableClipItem(props: ClipItemProps) {
   const { entry } = props;
   const {
     attributes,
@@ -27,4 +30,4 @@ export function SortableClipItem(props: ClipItemProps) {
       <ClipItem {...props} />
     </div>
   );
-}
+});

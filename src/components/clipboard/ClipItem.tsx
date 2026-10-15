@@ -34,11 +34,13 @@ export interface ClipItemProps {
   onOpen?: (id: number) => void;
   onPastePlain?: (id: number) => void;
   onDoubleClick?: (id: number) => void;
-  onToggleExpand: () => void;
-  onToggleReveal: () => void;
+  // Row-scoped callbacks take the entry id so ClipboardList can pass stable
+  // references — inline closures here would defeat React.memo on every render.
+  onToggleExpand: (id: number) => void;
+  onToggleReveal: (id: number) => void;
   onImageLoad: (w: number, h: number) => void;
   onToggleFormat: () => void;
-  onPrefetch: () => void;
+  onPrefetch: (id: number) => void;
   onUpdateEntry?: (entry: ClipboardEntry) => void;
 }
 
@@ -121,7 +123,7 @@ export const ClipItem = memo(function ClipItem({
       onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(entry.id); } }}
       onDoubleClick={() => onDoubleClick?.(entry.id)}
       onContextMenu={e => onContextMenu?.(e, entry.id)}
-      onMouseEnter={onPrefetch}
+      onMouseEnter={() => onPrefetch(entry.id)}
     >
       <div className="clip-meta-bar">
         <div className="clip-meta-left">
@@ -134,11 +136,11 @@ export const ClipItem = memo(function ClipItem({
           <span className="clip-time">{formatTime(entry.timestamp)}</span>
         </div>
         <div className="clip-acts">
-          <button className={`icon-btn expand-btn${isExpanded ? ' active' : ''}`} title={isExpanded ? '收起' : '展开'} onClick={e => { e.stopPropagation(); onToggleExpand(); }}>
+          <button className={`icon-btn expand-btn${isExpanded ? ' active' : ''}`} title={isExpanded ? '收起' : '展开'} onClick={e => { e.stopPropagation(); onToggleExpand(entry.id); }}>
             <ChevronDown size={12} style={{ transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s ease' }} />
           </button>
           {isMasked && (
-            <button className="icon-btn" title={isRevealed ? '隐藏' : '显示'} onClick={e => { e.stopPropagation(); onToggleReveal(); }}>
+            <button className="icon-btn" title={isRevealed ? '隐藏' : '显示'} onClick={e => { e.stopPropagation(); onToggleReveal(entry.id); }}>
               {isRevealed ? <EyeOff size={12} /> : <Eye size={12} />}
             </button>
           )}

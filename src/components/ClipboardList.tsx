@@ -5,7 +5,7 @@ import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { Inbox } from 'lucide-react';
 import type { ClipboardEntry } from '../types';
 import { isSensitiveEntry, type MaskOptions } from '../utils/privacyMask';
-import { groupEntries } from '../utils/groupEntries';
+import { groupEntries, type SectionItem } from '../utils/groupEntries';
 import { SortableClipItem } from './clipboard/SortableClipItem';
 import * as api from '../hooks/useApi';
 
@@ -116,6 +116,24 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
     });
   }, []);
 
+  const toggleExpand = useCallback((id: number) => {
+    setExpandedId(prev => prev === id ? null : id);
+  }, []);
+
+  const toggleFormat = useCallback(() => setFormatted(f => !f), []);
+
+  const handleImageLoad = useCallback((w: number, h: number) => setImageDims({ w, h }), []);
+
+  // Keep a ref so handleUpdateEntry stays referentially stable even when the
+  // expanded row changes.
+  const expandedIdRef = useRef<number | null>(null);
+  expandedIdRef.current = expandedId;
+
+  const handleUpdateEntry = useCallback((updated: ClipboardEntry) => {
+    if (expandedIdRef.current === updated.id) setExpandedDetail(updated);
+    onUpdateEntry?.(updated);
+  }, [onUpdateEntry]);
+
   const listItems = useMemo(() => groupEntries(items, customSortOrder), [items, customSortOrder]);
 
   const sortableIds = useMemo(
@@ -181,6 +199,55 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
 
   const showActions = selectedIds.size <= 1;
 
+  // Stable itemContent: an inline arrow here would be a new reference on every
+  // render, forcing Virtuoso to re-invoke it for every visible row and
+  // defeating memo on SortableClipItem. Row-scoped callbacks now take the
+  // entry id, so every handler below is a stable reference.
+  const renderItem = useCallback((_index: number, item: SectionItem) => {
+    if (item.type === 'header') {
+      return <div className="group-hd">{item.label}</div>;
+    }
+    const entry = item.data;
+    const isSensitive = entry.is_sensitive || isSensitiveEntry(entry.tags);
+    return (
+      <SortableClipItem
+        key={entry.id}
+        entry={entry}
+        isExpanded={expandedId === entry.id}
+        isSelected={selectedIds.has(entry.id)}
+        isFocused={focusedItemId === entry.id}
+        isMasked={isSensitive}
+        isRevealed={revealedIds.has(entry.id)}
+        showActions={showActions}
+        expandedDetail={expandedId === entry.id ? expandedDetail : null}
+        formatted={formatted}
+        imageDims={imageDims}
+        maskOptions={maskOptions}
+        onSelect={onSelect}
+        onContextMenu={onContextMenu}
+        onUpdateTags={onUpdateTags}
+        onCopy={onCopy}
+        onTogglePin={onTogglePin}
+        onDelete={onDelete}
+        onOpen={onOpen}
+        onPastePlain={onPastePlain}
+        onDoubleClick={onDoubleClick}
+        onToggleExpand={toggleExpand}
+        onToggleReveal={toggleReveal}
+        onImageLoad={handleImageLoad}
+        onToggleFormat={toggleFormat}
+        onPrefetch={prefetchDetail}
+        onUpdateEntry={handleUpdateEntry}
+      />
+    );
+  }, [
+    expandedId, selectedIds, focusedItemId, revealedIds, showActions, expandedDetail,
+    formatted, imageDims, maskOptions,
+    onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onOpen,
+    onPastePlain, onDoubleClick,
+    toggleExpand, toggleReveal, handleImageLoad, toggleFormat, prefetchDetail, handleUpdateEntry,
+  ]);
+
   return (
     <DndContext
       sensors={sensors}
@@ -192,47 +259,7 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
           ref={virtuosoRef}
           data={listItems}
           endReached={endReached}
-          itemContent={(_index, item) => {
-            if (item.type === 'header') {
-              return <div className="group-hd">{item.label}</div>;
-            }
-            const entry = item.data;
-            const isSensitive = entry.is_sensitive || isSensitiveEntry(entry.tags);
-            return (
-              <SortableClipItem
-                key={entry.id}
-                entry={entry}
-                isExpanded={expandedId === entry.id}
-                isSelected={selectedIds.has(entry.id)}
-                isFocused={focusedItemId === entry.id}
-                isMasked={isSensitive}
-                isRevealed={revealedIds.has(entry.id)}
-                showActions={showActions}
-                expandedDetail={expandedId === entry.id ? expandedDetail : null}
-                formatted={formatted}
-                imageDims={imageDims}
-                maskOptions={maskOptions}
-                onSelect={onSelect}
-                onContextMenu={onContextMenu}
-                onUpdateTags={onUpdateTags}
-                onCopy={onCopy}
-                onTogglePin={onTogglePin}
-                onDelete={onDelete}
-                onOpen={onOpen}
-                onPastePlain={onPastePlain}
-                onDoubleClick={onDoubleClick}
-                onToggleExpand={() => setExpandedId(prev => prev === entry.id ? null : entry.id)}
-                onToggleReveal={() => toggleReveal(entry.id)}
-                onImageLoad={(w, h) => setImageDims({ w, h })}
-                onToggleFormat={() => setFormatted(f => !f)}
-                onPrefetch={() => prefetchDetail(entry.id)}
-                onUpdateEntry={(updated) => {
-                  if (expandedId === updated.id) setExpandedDetail(updated);
-                  onUpdateEntry?.(updated);
-                }}
-              />
-            );
-          }}
+          itemContent={renderItem}
         />
       </SortableContext>
     </DndContext>
