@@ -103,6 +103,11 @@ pub fn delete_remote(url: &str, info: &WebDavInfo) -> Result<(), String> {
 }
 
 /// Check if a remote resource exists (HEAD).
+///
+/// Currently unused: blob uploads are content-addressed and idempotent, so the
+/// sync loop PUTs directly instead of paying a probe round trip per image.
+/// Kept for callers that need a cheap existence check.
+#[allow(dead_code)]
 pub fn exists(url: &str, info: &WebDavInfo) -> Result<bool, String> {
     let client = client();
     let resp = client

@@ -415,7 +415,7 @@ fn upload_incremental(
         let mut stmt = conn.prepare(
             "SELECT id, content, content_type, content_hash, source_app, timestamp, preview,
                     is_pinned, use_count, rich_content, html_content, is_sensitive,
-                    link_title, favicon_url
+                    link_title, favicon_url, tags
              FROM clipboard_history WHERE id > ? ORDER BY id ASC LIMIT ?"
         ).map_err(|e| e.to_string())?;
 
@@ -434,8 +434,11 @@ fn upload_incremental(
             let is_sensitive: bool = row.get(11)?;
             let link_title: String = row.get(12)?;
             let favicon_url: String = row.get(13)?;
+            // Selected up front: looking it up per row inside the loop meant up
+            // to BATCH_SIZE additional queries on this connection.
+            let tags: String = row.get(14)?;
             Ok((id, content, content_type, content_hash, source_app, timestamp, preview,
-                is_pinned, use_count, rich_content, html_content, is_sensitive, link_title, favicon_url))
+                is_pinned, use_count, rich_content, html_content, is_sensitive, link_title, favicon_url, tags))
         }).map_err(|e| e.to_string())?;
 
         let mut max_id = last_id;
@@ -444,7 +447,7 @@ fn upload_incremental(
 
         for row in entries_rows {
             let (id, content, content_type, content_hash, source_app, timestamp, preview,
-                 is_pinned, use_count, rich_content, html_content, is_sensitive, link_title, favicon_url) = row.map_err(|e| e.to_string())?;
+                 is_pinned, use_count, rich_content, html_content, is_sensitive, link_title, favicon_url, tags_json) = row.map_err(|e| e.to_string())?;
             max_id = max_id.max(id);
 
             // ── Privacy stop-gap (pre-E2E) ──
@@ -468,13 +471,7 @@ fn upload_incremental(
             let plain_rich = crate::infrastructure::encryption::maybe_decrypt(&rich_content);
             let plain_html = html_content.map(|h| crate::infrastructure::encryption::maybe_decrypt(&h));
 
-            let tags: Vec<String> = {
-                let tag_str: String = conn.query_row(
-                    "SELECT COALESCE(tags, '[]') FROM clipboard_history WHERE id = ?",
-                    params![id], |r| r.get(0),
-                ).unwrap_or_else(|_| "[]".into());
-                serde_json::from_str(&tag_str).unwrap_or_default()
-            };
+            let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
 
             // Read image bytes from local disk (fast, no network)
             let blob_bytes = if content_type == "image" && sync_images {
@@ -545,18 +542,24 @@ fn upload_incremental(
         return Ok(());
     }
 
-    // Phase 2: Network I/O (no lock) — upload image blobs
+    // Phase 2: Network I/O (no lock) — upload image blobs.
+    //
+    // No HEAD probe per blob: names are content-addressed so the PUT is
+    // idempotent, and probing doubled the round trips for the common case (a
+    // blob that does not exist yet). Directory creation is memoized per prefix
+    // so a batch sharing the same two hex chars issues MKCOL once, not N times.
+    let mut ensured_prefixes: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (entry, blob_bytes) in &entries_with_blobs {
         if let Some(bytes) = blob_bytes {
             let hash = format!("{}", entry.content_hash);
-            let prefix = &hash[..hash.len().min(2)];
+            let prefix = hash[..hash.len().min(2)].to_string();
             let blob_url = format!("{}/{}/blobs/{}/{}.blob",
                 info.url.trim_end_matches('/'), sync_folder, prefix, hash);
-            if !webdav::exists(&blob_url, info).unwrap_or(false) {
-                webdav::ensure_dirs(info, &[sync_folder, "blobs", prefix])?;
-                if let Err(e) = webdav::put_bytes(&blob_url, info, bytes.clone()) {
-                    warn!("[sync] Failed to upload blob {}: {}", hash, e);
-                }
+            if ensured_prefixes.insert(prefix.clone()) {
+                webdav::ensure_dirs(info, &[sync_folder, "blobs", &prefix])?;
+            }
+            if let Err(e) = webdav::put_bytes(&blob_url, info, bytes.clone()) {
+                warn!("[sync] Failed to upload blob {}: {}", hash, e);
             }
         }
     }
