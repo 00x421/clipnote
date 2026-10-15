@@ -22,16 +22,24 @@ pub fn filter_missing_images(entries: Vec<ClipboardEntry>, conn: &Arc<Mutex<Conn
         log::warn!("Queuing {} stale image entries for cleanup: {:?}", ids.len(), ids);
         let conn_clone = conn.clone();
         std::thread::spawn(move || {
-            if let Ok(conn) = conn_clone.lock() {
-                // entry_tags first, then history — same tx
-                let tx = conn.unchecked_transaction().ok();
-                for id in &ids {
-                    let _ = conn.execute("DELETE FROM entry_tags WHERE entry_id = ?", params![id]);
+            if let Ok(mut conn) = conn_clone.lock() {
+                // Delete entry_tags then history rows inside ONE transaction.
+                // (The previous version opened a transaction but executed the
+                // DELETEs on the outer connection, so each delete auto-committed.)
+                match conn.transaction() {
+                    Ok(tx) => {
+                        for id in &ids {
+                            let _ = tx.execute("DELETE FROM entry_tags WHERE entry_id = ?", params![id]);
+                        }
+                        for id in &ids {
+                            let _ = tx.execute("DELETE FROM clipboard_history WHERE id = ?", params![id]);
+                        }
+                        if let Err(e) = tx.commit() {
+                            log::error!("filter_missing_images: commit failed: {}", e);
+                        }
+                    }
+                    Err(e) => log::error!("filter_missing_images: begin transaction failed: {}", e),
                 }
-                for id in &ids {
-                    let _ = conn.execute("DELETE FROM clipboard_history WHERE id = ?", params![id]);
-                }
-                if let Some(tx) = tx { let _ = tx.commit(); }
             }
         });
     }
