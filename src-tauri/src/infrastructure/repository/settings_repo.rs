@@ -171,6 +171,26 @@ impl SettingsRepo {
         .map_err(|e| e.to_string())?;
         Ok(())
     }
+
+    /// Write an internal bookkeeping key (process state such as
+    /// `db.sensitive_alignment_done`). These keys are deliberately NOT in
+    /// `VALID_KEYS`, so they cannot be written from the frontend through the
+    /// `set_setting` command; only backend code may persist them here.
+    pub fn set_internal(&self, key: &str, value: &str) -> Result<(), String> {
+        if !key.starts_with("db.") {
+            return Err(format!(
+                "internal setting keys must start with 'db.': {}",
+                key
+            ));
+        }
+        let conn = self.db.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+            params![key, value],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
 }
 
 const VALID_KEYS: &[&str] = &[
@@ -468,6 +488,23 @@ mod tests {
     fn get_nonexistent_returns_none() {
         let repo = setup();
         assert_eq!(repo.get("nonexistent_key").unwrap(), None);
+    }
+
+    #[test]
+    fn set_internal_only_accepts_db_prefixed_keys() {
+        let repo = setup();
+        assert!(repo
+            .set_internal("db.sensitive_alignment_done", "true")
+            .is_ok());
+        assert_eq!(
+            repo.get("db.sensitive_alignment_done").unwrap(),
+            Some("true".to_string())
+        );
+        // Non-internal keys must go through the whitelisted set_setting.
+        assert!(repo.set_internal("theme", "dark").is_err());
+        // And the user-facing whitelist keeps rejecting internal keys, so the
+        // frontend `set_setting` command cannot touch them.
+        assert!(validate_setting("db.sensitive_alignment_done", "true").is_err());
     }
 
     #[test]

@@ -146,3 +146,15 @@ pub fn decrypt_value(cipher: &str) -> Option<String> {
     warn_no_encryption_once();
     Some(cipher.to_string())
 }
+
+/// Decrypt a stored value when it carries the DPAPI cipher prefix; otherwise
+/// return it unchanged. Every read path that maps rows into `ClipboardEntry`
+/// must run encrypted fields through this, or sensitive entries leak as
+/// `dpapi:...` ciphertext to the UI.
+pub fn maybe_decrypt(value: &str) -> String {
+    if value.starts_with(ENCRYPT_PREFIX) {
+        decrypt_value(value).unwrap_or_else(|| value.to_string())
+    } else {
+        value.to_string()
+    }
+}
