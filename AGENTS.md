@@ -88,6 +88,9 @@ Design token system in `tokens.css` (`:root` + `.dark`). Glass themes (mica/acry
 - Window is borderless (`decorations: false`, `transparent: true`) with custom titlebar
 - Untrusted rich text (clipboard HTML) must only render inside a sandboxed `<iframe srcDoc>` (`buildSandboxedSrcDoc`) or as an `<img src="data:image/svg+xml,…">` snapshot — never via `dangerouslySetInnerHTML` into the main document; regex sanitization alone is bypassable
 - Echo prevention: `pipeline::mark_written_hash` records what we wrote, validation skips matching clipboard events
+- Image entries: the visual hash is computed by the pipeline from the in-memory RGBA buffer (`save_clipboard_image` returns it) and reused by `add_clipboard` for dedup — never recompute it from the saved PNG, that re-reads and fully re-decodes the file
+- `clip_fts_update` must keep its `WHEN` clause and the `idx_clipboard_pin_ts` index must stay: without them every `use_count`/`timestamp`/`is_pinned` bump re-tokenizes a row (i.e. every paste re-indexes, and every page sorts in a temp B-tree)
+- WebDAV blobs are content-addressed, so the sync loop PUTs without a HEAD probe and memoizes directory creation per hash prefix
 
 ## Commit style
 
