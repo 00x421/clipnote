@@ -120,10 +120,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin({
             use tauri_plugin_global_shortcut::{Code, Modifiers, ShortcutState};
-            let builder = tauri_plugin_global_shortcut::Builder::new()
-                .with_shortcuts(["ctrl+backquote"])
-                .expect("failed to register ctrl+backquote shortcut");
-            builder
+            // NOTE: do NOT use `.with_shortcuts()` here — it registers eagerly and
+            // panics when Ctrl+` is taken by another program. Registration happens
+            // in `setup` below with graceful degradation.
+            tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
                     if event.state != ShortcutState::Pressed {
                         return;
@@ -291,6 +291,28 @@ pub fn run() {
 
             // Register saved hotkey
             commands::hotkey::init_hotkey(app.handle());
+
+            // Register the snap hotkey (Ctrl+`). Degrade to a warning when
+            // another program already holds it — startup must not fail here.
+            {
+                use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+                let registered: Result<(), String> = "ctrl+backquote"
+                    .parse::<Shortcut>()
+                    .map_err(|e| format!("invalid shortcut string: {}", e))
+                    .and_then(|s| {
+                        app.handle()
+                            .global_shortcut()
+                            .register(s)
+                            .map_err(|e| e.to_string())
+                    });
+                match registered {
+                    Ok(_) => info!("Snap hotkey Ctrl+` registered"),
+                    Err(e) => {
+                        error!("Snap hotkey Ctrl+` unavailable: {}. Snap toggle stays off; free the key or change it in Settings.", e);
+                        let _ = app.emit("snap-hotkey-conflict", ());
+                    }
+                }
+            }
 
             // Run sensitive alignment in background
             services::sensitive_align::spawn_sensitive_alignment(app_handle.clone());
