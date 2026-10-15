@@ -130,7 +130,15 @@ const IDENTITY_SCHEMA_SQL: &str = r#"
             VALUES('delete', old.id, old.content, old.preview, old.tags, COALESCE(old.rich_content, ''));
     END;
 
-    CREATE TRIGGER IF NOT EXISTS clip_fts_update AFTER UPDATE ON clipboard_history BEGIN
+    -- Only rows whose indexed columns actually changed need a rebuild. Without
+    -- this guard every UPDATE (use_count / timestamp / is_pinned bumps on paste
+    -- and pin) re-tokenized the whole row, including rich_content.
+    CREATE TRIGGER IF NOT EXISTS clip_fts_update AFTER UPDATE ON clipboard_history
+    WHEN new.content IS NOT old.content
+      OR new.preview IS NOT old.preview
+      OR new.tags IS NOT old.tags
+      OR COALESCE(new.rich_content, '') IS NOT COALESCE(old.rich_content, '')
+    BEGIN
         INSERT INTO clip_fts(clip_fts, rowid, content, preview, tags, rich_content)
             VALUES('delete', old.id, old.content, old.preview, old.tags, COALESCE(old.rich_content, ''));
         INSERT INTO clip_fts(rowid, content, preview, tags, rich_content)
@@ -139,6 +147,9 @@ const IDENTITY_SCHEMA_SQL: &str = r#"
 
     -- ── Indexes ──────────────────────────────────────────────
     CREATE INDEX IF NOT EXISTS idx_clipboard_timestamp ON clipboard_history(timestamp DESC);
+    -- Backs the list/search ordering `is_pinned DESC, timestamp DESC`; without
+    -- it every page falls back to a full scan plus a temp B-tree sort.
+    CREATE INDEX IF NOT EXISTS idx_clipboard_pin_ts ON clipboard_history(is_pinned DESC, timestamp DESC);
     CREATE INDEX IF NOT EXISTS idx_clipboard_hash ON clipboard_history(content_hash);
     CREATE INDEX IF NOT EXISTS idx_clipboard_type ON clipboard_history(content_type);
     CREATE INDEX IF NOT EXISTS idx_clipboard_app ON clipboard_history(source_app);
@@ -152,6 +163,11 @@ const IDENTITY_SCHEMA_SQL: &str = r#"
         VALUES (1, '', '', 0);
     INSERT OR IGNORE INTO sync_upload_state (id) VALUES (1);
 "#;
+
+/// Highest version reachable by `run_migrations`. Bump this in the same change
+/// that appends a migration, so the sentinel test keeps asserting the real head
+/// of the chain instead of a stale literal.
+pub const LATEST_SCHEMA_VERSION: i32 = 17;
 
 /// Apply the full idempotent schema. Creates every table, FTS virtual table,
 /// trigger, index, and singleton row that the application expects, using
@@ -526,6 +542,35 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
         conn.execute("INSERT INTO schema_migrations (version) VALUES (16)", [])?;
     }
 
+    // Migration 17: Stop rebuilding the FTS index on unrelated UPDATEs, and
+    // index the list/sort ordering.
+    //
+    // `increment_use_count` / `toggle_pin` / dedup bump only touch
+    // use_count, timestamp, source_app and is_pinned, but the old trigger had
+    // no WHEN clause, so every paste re-tokenized the full row (content +
+    // rich_content, which reaches ~100 KB on rich-text entries). The trigger
+    // must be dropped first: `CREATE TRIGGER IF NOT EXISTS` would keep the
+    // old definition in place.
+    if starting_version < 17 {
+        conn.execute_batch(
+            "DROP TRIGGER IF EXISTS clip_fts_update;
+             CREATE TRIGGER clip_fts_update AFTER UPDATE ON clipboard_history
+             WHEN new.content IS NOT old.content
+               OR new.preview IS NOT old.preview
+               OR new.tags IS NOT old.tags
+               OR COALESCE(new.rich_content, '') IS NOT COALESCE(old.rich_content, '')
+             BEGIN
+                 INSERT INTO clip_fts(clip_fts, rowid, content, preview, tags, rich_content)
+                     VALUES('delete', old.id, old.content, old.preview, old.tags, COALESCE(old.rich_content, ''));
+                 INSERT INTO clip_fts(rowid, content, preview, tags, rich_content)
+                     VALUES (new.id, new.content, new.preview, new.tags, COALESCE(new.rich_content, ''));
+             END;
+             CREATE INDEX IF NOT EXISTS idx_clipboard_pin_ts
+                 ON clipboard_history(is_pinned DESC, timestamp DESC);",
+        )?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (17)", [])?;
+    }
+
     // Log if this run upgraded the schema (useful for diagnosing cross-version
     // backup restores that auto-backfill data via migrations 4/9/13).
     let ending_version: i32 = conn
@@ -854,7 +899,7 @@ mod tests {
     #[test]
     fn run_migrations_logs_upgrade_when_version_changes() {
         // Indirectly verified: a fresh db starts at v0, after run_migrations
-        // the schema_migrations table records all versions 1..=16.
+        // the schema_migrations table records every version up to the head.
         let conn = Connection::open_in_memory().unwrap();
         run_migrations(&conn).unwrap();
 
@@ -865,7 +910,53 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(max_version, 16);
+        assert_eq!(max_version, LATEST_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn migration_17_scopes_fts_rebuild_and_indexes_sort_order() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn).unwrap();
+
+        // An unconditional AFTER UPDATE trigger re-tokenized the row on every
+        // use_count / timestamp bump, i.e. on every paste.
+        let trigger_sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'clip_fts_update'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            trigger_sql.contains("WHEN"),
+            "clip_fts_update must skip unrelated UPDATEs, got: {}",
+            trigger_sql
+        );
+
+        let index_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_clipboard_pin_ts'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(index_count, 1);
+
+        // The list ordering should be served by that index rather than a scan
+        // plus a temp B-tree sort.
+        let plan: String = conn
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT id FROM clipboard_history \
+                 ORDER BY is_pinned DESC, timestamp DESC LIMIT 50",
+                [],
+                |r| r.get::<_, String>(3),
+            )
+            .unwrap();
+        assert!(
+            !plan.contains("TEMP B-TREE"),
+            "list ordering still sorts in a temp B-tree: {}",
+            plan
+        );
     }
 
     #[test]
