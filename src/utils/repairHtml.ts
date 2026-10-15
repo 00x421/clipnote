@@ -66,3 +66,29 @@ export function sanitizeHtml(html: string): string {
   safe = safe.replace(SCRIPT_RE, '');
   return safe;
 }
+
+/// Shared body/document style for sandboxed rich-text preview iframes.
+export const RICH_TEXT_IFRAME_STYLE = `
+html { overflow-x: hidden !important; overflow-y: scroll !important; scrollbar-width: none !important; }
+html::-webkit-scrollbar { display: none !important; }
+* { max-width: 100% !important; box-sizing: border-box !important; }
+body { font-family: system-ui, -apple-system, sans-serif; font-size: 13px; color: #222; margin: 8px; line-height: 1.5; overflow-wrap: break-word !important; word-break: break-word !important; }
+div, p, span, li, td, th, blockquote { white-space: normal !important; overflow-wrap: break-word !important; word-break: break-word !important; }
+table { border-collapse: collapse; width: 100% !important; }
+td, th { border: 1px solid #ddd; padding: 4px 8px; }
+img { max-width: 100% !important; height: auto !important; }
+a { color: #546178; }
+blockquote { border-left: 3px solid #ccc; margin: 8px 0; padding-left: 12px; color: #666; }
+pre { background: #f0f1f3; padding: 8px; border-radius: 4px; white-space: pre-wrap !important; word-break: break-all !important; overflow-wrap: break-word !important; }
+code { background: #f0f1f3; padding: 1px 4px; border-radius: 3px; font-size: 12px; word-break: break-all !important; }
+`;
+
+/// Build a complete document for an untrusted rich-text snippet to be shown
+/// in a sandboxed <iframe srcDoc>. Sanitization here is defense-in-depth only:
+/// the REAL security boundary is the iframe sandbox — renderers MUST use
+/// `sandbox="allow-scripts"` (opaque origin) and NEVER inject this output into
+/// the main document via dangerouslySetInnerHTML.
+export function buildSandboxedSrcDoc(html: string): string {
+  const safe = sanitizeHtml(repairHtml(html));
+  return `<!DOCTYPE html><html><head><style>${RICH_TEXT_IFRAME_STYLE}</style></head><body>${safe}</body></html>`;
+}
