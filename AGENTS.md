@@ -1,0 +1,94 @@
+# AGENTS.md
+
+This file provides guidance to Codex (Codex.ai/code) when working with code in this repository.
+
+## Commands
+
+```bash
+npm run dev          # Frontend dev server (localhost:1420)
+npm run tauri dev     # Full Tauri app (frontend + Rust backend)
+npm run build         # Frontend production build (tsc && vite build)
+npm run tauri build   # Full app production build
+npx tsc --noEmit      # TypeScript type check
+cargo check --manifest-path src-tauri/Cargo.toml  # Rust type check
+npm test              # Frontend unit tests (vitest run)
+cargo test --lib --manifest-path src-tauri/Cargo.toml  # Rust unit tests
+```
+
+Tests exist, but only for pure logic: `src/**/__tests__/*.test.ts` (utils, reducer, clipboard helpers) and inline `#[cfg(test)] mod tests` blocks in Rust modules (repos, models, sensitive detector, pipeline). There are no component or end-to-end tests. After a change run `npx tsc --noEmit` + `cargo check`, plus `npm test` / `cargo test --lib` when the touched logic is covered.
+
+Release: keep `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` versions in sync, then `npm run publish -- "notes"` (see `scripts/publish.mjs`; requires signing keys in `.env`).
+
+## Architecture
+
+ClipNote (剪记) is a local-first Windows clipboard manager built with **Tauri 2 + React 19 + TypeScript + Rust**. The UI is in Chinese. All data lives in local SQLite; the only network paths are user-configured WebDAV (sync + backup) and link-title fetching.
+
+### Frontend (`src/`)
+
+- **State**: `src/store/AppContext.tsx` — single context + reducer. All shared state flows through `useReducer`.
+- **API layer**: `src/hooks/useApi.ts` — wraps every Tauri `invoke()` call. All backend calls go through this file; it also maps command names to Chinese error labels via `CMD_LABELS` and broadcasts failures as an `app-error` window event.
+- **Actions**: `src/hooks/useClipboardActions.ts` — business logic (copy, paste, pin, delete) that calls API then dispatches state updates. Copy dispatches by content type (`set_clipboard_image` / `set_clipboard_files` / `set_clipboard_html` / `set_clipboard_content`); paste goes through `paste_content`.
+- **Data hooks**: `useDataLayer` (first-paint orchestration + Tauri event subscriptions), `useHistoryFetch` (the only pagination authority: offset/hasMore refs + a request-sequence guard that drops stale responses), `useHistoryView` (view state, selection, focus), `useSearch` (server-side search, 300ms debounce). Search results are never paginated.
+- **Routing**: Tab-based (`activeTab` state) — history / snippets / files / tags / settings. Rendered via `ContentRouter.tsx`.
+- **Virtual scroll**: `react-virtuoso` for both main list and snap panel. `ClipboardList` passes a `useCallback`-stable `itemContent`, so keep per-row callbacks id-scoped (not inline arrows) or every visible row re-renders.
+- **Keyboard nav**: `src/hooks/useKeyboardNavigation.ts` for the main window (↑/↓, Enter, Delete, Esc, Ctrl+A, Alt+1–9, Ctrl+F and `/` for search). SnapPanel has its own inline handler.
+
+### Backend (`src-tauri/src/`)
+
+DDD-style layout:
+- **`commands/`** — Tauri `#[tauri::command]` handlers (thin, delegate to services/repos). All are registered in one `generate_handler!` list in `lib.rs`.
+- **`services/`** — Business logic: `clipboard_listener.rs` (Win32 listener), `pipeline/` (discovery → transform → validation → persistence → distribution), `cloud_sync.rs`, `webdav.rs`, `backup.rs`, `sensitive_detector.rs`, `sensitive_align.rs`, `window_tracker.rs`, `top_snap.rs`, `edge_watcher.rs`, `paste_queue.rs`, `ocr.rs`, `tray.rs`.
+- **`infrastructure/repository/`** — SQLite via `rusqlite`: `clipboard_repo.rs`, `settings_repo.rs`, `tag_repo.rs`, `migrations.rs`.
+- **`domain/models.rs`** — Shared types (`ClipboardEntry`, `Settings`) and domain helpers.
+- **`global_state.rs`** — Cross-thread globals (privacy categories, custom patterns, excluded apps, current data dir).
+
+`AppState` holds **two SQLite connections**: writable `db` and read-only `read_db` (WAL makes concurrent reads lock-free). Use `read_db` for queries.
+
+### Data flow
+
+1. Clipboard change → `WM_CLIPBOARDUPDATE` → listener thread → `pipeline::process_clipboard_change()` → SQLite → `clipboard-change` Tauri event → React state.
+2. User action → `useClipboardActions` → `api.*()` → Tauri command → Rust handler → SQLite → state dispatch.
+
+### Privacy and encryption
+
+- `sensitive_detector.rs` classifies 12 categories (private key, API key, key/value, credit card, email, phone, landline, CN ID, IPv4, password-like, custom regex) by short-circuiting over the enabled categories.
+- Flagged entries are encrypted with Windows DPAPI (`infrastructure/encryption.rs`), stored as `dpapi:<base64>`. Note: if DPAPI fails the value is stored in plaintext.
+- **Invariant**: encryption covers `content`, `preview`, `html_content` and `rich_content`. Every read path must decrypt (use `ClipboardRepo::parse_row`/`row_to_entry`, or `encryption::maybe_decrypt`), and every write of those fields must go through the repository (`encrypt_entry_with_conn`, `set_rich_content`, …) — never a raw `UPDATE` from a command.
+- `sensitive_align.rs` is a one-shot background pass that fixes entries whose encryption state drifted; it stores its completion marker via `settings_repo.set_internal("db.*")`, which is outside the frontend `VALID_KEYS` whitelist.
+
+### Database
+
+`migrations.rs` owns schema + migrations: `clipboard_history`, `entry_tags` / `saved_tags`, `snippet_groups`/`snippets`, `file_groups`/`file_favorites`, `settings`, plus sync tables (`sync_device`, `sync_upload_state`, `sync_tombstones`, `sync_applied_ops`) and the `clip_fts` FTS5 index (trigram) kept in sync by triggers.
+
+Data lives in `%LOCALAPPDATA%\ClipNote\` (`clipnote.db`, `attachments/`, `snapshots/`); a `datapath.txt` in that folder redirects it (read at startup, target must already exist).
+
+### Cloud sync
+
+Incremental, server-logic-free WebDAV sync. Each device has a uuid v4 `device_id`; uploads are written as `devices/<id>/ops/<seq:08>.json` (≤200 entries per op) with the seq taken from `sync_upload_state.last_op_seq`. Download applies remote ops idempotently using `sync_applied_ops` as a per-device cursor. Deletes propagate as tombstones matched by `content_hash` (pinned entries are never deleted remotely). Images travel as `blobs/<hash[0..2]>/<hash>.blob`. A periodic `full.json` re-aligns settings (whitelist), tags, snippets and file favorites. The loop runs on its own thread (default 120s incremental / 3600s full).
+
+**Sensitive entries are never uploaded** — they stay local-only until end-to-end encrypted sync ships. The upload loop skips them (the upload cursor still advances past them), and `is_sensitive` rows arriving from older peers are re-encrypted across all four content fields on download so the stored shape matches `add_clipboard`.
+
+### Backup
+
+`create_backup` writes a ZIP (`manifest.json` + `clipnote.db` + `attachments/**`) after `wal_checkpoint(TRUNCATE)`. Restore swaps connections by installing an in-memory placeholder first, so the old handle is dropped before the file is replaced. `restore_from_snapshot` (VACUUM INTO snapshots taken before cleanup, last 5 kept) is the only path that rolls back on failure.
+
+### Snap mode
+
+`Ctrl+`` (registered at startup with graceful degradation when another app holds it) toggles the main window between `normal` / `snap` / `pill` (`useSnapMode` + `SnapPanel`). `pill` starts the edge watcher; hovering the edge emits `snap-edge-hover`.
+
+### CSS (`src/styles/`)
+
+Design token system in `tokens.css` (`:root` + `.dark`). Glass themes (mica/acrylic) in `glass-theme.css` toggled via `data-style` attribute, with runtime fallback Mica → Acrylic → Blur. Component styles in `components.css`, layout in `layout.css`, snap mode in `snap-mode.css`.
+
+### Key patterns
+
+- `filteredHistory` in `App.tsx` — sorted with pinned items first, drives both `ClipboardList` and `useKeyboardNavigation`
+- `groupEntries()` in `src/utils/groupEntries.ts` — splits items into sections (置顶/今天/更早) for Virtuoso rendering
+- Settings are debounced 200ms before persisting to backend (optimistic dispatch, rollback + refetch on failure)
+- Window is borderless (`decorations: false`, `transparent: true`) with custom titlebar
+- Untrusted rich text (clipboard HTML) must only render inside a sandboxed `<iframe srcDoc>` (`buildSandboxedSrcDoc`) or as an `<img src="data:image/svg+xml,…">` snapshot — never via `dangerouslySetInnerHTML` into the main document; regex sanitization alone is bypassable
+- Echo prevention: `pipeline::mark_written_hash` records what we wrote, validation skips matching clipboard events
+
+## Commit style
+
+Chinese user. Commit messages in English, concise. The user is the sole author — do not add `Co-Authored-By` lines. Ask before pushing to remote.
