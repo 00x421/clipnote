@@ -45,11 +45,7 @@ impl ClipboardRepo {
     }
 
     fn maybe_decrypt_text(&self, value: &str) -> String {
-        if value.starts_with(ENCRYPT_PREFIX) {
-            encryption::decrypt_value(value).unwrap_or_else(|| value.to_string())
-        } else {
-            value.to_string()
-        }
+        encryption::maybe_decrypt(value)
     }
 
     fn parse_row(&self, row: &rusqlite::Row) -> rusqlite::Result<RowData> {
@@ -549,6 +545,32 @@ impl ClipboardRepo {
         Ok(())
     }
 
+    /// Persist derived text (OCR output, etc.) into `rich_content`, honoring the
+    /// sensitive-entry encryption invariant. Writing this field straight from a
+    /// command layer would store plaintext on a flagged entry and then leak it
+    /// to the UI, because every read path decrypts `rich_content`.
+    pub fn set_rich_content(&self, id: i64, text: &str) -> Result<(), String> {
+        let conn = self.db.lock().map_err(|e| e.to_string())?;
+        let is_sensitive: i32 = conn
+            .query_row(
+                "SELECT is_sensitive FROM clipboard_history WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .map_err(|e| format!("entry {} not found: {}", id, e))?;
+        let stored = if is_sensitive == 1 {
+            self.maybe_encrypt_text(text)
+        } else {
+            text.to_string()
+        };
+        conn.execute(
+            "UPDATE clipboard_history SET rich_content = ?1 WHERE id = ?2",
+            params![stored, id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     pub fn snapshot_before_cleanup(&self) -> Result<(), String> {
         let data_dir = crate::global_state::get_current_data_dir();
         let snapshots_dir = data_dir.join("snapshots");
@@ -800,6 +822,60 @@ mod tests {
             is_sensitive: Some(false),
             html_content: None,
         }
+    }
+
+    #[test]
+    fn set_rich_content_keeps_sensitive_entries_ciphered() {
+        let (repo, _settings, db) = setup();
+
+        // Plain entry: derived text is stored verbatim.
+        let plain_id = repo
+            .add_clipboard(&make_request("plain note", "text"))
+            .unwrap();
+        repo.set_rich_content(plain_id, "ocr plain text").unwrap();
+
+        // Flagged entry: derived text must never land in the column as plaintext,
+        // because the UI reads rich_content through the decrypt path.
+        let mut req = make_request("secret-token-abcdef", "text");
+        req.is_sensitive = Some(true);
+        let sensitive_id = repo.add_clipboard(&req).unwrap();
+        repo.set_rich_content(sensitive_id, "ocr secret text").unwrap();
+
+        {
+            let conn = db.lock().unwrap();
+            let plain_raw: String = conn
+                .query_row(
+                    "SELECT rich_content FROM clipboard_history WHERE id = ?1",
+                    params![plain_id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let sensitive_raw: String = conn
+                .query_row(
+                    "SELECT rich_content FROM clipboard_history WHERE id = ?1",
+                    params![sensitive_id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+
+            assert_eq!(plain_raw, "ocr plain text");
+            assert!(
+                sensitive_raw.starts_with(ENCRYPT_PREFIX),
+                "sensitive rich_content must be ciphered, got {}",
+                sensitive_raw
+            );
+            assert!(!sensitive_raw.contains("ocr secret text"));
+        }
+
+        // Both come back as plaintext through the normal read path.
+        assert_eq!(
+            repo.get_clipboard_detail(plain_id).unwrap().rich_content,
+            "ocr plain text"
+        );
+        assert_eq!(
+            repo.get_clipboard_detail(sensitive_id).unwrap().rich_content,
+            "ocr secret text"
+        );
     }
 
     #[test]

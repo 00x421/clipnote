@@ -317,26 +317,40 @@ impl TagRepo {
                 let content_raw: String = row.get(1)?;
                 let content_type: String = row.get(2)?;
                 let tags_str: String = row.get(7).unwrap_or_else(|_| "[]".to_string());
-                let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
-                let rich_content: String = row.get(10).unwrap_or_default();
+                let mut tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
+                let rich_raw: String = row.get(10).unwrap_or_default();
                 let is_sensitive: i32 = row.get(11).unwrap_or(0);
-                let html_content: Option<String> = row.get(12).unwrap_or(None);
+                let html_raw: Option<String> = row.get(12).unwrap_or(None);
+                let preview_raw: String = row.get(5)?;
+
+                // Mirror the main-list read path (clipboard_repo::parse_row):
+                // decrypt DPAPI-ciphered fields and normalize the sensitive tag,
+                // otherwise sensitive entries render as `dpapi:` garbage here.
+                if is_sensitive == 1 && !tags.iter().any(|t| t.eq_ignore_ascii_case("sensitive")) {
+                    tags.push("sensitive".to_string());
+                }
+
+                let content_plain = crate::infrastructure::encryption::maybe_decrypt(&content_raw);
 
                 Ok(ClipboardEntry {
                     id: row.get(0)?,
-                    content: crate::domain::models::truncate_content(&content_raw, &content_type),
+                    content: crate::domain::models::truncate_content(&content_plain, &content_type),
                     content_type,
                     source_app: row.get(3)?,
                     timestamp: row.get(4)?,
-                    preview: row.get(5)?,
+                    preview: crate::infrastructure::encryption::maybe_decrypt(&preview_raw),
                     content_hash: row.get(6)?,
                     tags,
                     is_pinned: row.get::<_, i32>(8)? == 1,
                     use_count: row.get(9)?,
                     is_external: crate::domain::models::is_image_content(&content_raw),
-                    rich_content,
+                    rich_content: if rich_raw.is_empty() {
+                        String::new()
+                    } else {
+                        crate::infrastructure::encryption::maybe_decrypt(&rich_raw)
+                    },
                     is_sensitive: is_sensitive == 1,
-                    html_content,
+                    html_content: html_raw.map(|h| crate::infrastructure::encryption::maybe_decrypt(&h)),
                     link_title: row.get(13).unwrap_or_default(),
                     favicon_url: row.get(14).unwrap_or_default(),
                     created_at: row.get(15).unwrap_or_else(|_| row.get::<_, i64>(4).unwrap_or(0)),
@@ -503,5 +517,28 @@ mod tests {
         let names: Vec<&str> = tags.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names[0], "new-one");
         assert_eq!(names[1], "sensitive");
+    }
+
+    #[test]
+    fn get_entries_by_tag_decrypts_sensitive_entries() {
+        let (tag_repo, clip_repo) = setup();
+        // Sensitive entries are stored with DPAPI-ciphered content/preview.
+        let mut req = make_request("secret-password-xyz-tagview");
+        req.is_sensitive = Some(true);
+        let id = clip_repo.add_clipboard(&req).unwrap();
+
+        tag_repo.update_entry_tags(id, vec!["密码".to_string()]).unwrap();
+
+        let entries = tag_repo.get_entries_by_tag("密码").unwrap();
+        let entry = entries
+            .iter()
+            .find(|e| e.id == id)
+            .expect("entry should appear in its tag view");
+        // Must be plaintext, not `dpapi:` ciphertext.
+        assert_eq!(entry.content, "secret-password-xyz-tagview");
+        assert_eq!(entry.preview, "secret-password-xyz-tagview");
+        assert!(!entry.content.starts_with(crate::infrastructure::encryption::ENCRYPT_PREFIX));
+        // Sensitive flag normalized into the tag list like the main list does.
+        assert!(entry.tags.iter().any(|t| t.eq_ignore_ascii_case("sensitive")));
     }
 }

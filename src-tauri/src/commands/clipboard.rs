@@ -77,29 +77,21 @@ pub fn cleanup_expired(
     state.clipboard_repo.cleanup_expired(retention_days)
 }
 
-#[tauri::command]
-pub fn ocr_extract_text(state: tauri::State<AppState>, id: i64) -> Result<String, String> {
-    let entry = {
-        let db = state.db.lock().map_err(|e| format!("数据库锁失败: {}", e))?;
-        let mut stmt = db
-            .prepare("SELECT content FROM clipboard_history WHERE id = ?1")
-            .map_err(|e| format!("查询失败: {}", e))?;
-        let row = stmt
-            .query_row(rusqlite::params![id], |r| r.get::<_, String>(0))
-            .map_err(|e| format!("记录不存在: {}", e))?;
-        row
-    };
+#[tauri::command(async)]
+pub fn ocr_extract_text(state: tauri::State<'_, AppState>, id: i64) -> Result<String, String> {
+    // Read through the repository so flagged entries arrive decrypted; reading
+    // the column directly would hand `dpapi:` ciphertext to the OCR engine.
+    let entry = state
+        .clipboard_repo
+        .get_entry_content(id)?
+        .ok_or_else(|| format!("记录不存在: {}", id))?;
 
     let text = crate::services::ocr::extract_text(&entry)?;
 
     match text {
         Some(t) => {
-            let db = state.db.lock().map_err(|e| format!("数据库锁失败: {}", e))?;
-            db.execute(
-                "UPDATE clipboard_history SET rich_content = ?1 WHERE id = ?2",
-                rusqlite::params![t, id],
-            )
-            .map_err(|e| format!("更新失败: {}", e))?;
+            // Repo helper keeps the encryption invariant for the derived field.
+            state.clipboard_repo.set_rich_content(id, &t)?;
             Ok(t)
         }
         None => Ok(String::new()),

@@ -135,7 +135,13 @@ fn run_alignment(app_handle: AppHandle) {
         thread::sleep(Duration::from_millis(50));
     }
 
-    let _ = state
+    // Persist the completion marker. Must use set_internal: this key is not in
+    // the user-facing VALID_KEYS whitelist, so set_setting would silently fail
+    // and every startup would rescan the whole encrypted table again.
+    if let Err(e) = state
         .settings_repo
-        .set_setting("db.sensitive_alignment_done", "true");
+        .set_internal("db.sensitive_alignment_done", "true")
+    {
+        log::error!("sensitive_align: failed to persist completion marker: {}", e);
+    }
 }
