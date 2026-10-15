@@ -7,7 +7,8 @@ pub fn cloud_sync_get_status(state: tauri::State<'_, AppState>) -> Result<serde_
     Ok(serde_json::to_value(status).map_err(|e| e.to_string())?)
 }
 
-#[tauri::command]
+// Blocking network I/O — must not run on the main thread or the UI freezes.
+#[tauri::command(async)]
 pub fn cloud_sync_test_connection(state: tauri::State<'_, AppState>) -> Result<(), String> {
     let settings = state.settings_repo.get_settings()?;
     if settings.webdav_url.is_empty() {
@@ -21,7 +22,8 @@ pub fn cloud_sync_test_connection(state: tauri::State<'_, AppState>) -> Result<(
     crate::services::webdav::test_connection(&info)
 }
 
-#[tauri::command]
+// Runs a blocking WebDAV connection test before enabling — offload from main thread.
+#[tauri::command(async)]
 pub fn cloud_sync_enable(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
     let settings = state.settings_repo.get_settings()?;
     if settings.webdav_url.is_empty() {
