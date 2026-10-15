@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { VirtuosoHandle } from 'react-virtuoso';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { ClipboardEntry } from '../types';
-import { getVirtuosoIndex } from '../utils/groupEntries';
+import { groupEntries } from '../utils/groupEntries';
 
 interface UseKeyboardNavigationOptions {
   items: ClipboardEntry[];
@@ -58,8 +58,26 @@ export function useKeyboardNavigation({
     }
   }, []);
 
+  // Cache item→virtuoso index mapping per list identity. Rebuilding it on
+  // every arrow key press (groupEntries is O(n) with allocations) made
+  // navigation janky on large histories.
+  const virtIndexCacheRef = useRef<{ items: ClipboardEntry[]; map: number[] }>({
+    items: [],
+    map: [],
+  });
+
   const getItemVirtuosoIndex = useCallback((itemIndex: number): number => {
-    return getVirtuosoIndex(itemsRef.current, itemIndex);
+    const cache = virtIndexCacheRef.current;
+    if (cache.items !== itemsRef.current) {
+      const sections = groupEntries(itemsRef.current);
+      const map: number[] = [];
+      for (let vi = 0; vi < sections.length; vi++) {
+        if (sections[vi].type === 'item') map.push(vi);
+      }
+      cache.items = itemsRef.current;
+      cache.map = map;
+    }
+    return cache.map[itemIndex] ?? 0;
   }, []);
 
   const scrollToItem = useCallback((itemIndex: number) => {
