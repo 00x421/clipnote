@@ -1,8 +1,15 @@
+/// Save clipboard RGBA bytes, returning `(path, visual_hash)`.
+///
+/// The buffer is taken by value so the `RgbaImage` owns it outright: hashing
+/// and PNG encoding then share one image instead of each allocating a private
+/// copy of the full RGBA frame (~33 MB for a 4K screenshot). Callers must
+/// reuse the returned hash rather than recomputing it from the saved file —
+/// that would re-read and fully re-decode the PNG for an identical value.
 pub fn save_clipboard_image(
-    rgba_bytes: &[u8],
+    rgba_bytes: Vec<u8>,
     width: usize,
     height: usize,
-) -> Result<(String, usize, usize), String> {
+) -> Result<(String, u64), String> {
     let data_dir = crate::global_state::get_current_data_dir();
     let attachments_dir = data_dir.join("attachments");
     std::fs::create_dir_all(&attachments_dir).map_err(|e| e.to_string())?;
@@ -11,21 +18,32 @@ pub fn save_clipboard_image(
     let filename = format!("screenshot_{}_{}x{}.png", now.format("%Y%m%d_%H%M%S"), width, height);
     let filepath = attachments_dir.join(&filename);
 
-    let img = image::RgbaImage::from_raw(width as u32, height as u32, rgba_bytes.to_vec())
+    let img = image::RgbaImage::from_raw(width as u32, height as u32, rgba_bytes)
         .ok_or("Failed to create image from raw RGBA data")?;
+
+    // Hash before saving so both steps share this one buffer.
+    let visual_hash = visual_hash_of(&img);
     img.save(&filepath).map_err(|e| e.to_string())?;
 
-    let path_str = filepath.to_string_lossy().to_string();
-    Ok((path_str, width, height))
+    Ok((filepath.to_string_lossy().to_string(), visual_hash))
 }
 
-pub fn calc_visual_hash_from_rgba(width: usize, height: usize, rgba: &[u8]) -> u64 {
-    if let Some(buffer) = image::RgbaImage::from_raw(width as u32, height as u32, rgba.to_vec()) {
-        let img = image::DynamicImage::ImageRgba8(buffer);
-        calc_visual_hash(&img)
-    } else {
-        calc_byte_hash(rgba)
-    }
+/// Perceptual hash used by the dedup path.
+///
+/// Byte-for-byte identical to the historical
+/// `DynamicImage::resize_exact(32, 32, Nearest)` + `as_bytes()` computation
+/// (`resize_exact` delegates to `imageops::resize` for `ImageRgba8`), so hashes
+/// remain comparable with rows already stored in the database.
+fn visual_hash_of(img: &image::RgbaImage) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    let thumb = image::imageops::resize(img, 32, 32, image::imageops::FilterType::Nearest);
+    let mut hasher = DefaultHasher::new();
+    // `as_raw()` on an RGBA buffer is the same byte slice `DynamicImage::as_bytes()`
+    // yields, so this stays comparable with previously stored hashes.
+    thumb.as_raw().hash(&mut hasher);
+    hasher.finish()
 }
 
 pub fn calc_visual_hash_from_bytes(bytes: &[u8]) -> u64 {
@@ -238,4 +256,52 @@ fn extract_icon_from_exe(exe_path: &str) -> Option<Vec<u8>> {
 
     unsafe { let _ = DestroyIcon(icon); }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Dedup compares this hash between a freshly captured screenshot (hashed
+    /// from the RGBA buffer) and rows already in the database (hashed from the
+    /// saved file). If a PNG round trip changed the value, the same screenshot
+    /// would be inserted a second time.
+    #[test]
+    fn visual_hash_survives_png_roundtrip() {
+        let mut rgba = Vec::with_capacity(8 * 8 * 4);
+        for y in 0..8u32 {
+            for x in 0..8u32 {
+                rgba.extend_from_slice(&[
+                    (x * 30) as u8,
+                    (y * 30) as u8,
+                    ((x + y) * 15) as u8,
+                    255,
+                ]);
+            }
+        }
+
+        let img = image::RgbaImage::from_raw(8, 8, rgba).unwrap();
+        let from_buffer = visual_hash_of(&img);
+
+        let mut png = Vec::new();
+        img.write_to(
+            &mut std::io::Cursor::new(&mut png),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+        let decoded = image::load_from_memory(&png).unwrap();
+        let from_file = calc_visual_hash(&decoded);
+
+        assert_eq!(
+            from_buffer, from_file,
+            "hash must not depend on whether the bytes came from memory or a PNG"
+        );
+    }
+
+    #[test]
+    fn visual_hash_distinguishes_images() {
+        let black = image::RgbaImage::from_raw(4, 4, vec![0u8; 4 * 4 * 4]).unwrap();
+        let white = image::RgbaImage::from_raw(4, 4, vec![255u8; 4 * 4 * 4]).unwrap();
+        assert_ne!(visual_hash_of(&black), visual_hash_of(&white));
+    }
 }

@@ -7,7 +7,7 @@ use super::{RawClipboardContent, TransformedContent};
 pub fn transform(raw: RawClipboardContent) -> Option<TransformedContent> {
     match raw {
         RawClipboardContent::Text(content) => transform_text(&content),
-        RawClipboardContent::Image { rgba, width, height } => transform_image(&rgba, width, height),
+        RawClipboardContent::Image { rgba, width, height } => transform_image(rgba, width, height),
         RawClipboardContent::Files(paths) => transform_files(paths),
         RawClipboardContent::Empty => None,
     }
@@ -147,9 +147,9 @@ mod tests {
     }
 }
 
-fn transform_image(rgba: &[u8], width: usize, height: usize) -> Option<TransformedContent> {
+fn transform_image(rgba: Vec<u8>, width: usize, height: usize) -> Option<TransformedContent> {
     match super::image::save_clipboard_image(rgba, width, height) {
-        Ok((path, _w, _h)) => {
+        Ok((path, visual_hash)) => {
             let source_app = super::image::get_source_app();
             let filename = std::path::Path::new(&path)
                 .file_name()
@@ -157,7 +157,9 @@ fn transform_image(rgba: &[u8], width: usize, height: usize) -> Option<Transform
                 .unwrap_or("image.png")
                 .to_string();
 
-            let content_hash = super::image::calc_visual_hash_from_rgba(width, height, rgba) as i64;
+            // Reused downstream by add_clipboard for dedup; recomputing it
+            // there would re-read and re-decode the PNG we just wrote.
+            let content_hash = visual_hash as i64;
 
             Some(TransformedContent {
                 content: path,
