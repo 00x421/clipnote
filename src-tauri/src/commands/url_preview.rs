@@ -33,10 +33,23 @@ async fn fetch_title(url: &str) -> Option<String> {
     let body = response.text().await.ok()?;
 
     // Only parse first 50KB like PasteMemo
-    let slice = if body.len() > 50000 { &body[..50000] } else { &body };
+    let slice = truncate_on_char_boundary(&body, 50000);
 
     // Try to extract <title>...</title> with simple string matching
     extract_title(slice)
+}
+
+/// Truncate to at most `max` bytes, backing off to the nearest UTF-8 char boundary.
+/// A plain `&s[..max]` panics when `max` lands inside a multi-byte character (e.g. CJK text).
+fn truncate_on_char_boundary(s: &str, max: usize) -> &str {
+    if s.len() <= max {
+        return s;
+    }
+    let mut idx = max;
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    &s[..idx]
 }
 
 fn extract_title(html: &str) -> Option<String> {
