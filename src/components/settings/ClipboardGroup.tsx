@@ -1,5 +1,6 @@
 import { Copy, Timer, Hash, ListOrdered } from 'lucide-react';
 import type { Settings as SettingsType } from '../../types';
+import NumberInput from './NumberInput';
 
 const retentionOptions = [
   { value: '1', label: '1天' },
@@ -58,9 +59,10 @@ export function ClipboardGroup({ settings, onUpdateSetting }: ClipboardGroupProp
             <div className="setting-label">最大历史条数</div>
           </div>
         </div>
-        <input className="win-input" type="number" style={{ width: 80, textAlign: 'center' }}
-          value={settings.max_history} min={100} max={10000}
-          onChange={e => onUpdateSetting('max_history', e.target.value)} />
+        <NumberInput
+          value={settings.max_history} min={100} max={10000} width={80}
+          ariaLabel="最大历史条数"
+          onCommit={v => onUpdateSetting('max_history', v)} />
       </div>
       <div className="setting-row">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
