@@ -42,7 +42,7 @@ pub async fn pick_restore_file(app: tauri::AppHandle) -> Result<Option<String>, 
     Ok(path.and_then(|fp| fp.into_path().ok().map(|p| p.to_string_lossy().to_string())))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_backup(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
@@ -56,7 +56,7 @@ pub fn create_backup(
     result
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn restore_backup(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
@@ -114,7 +114,7 @@ pub fn restore_backup(
 
 // ── WebDAV cloud backup ──────────────────────────────────
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn webdav_test_connection(
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
@@ -130,7 +130,7 @@ pub fn webdav_test_connection(
     webdav::test_connection(&info)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn webdav_upload_backup(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
@@ -152,7 +152,7 @@ pub fn webdav_upload_backup(
     result
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn webdav_download_restore(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
@@ -236,7 +236,7 @@ pub fn webdav_get_remote_info(
 
 // ── Local snapshot list + restore ─────────────────────────
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_local_snapshots() -> Result<Vec<SnapshotInfo>, String> {
     let data_dir = crate::global_state::get_current_data_dir();
     let snapshots_dir = data_dir.join("snapshots");
@@ -288,7 +288,7 @@ pub fn list_local_snapshots() -> Result<Vec<SnapshotInfo>, String> {
     Ok(snapshots)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn restore_from_snapshot(
     state: tauri::State<'_, AppState>,
     path: String,
