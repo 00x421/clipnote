@@ -15,6 +15,7 @@ import { useSnapMode } from './hooks/useSnapMode';
 import { useSettingsManager } from './hooks/useSettingsManager';
 import { useToast } from './hooks/useToast';
 import { useGlobalError } from './hooks/useGlobalError';
+import { useSnapHotkeyStatus } from './hooks/useSnapHotkeyStatus';
 
 function AppContent() {
   const { state, dispatch } = useAppState();
@@ -23,6 +24,7 @@ function AppContent() {
   const { text: toastText, visible: toastVisible, show: showToast } = useToast();
 
   useGlobalError(showToast);
+  useSnapHotkeyStatus(showToast);
   const { loadMore } = useDataLayer();
 
   const { bgImageUrl, updateSetting: handleUpdateSetting } = useSettingsManager({
