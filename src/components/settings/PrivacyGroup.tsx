@@ -3,6 +3,7 @@ import { ShieldCheck, Eye } from 'lucide-react';
 import type { Settings as SettingsType } from '../../types';
 import { CustomPatternsRow } from './CustomPatternsRow';
 import { ExcludedAppsRow } from './ExcludedAppsRow';
+import NumberInput from './NumberInput';
 import { getPrivacyCategoryIds } from '../../hooks/useApi';
 
 // Display labels for known category IDs. The authoritative ID list comes
@@ -86,9 +87,10 @@ export function PrivacyGroup({ settings, onUpdateSetting }: PrivacyGroupProps) {
             <div className="setting-label">前缀可见字符</div>
           </div>
         </div>
-        <input className="win-input" type="number" style={{ width: 60, textAlign: 'center' }}
-          value={settings.privacy_prefix_visible ?? 3} min={0} max={10}
-          onChange={e => onUpdateSetting('privacy_prefix_visible', e.target.value)} />
+        <NumberInput
+          value={settings.privacy_prefix_visible ?? 3} min={1} max={20} width={60}
+          ariaLabel="前缀可见字符"
+          onCommit={v => onUpdateSetting('privacy_prefix_visible', v)} />
       </div>
       <div className="setting-row">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -97,9 +99,10 @@ export function PrivacyGroup({ settings, onUpdateSetting }: PrivacyGroupProps) {
             <div className="setting-label">后缀可见字符</div>
           </div>
         </div>
-        <input className="win-input" type="number" style={{ width: 60, textAlign: 'center' }}
-          value={settings.privacy_suffix_visible ?? 3} min={0} max={10}
-          onChange={e => onUpdateSetting('privacy_suffix_visible', e.target.value)} />
+        <NumberInput
+          value={settings.privacy_suffix_visible ?? 3} min={1} max={20} width={60}
+          ariaLabel="后缀可见字符"
+          onCommit={v => onUpdateSetting('privacy_suffix_visible', v)} />
       </div>
       <CustomPatternsRow patterns={settings.custom_sensitive_patterns} onUpdateSetting={onUpdateSetting} />
       <ExcludedAppsRow value={settings.excluded_apps} onUpdateSetting={onUpdateSetting} />
