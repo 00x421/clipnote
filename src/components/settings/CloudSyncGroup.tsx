@@ -351,7 +351,7 @@ export function CloudSyncGroup({ settings, onUpdateSetting }: CloudSyncGroupProp
               <span className="setting-row-icon"><Clock size={14} /></span>
               <div>
                 <div className="setting-label">同步频率</div>
-                <div className="setting-sublabel">增量同步新剪贴板条目</div>
+                <div className="setting-sublabel">增量同步新剪贴板条目（敏感条目仅保存在本机，不会上传）</div>
               </div>
             </div>
             <div style={{ display: 'flex', gap: 4 }}>

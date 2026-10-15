@@ -440,17 +440,33 @@ fn upload_incremental(
 
         let mut max_id = last_id;
         let mut entries_with_blobs: Vec<(SyncEntry, Option<Vec<u8>>)> = Vec::new();
+        let mut skipped_sensitive = 0usize;
 
         for row in entries_rows {
             let (id, content, content_type, content_hash, source_app, timestamp, preview,
                  is_pinned, use_count, rich_content, html_content, is_sensitive, link_title, favicon_url) = row.map_err(|e| e.to_string())?;
             max_id = max_id.max(id);
 
-            let decrypted_content = if is_sensitive {
-                crate::infrastructure::encryption::decrypt_value(&content).unwrap_or(content.clone())
-            } else {
-                content.clone()
-            };
+            // ── Privacy stop-gap (pre-E2E) ──
+            // Sensitive entries never leave this device. Uploading their
+            // decrypted plaintext would expose secrets to the WebDAV server,
+            // and their DPAPI-ciphered preview/rich/html fields would arrive
+            // as unreadable garbage on other machines regardless.
+            // `max_id` above still advances past them, so they are not
+            // rescanned on every cycle; E2E-encrypted sync is planned as a
+            // follow-up feature.
+            if is_sensitive {
+                skipped_sensitive += 1;
+                continue;
+            }
+
+            // Defensive decrypt: any stray DPAPI-ciphered field (e.g. left
+            // over from a sensitivity reclassification before alignment ran)
+            // goes out as readable plaintext. Normal plaintext passes through.
+            let plain_content = crate::infrastructure::encryption::maybe_decrypt(&content);
+            let plain_preview = crate::infrastructure::encryption::maybe_decrypt(&preview);
+            let plain_rich = crate::infrastructure::encryption::maybe_decrypt(&rich_content);
+            let plain_html = html_content.map(|h| crate::infrastructure::encryption::maybe_decrypt(&h));
 
             let tags: Vec<String> = {
                 let tag_str: String = conn.query_row(
@@ -462,7 +478,7 @@ fn upload_incremental(
 
             // Read image bytes from local disk (fast, no network)
             let blob_bytes = if content_type == "image" && sync_images {
-                let img_path = data_dir.join(&decrypted_content);
+                let img_path = data_dir.join(&plain_content);
                 if img_path.exists() {
                     std::fs::read(&img_path).ok()
                 } else {
@@ -479,16 +495,16 @@ fn upload_incremental(
             };
 
             entries_with_blobs.push((SyncEntry {
-                content: decrypted_content,
+                content: plain_content,
                 content_type,
                 content_hash,
                 source_app,
                 timestamp,
-                preview,
+                preview: plain_preview,
                 is_pinned,
                 use_count,
-                rich_content,
-                html_content,
+                rich_content: plain_rich,
+                html_content: plain_html,
                 is_sensitive,
                 link_title,
                 favicon_url,
@@ -496,6 +512,10 @@ fn upload_incremental(
                 blob_hash,
                 blob_size,
             }, blob_bytes));
+        }
+
+        if skipped_sensitive > 0 {
+            info!("[sync] Skipped {} sensitive entries (kept local-only until E2E sync)", skipped_sensitive);
         }
 
         // Collect tombstones
@@ -801,11 +821,27 @@ fn apply_op_to_db(
             entry.content.clone()
         };
 
-        let final_content = if entry.is_sensitive {
-            crate::infrastructure::encryption::encrypt_value(&content)
-                .unwrap_or(content.clone())
+        // Sensitive entries arriving from peers (only possible from ops written
+        // by older versions — current uploads skip sensitive entries) are
+        // encrypted across ALL fields so the stored shape matches what
+        // add_clipboard produces locally.
+        let enc = |v: &str| {
+            crate::infrastructure::encryption::encrypt_value(v).unwrap_or_else(|| v.to_string())
+        };
+        let (final_content, final_preview, final_rich, final_html) = if entry.is_sensitive {
+            (
+                enc(&content),
+                enc(&entry.preview),
+                if entry.rich_content.is_empty() { String::new() } else { enc(&entry.rich_content) },
+                entry.html_content.as_ref().map(|h| enc(h)),
+            )
         } else {
-            content
+            (
+                content,
+                entry.preview.clone(),
+                entry.rich_content.clone(),
+                entry.html_content.clone(),
+            )
         };
 
         let tags_json = serde_json::to_string(&entry.tags).unwrap_or_else(|_| "[]".into());
@@ -816,8 +852,8 @@ fn apply_op_to_db(
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 final_content, entry.content_type, entry.content_hash, entry.source_app,
-                entry.timestamp, entry.preview, entry.is_pinned, entry.use_count,
-                entry.rich_content, entry.html_content, entry.is_sensitive,
+                entry.timestamp, final_preview, entry.is_pinned, entry.use_count,
+                final_rich, final_html, entry.is_sensitive,
                 entry.link_title, entry.favicon_url, tags_json, entry.timestamp,
             ],
         ).map_err(|e| format!("插入条目失败: {}", e))?;
