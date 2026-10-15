@@ -31,6 +31,7 @@ pub fn persist(app: &AppHandle, validated: &ValidatedContent) -> Option<Persiste
         rich_content: validated.rich_content.clone(),
         is_sensitive: Some(validated.is_sensitive),
         html_content: validated.html_content.clone(),
+        content_hash: Some(validated.content_hash),
     };
 
     match state.clipboard_repo.add_clipboard(&request) {

@@ -46,6 +46,11 @@ pub struct AddClipboardRequest {
     pub rich_content: Option<String>,
     pub is_sensitive: Option<bool>,
     pub html_content: Option<String>,
+    /// Content hash computed by the pipeline. Image entries build this from the
+    /// in-memory RGBA buffer before the PNG is written, so reusing it avoids
+    /// re-reading and re-decoding the file. `None` falls back to a local hash.
+    #[serde(default)]
+    pub content_hash: Option<i64>,
 }
 
 // ── Domain utility functions ──────────────────────────────

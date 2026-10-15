@@ -186,10 +186,16 @@ impl ClipboardRepo {
             final_rich = final_rich.map(|r| self.maybe_encrypt_text(&r));
         }
 
-        let hash = if request.content_type == "image" {
-            crate::services::clipboard_listener::calc_visual_hash_from_path(&request.content) as i64
-        } else {
-            calc_hash(&request.content)
+        // Prefer the hash the pipeline already computed — for image entries it
+        // comes from the in-memory RGBA buffer, so recomputing here would mean
+        // reading and fully decoding the PNG again for the same value. The
+        // local computation stays as a fallback for callers that omit it.
+        let hash = match request.content_hash {
+            Some(h) => h,
+            None if request.content_type == "image" => {
+                crate::services::clipboard_listener::calc_visual_hash_from_path(&request.content) as i64
+            }
+            None => calc_hash(&request.content),
         };
 
         // Deduplication
@@ -821,6 +827,7 @@ mod tests {
             rich_content: None,
             is_sensitive: Some(false),
             html_content: None,
+            content_hash: None,
         }
     }
 

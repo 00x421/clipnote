@@ -395,6 +395,7 @@ mod tests {
             rich_content: None,
             is_sensitive: Some(false),
             html_content: None,
+            content_hash: None,
         }
     }
 
