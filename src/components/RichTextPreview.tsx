@@ -1,35 +1,18 @@
 import { useState, useMemo } from 'react';
 import { Code2, Eye, WrapText } from 'lucide-react';
-import { repairHtml, sanitizeHtml } from '../utils/repairHtml';
+import { repairHtml, buildSandboxedSrcDoc } from '../utils/repairHtml';
 
 interface RichTextPreviewProps {
   html: string;
 }
 
-const IFRAME_STYLE = `
-html { overflow-x: hidden !important; overflow-y: scroll !important; scrollbar-width: none !important; }
-html::-webkit-scrollbar { display: none !important; }
-* { max-width: 100% !important; box-sizing: border-box !important; }
-body { font-family: system-ui, -apple-system, sans-serif; font-size: 13px; color: #222; margin: 8px; line-height: 1.5; overflow-wrap: break-word !important; word-break: break-word !important; }
-div, p, span, li, td, th, blockquote { white-space: normal !important; overflow-wrap: break-word !important; word-break: break-word !important; }
-table { border-collapse: collapse; width: 100% !important; }
-td, th { border: 1px solid #ddd; padding: 4px 8px; }
-img { max-width: 100% !important; height: auto !important; }
-a { color: #546178; }
-blockquote { border-left: 3px solid #ccc; margin: 8px 0; padding-left: 12px; color: #666; }
-pre { background: #f0f1f3; padding: 8px; border-radius: 4px; white-space: pre-wrap !important; word-break: break-all !important; overflow-wrap: break-word !important; }
-code { background: #f0f1f3; padding: 1px 4px; border-radius: 3px; font-size: 12px; word-break: break-all !important; }
-`;
-
 export default function RichTextPreview({ html }: RichTextPreviewProps) {
   const [showSource, setShowSource] = useState(false);
   const [wrap, setWrap] = useState(true);
 
-  const safeHtml = useMemo(() => {
-    const repaired = repairHtml(html);
-    const safe = sanitizeHtml(repaired);
-    return `<!DOCTYPE html><html><head><style>${IFRAME_STYLE}</style></head><body>${safe}</body></html>`;
-  }, [html]);
+  // Sanitized document rendered inside a sandboxed iframe (opaque origin).
+  // Never inject this into the main document.
+  const safeHtml = useMemo(() => buildSandboxedSrcDoc(html), [html]);
 
   return (
     <div className="richtext-preview">

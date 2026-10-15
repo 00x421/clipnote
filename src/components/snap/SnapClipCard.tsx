@@ -1,11 +1,11 @@
-import { useState, useCallback, memo } from 'react';
+import { useState, useCallback, useMemo, memo } from 'react';
 import { Pin, Code2, ExternalLink, Eye, EyeOff, ClipboardCopy, Trash2, Link } from 'lucide-react';
 import type { ClipboardEntry } from '../../types';
 import { useImageSrc } from '../../hooks/useImageCache';
 import AppIcon from '../AppIcon';
 import UrlPreview from '../UrlPreview';
 import { isSensitiveEntry, formatSensitivePreview } from '../../utils/privacyMask';
-import { sanitizeHtml } from '../../utils/repairHtml';
+import { buildSandboxedSrcDoc } from '../../utils/repairHtml';
 import * as api from '../../hooks/useApi';
 import { formatTime } from '../../utils/format';
 import { TYPE_LABELS } from './constants';
@@ -54,6 +54,14 @@ export const SnapClipCard = memo(function SnapClipCard({
   const realText = item.preview || item.content;
   const displayText = (shouldMask && !revealed) ? maskedText : realText;
 
+  // Untrusted rich text MUST stay inside a sandboxed iframe (opaque origin) —
+  // regex sanitization alone is bypassable (e.g. entity-encoded javascript:),
+  // so never render it into the main document.
+  const richSrcDoc = useMemo(
+    () => (item.html_content ? buildSandboxedSrcDoc(item.html_content) : ''),
+    [item.html_content]
+  );
+
   const handleOpen = useCallback(() => {
     if (isUrl) {
       api.openContent(item.content, 'url').catch(e => console.error('打开链接失败:', e));
@@ -96,7 +104,12 @@ export const SnapClipCard = memo(function SnapClipCard({
       return (
         <div className="snap-card-content-toggle">
           {showRich && item.html_content ? (
-            <div className="snap-card-rich" dangerouslySetInnerHTML={{ __html: sanitizeHtml(item.html_content) }} />
+            <iframe
+              className="snap-card-rich-frame"
+              srcDoc={richSrcDoc}
+              sandbox="allow-scripts"
+              title="富文本预览"
+            />
           ) : (
             <div className="snap-card-text">{displayText}</div>
           )}

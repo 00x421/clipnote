@@ -6,6 +6,11 @@ interface RichTextThumbnailProps {
 }
 
 export default function RichTextThumbnail({ html }: RichTextThumbnailProps) {
+  // The snapshot is rendered as an <img src="data:image/svg+xml,...">, so the
+  // embedded foreignObject is decoded as an image and never becomes an active
+  // document: scripts and event handlers cannot run. Do NOT switch this to an
+  // inline SVG or dangerouslySetInnerHTML — that would turn untrusted clipboard
+  // HTML into a live DOM subtree and reintroduce XSS.
   const src = useMemo(() => {
     try {
       const svg = generateSvgSnapshot(html, 280, 60);

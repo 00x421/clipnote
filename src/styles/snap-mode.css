@@ -507,6 +507,22 @@
 .snap-card-rich a { color: var(--accent); text-decoration: none; }
 .snap-card-rich p, .snap-card-rich ul, .snap-card-rich ol { margin: 2px 0; }
 
+/* Sandboxed rich-text preview (untrusted HTML must render inside this
+   iframe, never in the main document). White surface keeps the content
+   readable in both themes, matching RichTextPreview. */
+.snap-card-rich-frame {
+  display: block;
+  width: 100%;
+  height: 96px;
+  margin: 4px 0;
+  border: none;
+  border-radius: 6px;
+  background: #fff;
+}
+.snap-card-h .snap-card-rich-frame {
+  height: 44px;
+}
+
 /* ── Card Color ─────────────────────────────── */
 .snap-card-color {
   display: flex;
