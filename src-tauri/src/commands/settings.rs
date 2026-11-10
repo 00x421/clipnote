@@ -7,7 +7,18 @@ pub fn get_settings(state: tauri::State<AppState>) -> Result<Settings, String> {
 }
 
 #[tauri::command]
-pub fn set_setting(state: tauri::State<AppState>, key: String, value: String) -> Result<(), String> {
+pub fn set_setting(
+    app: tauri::AppHandle,
+    state: tauri::State<AppState>,
+    key: String,
+    value: String,
+) -> Result<(), String> {
+    // Applied before the write, so the database never claims something the OS does
+    // not have. A failure surfaces as a toast and the switch stays where it was.
+    if key == "autostart" {
+        crate::services::autostart::apply(&app, value == "true")?;
+    }
+
     state.settings_repo.set_setting(&key, &value)?;
     if key == "clipboard_monitoring" {
         crate::services::clipboard_listener::set_listener_paused(value != "true");
