@@ -36,6 +36,26 @@ pub fn persist(app: &AppHandle, validated: &ValidatedContent) -> Option<Persiste
 
     match state.clipboard_repo.add_clipboard(&request) {
         Ok(id) => {
+
+            // Enforce the configured cap. `max_history` was stored and validated
+            // but never applied, so the table grew without bound; eviction goes
+            // through `delete_clipboard` so tags, files and sync tombstones all
+            // stay consistent.
+            let max_history = state
+                .settings_repo
+                .get("max_history")
+                .ok()
+                .flatten()
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(0);
+            // Bounded so a large backlog (an existing user upgrading to a real
+            // cap) never stalls the clipboard worker: the retention thread
+            // drains the rest in bigger batches.
+            if let Ok(removed) = state.clipboard_repo.trim_to_max(max_history, 100) {
+                if removed > 0 {
+                    log::info!("Evicted {} entries beyond max_history={}", removed, max_history);
+                }
+            }
             // Background fetch link metadata for URL entries
             if validated.content_type == "url" && !validated.content.is_empty() {
                 let db = state.db.clone();
