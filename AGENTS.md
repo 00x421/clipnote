@@ -94,4 +94,4 @@ Design token system in `tokens.css` (`:root` + `.dark`). Glass themes (mica/acry
 
 ## Commit style
 
-Chinese user. Commit messages in English, concise. The user is the sole author — do not add `Co-Authored-By` lines. Ask before pushing to remote.
+Chinese user. Commit messages in English, concise. The user is the sole author — every commit must be authored and committed as `00x421 <715157670@qq.com>`; never set a different author or committer, never add `Co-Authored-By` or other tool trailers. Ask before pushing to remote.
