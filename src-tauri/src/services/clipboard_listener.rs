@@ -136,7 +136,8 @@ fn start_win32_listener(app: AppHandle) {
             match rx.recv_timeout(Duration::from_secs(1)) {
                 Ok(handle) => {
                     // catch_unwind so a panic in one pipeline run can't kill
-                    // the worker (mirrors the previous inline behaviour).
+                    // the worker. This relies on the release profile keeping
+                    // unwinding (no `panic = "abort"` in Cargo.toml).
                     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         crate::services::pipeline::process_clipboard_change(&handle);
                     }));
