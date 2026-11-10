@@ -661,3 +661,11 @@ mod hdrop_tests {
         assert!(paths.is_empty());
     }
 }
+
+/// Whether this process was launched with `--minimized` (as the autostart entry
+/// does). The frontend skips revealing the window in that case and leaves the app
+/// in the tray.
+#[tauri::command]
+pub fn started_minimized() -> bool {
+    crate::global_state::is_started_minimized()
+}

@@ -128,3 +128,17 @@ impl Drop for RestoreGuard {
         RESTORE_IN_PROGRESS.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 }
+
+/// True when this process was launched with `--minimized` (the autostart entry
+/// passes it). The frontend then leaves the window hidden in the tray instead of
+/// popping up over whatever the user is doing at login.
+static STARTED_MINIMIZED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn is_started_minimized() -> bool {
+    STARTED_MINIMIZED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn set_started_minimized(value: bool) {
+    STARTED_MINIMIZED.store(value, std::sync::atomic::Ordering::SeqCst);
+}
