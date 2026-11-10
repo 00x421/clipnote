@@ -58,6 +58,11 @@ fn init_database() -> Result<(rusqlite::Connection, rusqlite::Connection, std::p
     let data_dir = get_data_dir();
     std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
 
+    // A restore renames the live database away before installing the new one; if
+    // the process died in that window, put the newest copy back before opening a
+    // (silently empty) new database.
+    crate::services::backup::recover_missing_database(&data_dir);
+
     let db_path = data_dir.join("clipnote.db");
     info!("Database path: {:?}", db_path);
 
@@ -316,6 +321,10 @@ pub fn run() {
 
             // Run sensitive alignment in background
             services::sensitive_align::spawn_sensitive_alignment(app_handle.clone());
+
+            // Retention + attachment sweep on a timer, so neither depends on the
+            // frontend happening to call cleanup_expired on its first paint.
+            services::retention::start_retention_loop(app_handle.clone());
 
             info!("ClipNote started successfully");
             Ok(())
