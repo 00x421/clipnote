@@ -97,6 +97,14 @@ fn init_database() -> Result<(rusqlite::Connection, rusqlite::Connection, std::p
 pub fn run() {
     setup_logging();
 
+    // The autostart entry passes `--minimized`; remember it so the frontend can
+    // keep the window hidden at login instead of stealing focus.
+    let started_minimized = std::env::args().any(|arg| arg == "--minimized");
+    if started_minimized {
+        info!("Started with --minimized: the window stays in the tray");
+    }
+    global_state::set_started_minimized(started_minimized);
+
     let (db_conn, read_conn, data_dir) = match init_database() {
         Ok((write, read, dir)) => (Arc::new(Mutex::new(write)), Arc::new(Mutex::new(read)), Arc::new(Mutex::new(dir))),
         Err(e) => {
@@ -203,6 +211,7 @@ pub fn run() {
             commands::system::set_clipboard_html,
             commands::system::set_clipboard_files,
             commands::system::prepare_drag_file,
+            commands::system::started_minimized,
             // URL preview
             commands::url_preview::fetch_link_title,
             // Paste commands

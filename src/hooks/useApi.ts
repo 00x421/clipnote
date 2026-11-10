@@ -471,3 +471,9 @@ export interface IconRequest {
 export async function getAppIconPaths(items: IconRequest[]): Promise<Array<string | null>> {
   return safeInvoke('get_app_icon_paths', { items });
 }
+
+/// True when the app was launched by its autostart entry (`--minimized`), so the
+/// window must stay in the tray instead of taking focus at login.
+export async function startedMinimized(): Promise<boolean> {
+  return safeInvoke('started_minimized');
+}

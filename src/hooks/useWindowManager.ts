@@ -87,14 +87,26 @@ export function useWindowManager(): UseWindowManagerResult {
   useEffect(() => {
     if (shown) return;
     let cancelled = false;
-    requestAnimationFrame(() => {
-      if (cancelled) return;
+
+    const reveal = async () => {
+      // An autostart launch carries --minimized: leave the window hidden in the
+      // tray rather than taking focus at login. The window is created hidden, so
+      // skipping show() is all that is needed — the hotkey and the tray can bring
+      // it up later.
+      const minimized = await api.startedMinimized().catch(() => false);
+      if (cancelled || minimized) return;
+
       requestAnimationFrame(() => {
         if (cancelled) return;
-        appWindow.show();
-        setShown(true);
+        requestAnimationFrame(() => {
+          if (cancelled) return;
+          appWindow.show();
+          setShown(true);
+        });
       });
-    });
+    };
+
+    reveal();
     return () => { cancelled = true; };
   }, [shown]);
 
