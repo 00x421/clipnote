@@ -1,5 +1,4 @@
 use crate::AppState;
-use crate::domain::models::calc_hash;
 use crate::services::pipeline;
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -90,9 +89,9 @@ pub async fn paste_next_step(app_handle: tauri::AppHandle) {
             };
 
             let echo_hash = if content_type == "files" {
-                calc_hash(&paths.join("\n"))
+                pipeline::echo_hash_files(&paths)
             } else {
-                calc_hash(&content)
+                pipeline::echo_hash_text(&content)
             };
             pipeline::mark_written_hash(echo_hash);
 

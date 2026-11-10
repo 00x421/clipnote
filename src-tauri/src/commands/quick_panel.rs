@@ -1,5 +1,4 @@
 use crate::global_state::LAST_ACTIVE_HWND;
-use crate::domain::models::calc_hash;
 use crate::services::pipeline;
 use crate::commands::system::write_html_and_text;
 use arboard::Clipboard;
@@ -178,6 +177,9 @@ fn write_image_with_retry(content: &str) -> Result<(), String> {
     };
     let (w, h) = rgba.dimensions();
     let raw = rgba.as_raw().clone();
+    // Mark the visual hash so the pipeline recognises this bitmap write as an
+    // echo instead of storing it again (and re-saving it under attachments/).
+    pipeline::mark_written_hash(crate::services::pipeline::image::visual_hash_of(&rgba) as i64);
 
     for _ in 0..5 {
         if let Ok(mut cb) = Clipboard::new() {
@@ -235,31 +237,28 @@ pub async fn paste_content(
     pinned: bool,
     html_content: Option<String>,
 ) -> Result<(), String> {
-    // 0. Mark hash for echo prevention before writing.
-    // For files: hash the canonical (trimmed/filtered/re-joined) form so it
-    // matches what transform_files will re-hash after discovery reads the
-    // CF_HDROP back. Raw stored content may have whitespace/empties that
-    // write_files_with_retry strips before writing.
-    let echo_hash = if content_type == "files" {
-        let paths: Vec<String> = content
+    // 0. Mark the echo hash before writing. Files hash their canonical
+    // (trimmed/filtered/re-joined) form so it matches what transform_files
+    // re-hashes after discovery reads the CF_HDROP back: raw stored content may
+    // carry whitespace or empty lines that write_files_with_retry strips.
+    let canonical_paths = || -> Vec<String> {
+        content
             .lines()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
-            .collect();
-        calc_hash(&paths.join("\n"))
-    } else {
-        calc_hash(&content)
+            .collect()
     };
-    pipeline::mark_written_hash(echo_hash);
+    match content_type.as_str() {
+        "files" => pipeline::mark_written_hash(pipeline::echo_hash_files(&canonical_paths())),
+        // Images are marked with their visual hash in write_image_with_retry,
+        // where the pixels have already been decoded.
+        "image" => {}
+        _ => pipeline::mark_written_hash(pipeline::echo_hash_text(&content)),
+    }
 
     // 1. Write to clipboard (with retry)
     if content_type == "files" {
-        let paths: Vec<String> = content
-            .lines()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
-        write_files_with_retry(&paths)?;
+        write_files_with_retry(&canonical_paths())?;
     } else if content_type == "image" {
         write_image_with_retry(&content)?;
     } else if let Some(html) = html_content.as_ref().filter(|h| !h.trim().is_empty()) {

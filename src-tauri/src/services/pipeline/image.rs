@@ -34,7 +34,7 @@ pub fn save_clipboard_image(
 /// `DynamicImage::resize_exact(32, 32, Nearest)` + `as_bytes()` computation
 /// (`resize_exact` delegates to `imageops::resize` for `ImageRgba8`), so hashes
 /// remain comparable with rows already stored in the database.
-fn visual_hash_of(img: &image::RgbaImage) -> u64 {
+pub fn visual_hash_of(img: &image::RgbaImage) -> u64 {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
 

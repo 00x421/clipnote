@@ -2,7 +2,6 @@ use arboard::Clipboard;
 use base64::Engine;
 use std::process::Command;
 
-use crate::domain::models::calc_hash;
 use crate::services::clipboard_listener::get_icons_dir;
 use crate::services::pipeline;
 
@@ -14,7 +13,7 @@ pub fn get_clipboard_content() -> Result<String, String> {
 
 #[tauri::command]
 pub fn set_clipboard_content(content: String) -> Result<(), String> {
-    pipeline::mark_written_hash(calc_hash(&content));
+    pipeline::mark_written_hash(pipeline::echo_hash_text(&content));
     let mut clipboard = Clipboard::new().map_err(|e| e.to_string())?;
     clipboard.set_text(&content).map_err(|e| e.to_string())
 }
@@ -35,6 +34,10 @@ fn load_image_to_clipboard(content: &str) -> Result<(), String> {
         img.to_rgba8()
     };
     let (w, h) = rgba.dimensions();
+    // Mark the visual hash so the pipeline treats the re-read bitmap as an echo
+    // instead of capturing (and re-saving) our own write. Both sides derive this
+    // hash from the RGBA buffer, so they agree by construction.
+    pipeline::mark_written_hash(crate::services::pipeline::image::visual_hash_of(&rgba) as i64);
     let mut clipboard = Clipboard::new().map_err(|e| e.to_string())?;
     let img_data = arboard::ImageData {
         width: w as usize,
@@ -268,14 +271,13 @@ pub fn prepare_drag_file(content: String, ext: String) -> Result<String, String>
 
 #[tauri::command]
 pub fn set_clipboard_html(html: String, text: String) -> Result<(), String> {
-    pipeline::mark_written_hash(calc_hash(&text));
+    pipeline::mark_written_hash(pipeline::echo_hash_text(&text));
     write_html_and_text(&html, &text)
 }
 
 #[tauri::command]
 pub fn set_clipboard_files(paths: Vec<String>) -> Result<(), String> {
-    let joined = paths.join("\n");
-    pipeline::mark_written_hash(calc_hash(&joined));
+    pipeline::mark_written_hash(pipeline::echo_hash_files(&paths));
     write_files_to_clipboard(&paths)
 }
 
