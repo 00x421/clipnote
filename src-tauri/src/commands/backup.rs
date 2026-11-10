@@ -64,49 +64,20 @@ pub fn restore_backup(
 ) -> Result<(), String> {
     let data_dir = state.data_dir.lock().map_err(|e| e.to_string())?.clone();
 
+    // Held from here until both connections are live again: background sweeps and
+    // snapshots must not observe the in-memory placeholders below.
+    let _restore_guard = crate::global_state::RestoreGuard::new();
+
     // Acquire both DB locks upfront to prevent race condition
     let mut db_guard = state.db.lock().map_err(|e| e.to_string())?;
     let mut read_guard = state.read_db.lock().map_err(|e| e.to_string())?;
 
     let _ = app.emit("backup-progress", 10u32);
 
-    // Close real connections by replacing with in-memory placeholders.
-    // This triggers Drop on the old connections (WAL checkpoint + close)
-    // before we overwrite the file on disk.
-    *db_guard = rusqlite::Connection::open_in_memory()
-        .map_err(|e| format!("关闭旧连接失败: {}", e))?;
-    *read_guard = rusqlite::Connection::open_in_memory()
-        .map_err(|e| format!("关闭旧读取连接失败: {}", e))?;
-
-    // Now safe to overwrite the file — no connection references it
-    backup::restore_backup(&data_dir, Path::new(&from_path))?;
+    swap_and_reopen(&data_dir, &mut db_guard, &mut read_guard, || {
+        backup::restore_backup(&data_dir, Path::new(&from_path))
+    })?;
     let _ = app.emit("backup-progress", 80u32);
-
-    // Reopen DB from restored files
-    let db_path = data_dir.join("clipnote.db");
-    let conn = rusqlite::Connection::open(&db_path)
-        .map_err(|e| format!("打开恢复的数据库失败: {}", e))?;
-    conn.execute_batch(
-        "PRAGMA journal_mode = WAL;
-         PRAGMA synchronous = NORMAL;
-         PRAGMA auto_vacuum = INCREMENTAL;",
-    ).map_err(|e| e.to_string())?;
-
-    // Run the full init sequence: migrations (handles version upgrades from
-    // older backups) + self-heal (recreates any missing schema object) +
-    // seeders (ensure settings/snippets defaults exist) + FTS rebuild.
-    crate::infrastructure::repository::migrations::initialize_db_after_open(&conn)
-        .map_err(|e| format!("初始化恢复的数据库失败: {}", e))?;
-
-    let read_conn = rusqlite::Connection::open_with_flags(
-        &db_path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    ).map_err(|e| format!("打开读取连接失败: {}", e))?;
-    read_conn.execute_batch("PRAGMA journal_mode = WAL;").map_err(|e| e.to_string())?;
-
-    // Swap in new connections (in-memory placeholders get dropped harmlessly)
-    *db_guard = conn;
-    *read_guard = read_conn;
 
     let _ = app.emit("backup-progress", 100u32);
     Ok(())
@@ -174,39 +145,19 @@ pub fn webdav_download_restore(
     let _ = app.emit("backup-progress", 50u32);
 
     // Acquire both DB locks before file restore to prevent race condition
+    // Held from here until both connections are live again: background sweeps and
+    // snapshots must not observe the in-memory placeholders below.
+    let _restore_guard = crate::global_state::RestoreGuard::new();
+
     let mut db_guard = state.db.lock().map_err(|e| e.to_string())?;
     let mut read_guard = state.read_db.lock().map_err(|e| e.to_string())?;
 
-    // Close real connections by replacing with in-memory placeholders
-    *db_guard = rusqlite::Connection::open_in_memory()
-        .map_err(|e| format!("关闭旧连接失败: {}", e))?;
-    *read_guard = rusqlite::Connection::open_in_memory()
-        .map_err(|e| format!("关闭旧读取连接失败: {}", e))?;
-
-    backup::restore_backup(&data_dir, &tmp_path)?;
-    let _ = std::fs::remove_file(&tmp_path);
+    swap_and_reopen(&data_dir, &mut db_guard, &mut read_guard, || {
+        let result = backup::restore_backup(&data_dir, &tmp_path);
+        let _ = std::fs::remove_file(&tmp_path);
+        result
+    })?;
     let _ = app.emit("backup-progress", 80u32);
-
-    let db_path = data_dir.join("clipnote.db");
-    let conn = rusqlite::Connection::open(&db_path)
-        .map_err(|e| format!("打开恢复的数据库失败: {}", e))?;
-    conn.execute_batch(
-        "PRAGMA journal_mode = WAL;
-         PRAGMA synchronous = NORMAL;
-         PRAGMA auto_vacuum = INCREMENTAL;",
-    ).map_err(|e| e.to_string())?;
-
-    crate::infrastructure::repository::migrations::initialize_db_after_open(&conn)
-        .map_err(|e| format!("初始化恢复的数据库失败: {}", e))?;
-
-    let read_conn = rusqlite::Connection::open_with_flags(
-        &db_path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    ).map_err(|e| format!("打开读取连接失败: {}", e))?;
-    read_conn.execute_batch("PRAGMA journal_mode = WAL;").map_err(|e| e.to_string())?;
-
-    *db_guard = conn;
-    *read_guard = read_conn;
 
     let _ = app.emit("backup-progress", 100u32);
     Ok(())
@@ -293,6 +244,9 @@ pub fn restore_from_snapshot(
     state: tauri::State<'_, AppState>,
     path: String,
 ) -> Result<(), String> {
+    // Background sweeps and snapshots must stand down while the connections are
+    // in-memory placeholders (see `global_state::RestoreGuard`).
+    let _restore_guard = crate::global_state::RestoreGuard::new();
     let snapshot_path = std::path::Path::new(&path);
 
     // Verify snapshot exists
@@ -317,42 +271,52 @@ pub fn restore_from_snapshot(
     let mut db_guard = state.db.lock().map_err(|e| e.to_string())?;
     let mut read_guard = state.read_db.lock().map_err(|e| e.to_string())?;
 
-    // Close real connections by replacing with in-memory placeholders.
-    // This triggers Drop on the old connections (WAL checkpoint + close)
-    // before we overwrite the file on disk — critical on Windows where the
-    // open file handle would otherwise block the rename below.
-    *db_guard = rusqlite::Connection::open_in_memory()
-        .map_err(|e| format!("关闭旧连接失败: {}", e))?;
-    *read_guard = rusqlite::Connection::open_in_memory()
-        .map_err(|e| format!("关闭旧读取连接失败: {}", e))?;
+    swap_and_reopen(&data_dir, &mut db_guard, &mut read_guard, || {
+        let current_db = data_dir.join("clipnote.db");
+        let ts = crate::domain::models::now_timestamp();
+        let backup = data_dir.join(format!("clipnote.db.before-restore-{}", ts));
 
-    let current_db = data_dir.join("clipnote.db");
-    let ts = crate::domain::models::now_timestamp();
-    let backup = data_dir.join(format!("clipnote.db.before-restore-{}", ts));
+        // Move the live database aside first: on Windows an open handle would
+        // block the rename, and the old connections are dropped by now.
+        // `services::backup::recover_missing_database` puts it back if the process
+        // dies between the two steps.
+        std::fs::rename(&current_db, &backup)
+            .map_err(|e| format!("备份当前数据库失败: {}", e))?;
 
-    // Backup current DB before overwriting (file is now free — old conns dropped)
-    std::fs::rename(&current_db, &backup)
-        .map_err(|e| format!("备份当前数据库失败: {}", e))?;
-
-    // Copy snapshot to current DB location. If this fails, attempt to roll
-    // back the rename so the user is not left with no clipnote.db at all.
-    if let Err(copy_err) = std::fs::copy(&snapshot_path, &current_db) {
-        let original = format!("恢复快照失败: {}", copy_err);
-        match std::fs::rename(&backup, &current_db) {
-            Ok(()) => return Err(original),
-            Err(rollback_err) => {
-                return Err(format!(
+        // Copy the snapshot into place; on failure roll the rename back so the
+        // user is never left without a clipnote.db at all.
+        if let Err(copy_err) = std::fs::copy(&snapshot_path, &current_db) {
+            let original = format!("恢复快照失败: {}", copy_err);
+            return match std::fs::rename(&backup, &current_db) {
+                Ok(()) => Err(original),
+                Err(rollback_err) => Err(format!(
                     "{}; 回滚也失败: {}。原数据库备份在: {}",
                     original,
                     rollback_err,
                     backup.to_string_lossy()
-                ));
-            }
+                )),
+            };
         }
-    }
 
-    // Reopen DB from restored file
-    let conn = rusqlite::Connection::open(&current_db)
+        // A stale -wal/-shm from the replaced database must not be replayed into
+        // the copy we just installed.
+        backup::remove_wal_sidecars(&data_dir);
+        Ok(())
+    })?;
+
+    Ok(())
+}
+
+/// Reopen both connections against `data_dir/clipnote.db` after a restore.
+///
+/// All three restore paths carried this block verbatim; keeping it in one place
+/// means the pragmas, the migration run and the read-only connection can never
+/// drift apart again.
+fn reopen_connections(
+    data_dir: &Path,
+) -> Result<(rusqlite::Connection, rusqlite::Connection), String> {
+    let db_path = data_dir.join("clipnote.db");
+    let conn = rusqlite::Connection::open(&db_path)
         .map_err(|e| format!("打开恢复的数据库失败: {}", e))?;
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
@@ -361,11 +325,14 @@ pub fn restore_from_snapshot(
     )
     .map_err(|e| e.to_string())?;
 
+    // Full init sequence: migrations (handles version upgrades from older
+    // backups) + self-heal (recreates any missing schema object) + seeders + FTS
+    // rebuild.
     crate::infrastructure::repository::migrations::initialize_db_after_open(&conn)
         .map_err(|e| format!("初始化恢复的数据库失败: {}", e))?;
 
     let read_conn = rusqlite::Connection::open_with_flags(
-        &current_db,
+        &db_path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(|e| format!("打开读取连接失败: {}", e))?;
@@ -373,9 +340,40 @@ pub fn restore_from_snapshot(
         .execute_batch("PRAGMA journal_mode = WAL;")
         .map_err(|e| e.to_string())?;
 
-    // Swap in new connections (in-memory placeholders get dropped harmlessly)
-    *db_guard = conn;
-    *read_guard = read_conn;
+    Ok((conn, read_conn))
+}
 
-    Ok(())
+/// Replace both live connections with in-memory placeholders, run `work` while the
+/// database file is free, then reopen whatever is on disk.
+///
+/// The reopen happens even when `work` fails. That matters: leaving the app on an
+/// empty placeholder makes every command fail *and* makes the attachment sweep
+/// treat every file as an orphan, because the placeholder has no rows to compare
+/// against.
+fn swap_and_reopen(
+    data_dir: &Path,
+    db_guard: &mut rusqlite::Connection,
+    read_guard: &mut rusqlite::Connection,
+    work: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    // Dropping the old connections here triggers their WAL checkpoint + close,
+    // which is what frees the file on Windows.
+    *db_guard = rusqlite::Connection::open_in_memory()
+        .map_err(|e| format!("关闭旧连接失败: {}", e))?;
+    *read_guard = rusqlite::Connection::open_in_memory()
+        .map_err(|e| format!("关闭旧读取连接失败: {}", e))?;
+
+    let outcome = work();
+
+    match reopen_connections(data_dir) {
+        Ok((conn, read_conn)) => {
+            *db_guard = conn;
+            *read_guard = read_conn;
+            outcome
+        }
+        Err(reopen_err) => Err(match outcome {
+            Err(work_err) => format!("{}；重开数据库也失败: {}", work_err, reopen_err),
+            Ok(()) => reopen_err,
+        }),
+    }
 }
