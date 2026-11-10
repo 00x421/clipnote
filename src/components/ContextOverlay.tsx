@@ -17,7 +17,7 @@ export default function ContextMenu({
 }: ContextMenuProps) {
   return (
     <>
-      <div className="ctx-overlay" onClick={onClose} />
+      <div className="ctx-overlay" onClick={onClose} onContextMenu={onClose} />
       <div className="ctx-menu" role="menu" style={{ left: x, top: y }}>
         {selectedCount <= 1 && <>
           <div className="ctx-item" role="menuitem" onClick={onCopy}>
