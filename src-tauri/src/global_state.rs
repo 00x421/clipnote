@@ -98,3 +98,33 @@ pub fn set_excluded_apps(json: &str) {
         *guard = Some(json.to_string());
     }
 }
+
+/// True while a restore is swapping `clipnote.db` and the two connections hold
+/// in-memory placeholders.
+///
+/// Background maintenance must stand down meanwhile: the placeholder has no
+/// rows, so a sweep would classify every attachment as an orphan and a snapshot
+/// would capture an empty database that a later restore could install.
+pub static RESTORE_IN_PROGRESS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn is_restore_in_progress() -> bool {
+    RESTORE_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// RAII flag: set on construction, cleared on drop, so every early return in a
+/// restore path (including `?`) restores the normal state.
+pub struct RestoreGuard;
+
+impl RestoreGuard {
+    pub fn new() -> Self {
+        RESTORE_IN_PROGRESS.store(true, std::sync::atomic::Ordering::SeqCst);
+        RestoreGuard
+    }
+}
+
+impl Drop for RestoreGuard {
+    fn drop(&mut self) {
+        RESTORE_IN_PROGRESS.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
