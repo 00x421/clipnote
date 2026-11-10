@@ -66,4 +66,6 @@ opt-level = "s"
 strip = true
 lto = true
 codegen-units = 1
-panic = "abort"
+# Deliberately NO `panic = "abort"`: the clipboard worker wraps each pipeline run
+# in `catch_unwind`, which is a no-op under abort — one panic there would take the
+# whole process down instead of dropping a single clipboard event.
