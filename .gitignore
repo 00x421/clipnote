@@ -30,6 +30,9 @@ docs/superpowers/
 docs/plans/
 .playwright-mcp
 
+# CodeGraph index (local analysis cache)
+.codegraph/
+
 # Rust
 src-tauri/target/
 .superpowers/
