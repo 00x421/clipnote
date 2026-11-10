@@ -167,7 +167,7 @@ const IDENTITY_SCHEMA_SQL: &str = r#"
 /// Highest version reachable by `run_migrations`. Bump this in the same change
 /// that appends a migration, so the sentinel test keeps asserting the real head
 /// of the chain instead of a stale literal.
-pub const LATEST_SCHEMA_VERSION: i32 = 17;
+pub const LATEST_SCHEMA_VERSION: i32 = 18;
 
 /// Apply the full idempotent schema. Creates every table, FTS virtual table,
 /// trigger, index, and singleton row that the application expects, using
@@ -209,6 +209,14 @@ pub fn initialize_db_after_open(conn: &rusqlite::Connection) -> Result<()> {
 }
 
 pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
+    // SQLite defaults `foreign_keys` to OFF and the pragma is per connection, so
+    // without this the `ON DELETE CASCADE` clauses on snippets/file_favorites do
+    // nothing. Every open path funnels through `initialize_db_after_open` ->
+    // `run_migrations` (startup, backup restore, data-dir migration, tests), so
+    // setting it here covers all of them. It must stay outside a transaction:
+    // several migrations below open one and the pragma is a no-op inside it.
+    conn.execute("PRAGMA foreign_keys = ON", [])?;
+
     conn.execute(
         "CREATE TABLE IF NOT EXISTS schema_migrations (
             version INTEGER PRIMARY KEY,
@@ -569,6 +577,35 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
                  ON clipboard_history(is_pinned DESC, timestamp DESC);",
         )?;
         conn.execute("INSERT INTO schema_migrations (version) VALUES (17)", [])?;
+    }
+
+    // Migration 18: Purge child rows whose parent group is gone.
+    //
+    // `ON DELETE CASCADE` never fired because SQLite defaults foreign keys to
+    // OFF and the pragma is per connection — so `delete_snippet_group` and
+    // `delete_file_group`, which only delete the parent row, left every child
+    // behind. The pragma is now set at the top of this function; this migration
+    // cleans up what the old behaviour already produced.
+    if starting_version < 18 {
+        let orphaned_snippets = conn.execute(
+            "DELETE FROM snippets
+              WHERE group_id IS NOT NULL
+                AND group_id NOT IN (SELECT id FROM snippet_groups)",
+            [],
+        )?;
+        let orphaned_favorites = conn.execute(
+            "DELETE FROM file_favorites
+              WHERE group_id IS NOT NULL
+                AND group_id NOT IN (SELECT id FROM file_groups)",
+            [],
+        )?;
+        if orphaned_snippets > 0 || orphaned_favorites > 0 {
+            info!(
+                "Purged {} orphaned snippets and {} orphaned file favorites",
+                orphaned_snippets, orphaned_favorites
+            );
+        }
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (18)", [])?;
     }
 
     // Log if this run upgraded the schema (useful for diagnosing cross-version
@@ -1081,4 +1118,76 @@ mod tests {
             .unwrap();
         assert_eq!(count, 1);
     }
+    #[test]
+    fn foreign_keys_pragma_is_on_after_open() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn).unwrap();
+
+        let on: i64 = conn
+            .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(on, 1, "ON DELETE CASCADE needs the pragma to be on");
+    }
+
+    #[test]
+    fn deleting_a_group_cascades_its_children() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn).unwrap();
+
+        conn.execute(
+            "INSERT INTO snippet_groups (name, sort_order, created_at) VALUES ('g', 0, 0)",
+            [],
+        )
+        .unwrap();
+        let group_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO snippets (group_id, content, title, sort_order, created_at)
+             VALUES (?1, 'c', 't', 0, 0)",
+            params![group_id],
+        )
+        .unwrap();
+
+        conn.execute("DELETE FROM snippet_groups WHERE id = ?1", params![group_id])
+            .unwrap();
+
+        let left: i64 = conn
+            .query_row("SELECT COUNT(*) FROM snippets", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0, "snippets must cascade with their group");
+    }
+
+    /// Regression: `delete_snippet_group` / `delete_file_group` only delete the
+    /// parent row, so with the pragma missing they left orphans behind for good.
+    #[test]
+    fn migration_18_removes_orphaned_children() {
+        let conn = Connection::open_in_memory().unwrap();
+        apply_idempotent_schema(&conn).unwrap();
+
+        // Reproduce the broken state: enforcement off, children without parents.
+        conn.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
+        conn.execute(
+            "INSERT INTO snippets (group_id, content, title, sort_order, created_at)
+             VALUES (999, 'orphan', '', 0, 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO file_favorites (group_id, path, name, is_folder, sort_order, created_at)
+             VALUES (999, 'C:\\x', 'x', 0, 0, 0)",
+            [],
+        )
+        .unwrap();
+
+        run_migrations(&conn).unwrap();
+
+        let snippets: i64 = conn
+            .query_row("SELECT COUNT(*) FROM snippets", [], |r| r.get(0))
+            .unwrap();
+        let favorites: i64 = conn
+            .query_row("SELECT COUNT(*) FROM file_favorites", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(snippets, 0, "orphaned snippets must be purged");
+        assert_eq!(favorites, 0, "orphaned file favorites must be purged");
+    }
+
 }
