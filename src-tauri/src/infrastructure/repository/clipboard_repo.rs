@@ -199,20 +199,28 @@ impl ClipboardRepo {
         };
 
         // Deduplication
-        let existing: Option<i64> = conn
+        let existing: Option<(i64, String)> = conn
             .query_row(
-                "SELECT id FROM clipboard_history WHERE content_hash = ?1",
+                "SELECT id, content FROM clipboard_history WHERE content_hash = ?1",
                 params![hash],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .ok();
 
-        if let Some(id) = existing {
+        if let Some((id, kept_content)) = existing {
             conn.execute(
                 "UPDATE clipboard_history SET timestamp = ?1, source_app = ?2, use_count = use_count + 1 WHERE id = ?3",
                 params![now_timestamp(), request.source_app, id],
             )
             .map_err(|e| e.to_string())?;
+
+            // The pipeline writes every clipboard image to disk before the hash
+            // can be compared, so a dedup hit leaves that fresh file with no
+            // row pointing at it. Drop it instead of leaking one per copy.
+            if request.content_type == "image" {
+                drop(conn);
+                remove_orphan_attachment(&request.content, &kept_content);
+            }
             return Ok(id);
         }
 
@@ -797,6 +805,40 @@ impl ClipboardRepo {
     }
 }
 
+/// Delete the image file the pipeline wrote for a duplicate entry.
+///
+/// `transform` saves every clipboard image before its hash can be compared, so
+/// when `add_clipboard` hits an existing row the file just written is left
+/// unreferenced. Only paths inside `attachments/` are touched: cloud-synced
+/// rows carry relative paths and `data:`/`dpapi:` payloads are not files.
+fn remove_orphan_attachment(candidate: &str, kept: &str) {
+    if candidate.is_empty()
+        || candidate == kept
+        || candidate.starts_with("data:")
+        || candidate.starts_with("dpapi:")
+    {
+        return;
+    }
+
+    let path = std::path::Path::new(candidate);
+    if !path.is_absolute() || !path.exists() {
+        return;
+    }
+
+    let attachments = crate::global_state::get_current_data_dir().join("attachments");
+    let (Ok(target), Ok(base)) = (path.canonicalize(), attachments.canonicalize()) else {
+        return;
+    };
+    if !target.starts_with(&base) {
+        return;
+    }
+
+    match std::fs::remove_file(&target) {
+        Ok(_) => log::info!("Removed orphan duplicate image: {:?}", target),
+        Err(e) => log::warn!("Failed to remove orphan duplicate image {:?}: {}", target, e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1022,12 +1064,12 @@ mod tests {
         assert_eq!(remaining.len(), 1);
     }
 
-    // Mutex to serialize snapshot tests — they share the global set_current_data_dir
-    static SNAPSHOT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // Mutex to serialize tests that mutate the global set_current_data_dir
+    static DATA_DIR_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
     fn snapshot_before_cleanup_creates_db_file() {
-        let _guard = SNAPSHOT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = DATA_DIR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (repo, _settings, _db) = setup();
         let data_dir = std::env::temp_dir().join("clipnote-test-snap-create");
         let _ = std::fs::remove_dir_all(&data_dir);
@@ -1052,7 +1094,7 @@ mod tests {
 
     #[test]
     fn snapshot_rolling_retention_keeps_last_5() {
-        let _guard = SNAPSHOT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = DATA_DIR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (repo, _settings, _db) = setup();
         let data_dir = std::env::temp_dir().join("clipnote-test-snap-rolling");
         let _ = std::fs::remove_dir_all(&data_dir);
@@ -1074,4 +1116,75 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&data_dir);
     }
+    /// A duplicate image write must not leave the freshly saved PNG behind:
+    /// `transform` writes it before the hash comparison happens.
+    #[test]
+    fn duplicate_image_does_not_leak_the_stray_file() {
+        let _guard = DATA_DIR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (repo, _settings, _db) = setup();
+
+        let data_dir = std::env::temp_dir().join("clipnote-test-dedup-image");
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let attachments = data_dir.join("attachments");
+        std::fs::create_dir_all(&attachments).unwrap();
+        crate::global_state::set_current_data_dir(&data_dir);
+
+        let kept = attachments.join("kept.png");
+        std::fs::write(&kept, b"pixels").unwrap();
+        let stray = attachments.join("stray.png");
+        std::fs::write(&stray, b"pixels").unwrap();
+
+        let mut first = make_request(kept.to_str().unwrap(), "image");
+        first.content_hash = Some(4242);
+        let kept_id = repo.add_clipboard(&first).unwrap();
+
+        // Same visual hash: dedup hit, so the second copy must be cleaned up.
+        let mut second = make_request(stray.to_str().unwrap(), "image");
+        second.content_hash = Some(4242);
+        let stray_id = repo.add_clipboard(&second).unwrap();
+
+        assert_eq!(kept_id, stray_id, "duplicate must reuse the existing row");
+        assert!(kept.exists(), "the surviving row still needs its file");
+        assert!(!stray.exists(), "the duplicate copy must not leak a file");
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// Image files outside `attachments/` are never deleted, even on a dedup hit.
+    #[test]
+    fn duplicate_image_outside_attachments_is_left_alone() {
+        let _guard = DATA_DIR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (repo, _settings, _db) = setup();
+
+        let data_dir = std::env::temp_dir().join("clipnote-test-dedup-outside");
+        let _ = std::fs::remove_dir_all(&data_dir);
+        std::fs::create_dir_all(data_dir.join("attachments")).unwrap();
+        crate::global_state::set_current_data_dir(&data_dir);
+
+        let outside_dir = std::env::temp_dir().join("clipnote-test-dedup-user-file");
+        let _ = std::fs::remove_dir_all(&outside_dir);
+        std::fs::create_dir_all(&outside_dir).unwrap();
+
+        let inside = data_dir.join("attachments").join("a.png");
+        std::fs::write(&inside, b"a").unwrap();
+        let user_file = outside_dir.join("user.png");
+        std::fs::write(&user_file, b"b").unwrap();
+
+        let mut first = make_request(inside.to_str().unwrap(), "image");
+        first.content_hash = Some(7777);
+        repo.add_clipboard(&first).unwrap();
+
+        let mut second = make_request(user_file.to_str().unwrap(), "image");
+        second.content_hash = Some(7777);
+        repo.add_clipboard(&second).unwrap();
+
+        assert!(
+            user_file.exists(),
+            "files outside attachments must never be deleted"
+        );
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let _ = std::fs::remove_dir_all(&outside_dir);
+    }
+
 }
