@@ -284,6 +284,9 @@ pub fn run() {
                     global_state::set_custom_sensitive_patterns(&settings.custom_sensitive_patterns);
                     global_state::set_privacy_categories(&settings.privacy_categories);
                     global_state::set_excluded_apps(&settings.excluded_apps);
+                    // `autostart` used to be stored and never applied, so existing
+                    // installs have no Run entry: reconcile once at startup.
+                    services::autostart::reconcile(&app_handle, settings.autostart);
                     if settings.cloud_sync_enabled && !settings.webdav_url.is_empty() {
                         services::cloud_sync::start_sync_loop(app_handle.clone());
                     }
