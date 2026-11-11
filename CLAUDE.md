@@ -108,7 +108,11 @@ with `A public key has been found, but no private key`.
 - `plugins.updater.pubkey` must equal the **text** of
   `src-tauri/.tauri/clipnote-updater.key.pub` verbatim. That file already contains
   the base64 form — base64-encoding it a second time breaks verification.
-- Rotating the key breaks auto-update for already-installed builds, since they
-  embed the old public key: they need one manual install before updates work
-  again. Rotated on 2026-11-11 because the previous private key was lost; the
-  current key id is `2E06F4FB1D54E267`.
+- The key id is `D1BFEB22C3C4CD62` and must not change: every installed build
+  pins its public key, so a release signed by any other key is rejected by them
+  (verified against `ClipNote_0.1.12_x64-setup.exe.sig`, whose signature carries
+  key id `62CDC4C322EBBFD1` = that id in little-endian). The private half is not
+  on this machine — copy it in before publishing, and never regenerate it.
+- A build embeds whatever pubkey `tauri.conf.json` had at compile time, so an
+  installer produced while the config held the wrong key is itself unusable:
+  fix the config, rebuild, then publish.
