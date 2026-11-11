@@ -167,6 +167,10 @@ const IDENTITY_SCHEMA_SQL: &str = r#"
 /// Highest version reachable by `run_migrations`. Bump this in the same change
 /// that appends a migration, so the sentinel test keeps asserting the real head
 /// of the chain instead of a stale literal.
+///
+/// Only the test suite reads it, hence the allow: the release build would
+/// otherwise warn about an unused constant.
+#[cfg_attr(not(test), allow(dead_code))]
 pub const LATEST_SCHEMA_VERSION: i32 = 18;
 
 /// Apply the full idempotent schema. Creates every table, FTS virtual table,
