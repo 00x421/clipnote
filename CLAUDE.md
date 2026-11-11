@@ -95,3 +95,20 @@ Design token system in `tokens.css` (`:root` + `.dark`). Glass themes (mica/acry
 ## Commit style
 
 Chinese user. Commit messages in English, concise. The user is the sole author — every commit must be authored and committed as `00x421 <715157670@qq.com>`; never set a different author or committer, never add `Co-Authored-By` or other tool trailers. Ask before pushing to remote.
+
+## Release signing
+
+`tauri.conf.json` pins an updater public key, so every release has to be signed
+with the matching private key — otherwise the build stops right after bundling
+with `A public key has been found, but no private key`.
+
+- Private key: `src-tauri/.tauri/clipnote-updater.key` (gitignored). `.env` holds
+  its content as `TAURI_SIGNING_PRIVATE_KEY` plus
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; neither file is committed.
+- `plugins.updater.pubkey` must equal the **text** of
+  `src-tauri/.tauri/clipnote-updater.key.pub` verbatim. That file already contains
+  the base64 form — base64-encoding it a second time breaks verification.
+- Rotating the key breaks auto-update for already-installed builds, since they
+  embed the old public key: they need one manual install before updates work
+  again. Rotated on 2026-11-11 because the previous private key was lost; the
+  current key id is `2E06F4FB1D54E267`.
