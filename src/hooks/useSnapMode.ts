@@ -30,13 +30,26 @@ export function useSnapMode({ windowPinned, setWindowPinned, dispatch }: UseSnap
   const modeRef = useRef(windowMode);
   useEffect(() => { modeRef.current = windowMode; }, [windowMode]);
 
+  // `snap_enter` leaves the window alpha-gated (shown but fully transparent) until
+  // the webview has painted a complete frame; see the comment on the Rust command.
+  // Revealing earlier is what put an empty translucent shell on screen ahead of the
+  // cards. The gate has to be lifted here rather than in `SnapPanel` because this
+  // hook is the only funnel for every enter, including a re-enter of a panel that is
+  // already mounted.
+  const revealAfterPaint = useCallback(() => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => { void api.snapReveal(); });
+    });
+  }, []);
+
   const enterSnap = useCallback(async () => {
     try {
       if (windowPinned) { setWindowPinned(false); await api.setWindowPinned(false); }
       await api.snapEnter(edge);
       dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
+      revealAfterPaint();
     } catch (e) { console.error('enterSnap failed:', e); }
-  }, [dispatch, windowPinned, setWindowPinned, edge]);
+  }, [dispatch, windowPinned, setWindowPinned, edge, revealAfterPaint]);
 
   const collapseToPill = useCallback(async () => {
     if (modeRef.current !== 'snap') return;
@@ -53,8 +66,9 @@ export function useSnapMode({ windowPinned, setWindowPinned, dispatch }: UseSnap
     try {
       dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
       await api.snapEnter(edge);
+      revealAfterPaint();
     } catch (e) { console.error('expandFromPill failed:', e); }
-  }, [dispatch, edge]);
+  }, [dispatch, edge, revealAfterPaint]);
 
   const exitSnap = useCallback(async () => {
     try {

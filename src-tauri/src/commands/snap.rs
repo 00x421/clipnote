@@ -1,3 +1,4 @@
+use std::sync::atomic::Ordering;
 use tauri::Manager;
 
 #[cfg(target_os = "windows")]
@@ -97,46 +98,33 @@ fn snap_geometry(edge: &str, wa_x: f64, wa_y: f64, wa_w: f64, wa_h: f64) -> (f64
     }
 }
 
-/// How long the panel takes to slide in. Short enough to feel immediate, long
-/// enough to read as motion instead of a teleport.
-const SLIDE_MS: u64 = 140;
-const SLIDE_STEPS: u64 = 9;
+/// Bumped on every reveal decision. A pending watchdog compares against the
+/// generation it was spawned with, so it can never lift the gate of a later enter.
+static SNAP_REVEAL_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+const REVEAL_WATCHDOG_MS: u64 = 700;
 
-/// Where the panel starts from: just outside the edge it belongs to, so the first
-/// visible frame is already in motion.
-fn slide_origin(edge: &str, px: f64, py: f64, pw: f64, ph: f64) -> (f64, f64) {
-    match edge {
-        "bottom" => (px, py + ph),
-        "top" => (px, py - ph),
-        _ => (px + pw, py),
-    }
-}
-
-fn ease_out(t: f64) -> f64 {
-    1.0 - (1.0 - t).powi(3)
-}
-
-/// Walk the window from `from` to `to` in a few steps.
-///
-/// Only the position animates: resizing a WebView2 window every frame costs far
-/// more than moving it, and the size is already final before the first frame.
-fn slide_to(window: tauri::WebviewWindow, from: (f64, f64), to: (f64, f64)) {
-    std::thread::spawn(move || {
-        for step in 1..=SLIDE_STEPS {
-            let t = ease_out(step as f64 / SLIDE_STEPS as f64);
-            let x = from.0 + (to.0 - from.0) * t;
-            let y = from.1 + (to.1 - from.1) * t;
-            if window
-                .set_position(tauri::LogicalPosition::new(x, y))
-                .is_err()
-            {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(SLIDE_MS / SLIDE_STEPS));
+fn reveal_window(app: &tauri::AppHandle) {
+    #[cfg(target_os = "windows")]
+    if let Some(window) = app.get_webview_window("main") {
+        if let Ok(raw) = window.hwnd() {
+            set_window_alpha(HWND(raw.0), 255);
         }
-        // Land exactly on the target even if a step was dropped.
-        let _ = window.set_position(tauri::LogicalPosition::new(to.0, to.1));
-    });
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = app;
+}
+
+/// Lift the alpha gate once the panel has painted a complete frame.
+///
+/// The frontend calls this from `useSnapMode` two animation frames after the panel
+/// has been handed to React, which is the earliest point at which the revealed
+/// window shows the whole panel instead of an empty translucent shell.
+#[tauri::command]
+pub fn snap_reveal(app: tauri::AppHandle) -> Result<(), String> {
+    // Invalidate any watchdog still waiting for this enter.
+    SNAP_REVEAL_GEN.fetch_add(1, Ordering::SeqCst);
+    reveal_window(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -165,28 +153,40 @@ pub fn snap_enter(app: tauri::AppHandle, edge: String) -> Result<(), String> {
 
     let (px, py, pw, ph) = snap_geometry(edge, wa_x, wa_y, wa_w, wa_h);
 
-    // Size and style first, then reveal off-screen and slide in. Showing a
-    // wrong-sized window, or teleporting it straight into place, is what made the
-    // panel feel abrupt.
+    // Final geometry first, reveal second: no wrong-sized frame is ever visible.
     window.set_size(tauri::LogicalSize::new(pw, ph)).map_err(|e| e.to_string())?;
+    window.set_position(tauri::LogicalPosition::new(px, py)).map_err(|e| e.to_string())?;
     window.set_always_on_top(true).map_err(|e| e.to_string())?;
     window.set_skip_taskbar(true).map_err(|e| e.to_string())?;
     window.set_resizable(false).map_err(|e| e.to_string())?;
     window.set_focusable(true).map_err(|e| e.to_string())?;
 
+    // Alpha gate: the window is shown but composited fully transparent, so Chromium
+    // treats the page as visible and rasters it at full rate while the user sees
+    // nothing. `snap_reveal` lifts the gate once the panel has painted a whole
+    // frame. Without it the first presented frame carries only the cheap layers —
+    // the translucent surface fill and the border — while text and cards rasterize
+    // a frame or two later, which is what showed an empty mask ahead of the content.
     #[cfg(target_os = "windows")]
     if let Ok(hwnd) = window.hwnd() {
         set_no_activate(HWND(hwnd.0), false);
         set_click_through(HWND(hwnd.0), false);
-        set_window_alpha(HWND(hwnd.0), 255);
+        set_window_alpha(HWND(hwnd.0), 0);
     }
 
-    let origin = slide_origin(edge, px, py, pw, ph);
-    window
-        .set_position(tauri::LogicalPosition::new(origin.0, origin.1))
-        .map_err(|e| e.to_string())?;
+    // Shown, not yet visible: the alpha gate above keeps the first frames off screen.
     window.show().map_err(|e| e.to_string())?;
-    slide_to(window, origin, (px, py));
+
+    // If the webview never reports its first frame, do not leave an invisible window
+    // sitting on top of the desktop.
+    let gen = SNAP_REVEAL_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(REVEAL_WATCHDOG_MS));
+        if SNAP_REVEAL_GEN.load(Ordering::SeqCst) == gen {
+            reveal_window(&handle);
+        }
+    });
 
     Ok(())
 }
@@ -197,6 +197,9 @@ pub fn snap_collapse(app: tauri::AppHandle, edge: String) -> Result<(), String> 
     // The edge is not needed to hide the window; it stays in the signature because
     // the frontend passes it (and a future appbar backend will use it).
     let _ = edge;
+
+    // This enter is over: cancel any watchdog still waiting to lift its alpha gate.
+    SNAP_REVEAL_GEN.fetch_add(1, Ordering::SeqCst);
 
     // Hide rather than shrink to an invisible 2px strip. A visible-but-transparent
     // window still hit-tests, which is exactly what made the edge eat clicks and
