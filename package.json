@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.1.13",
   "description": "剪记 - 本地剪贴板工具",
+  "license": "GPL-3.0-or-later",
   "type": "module",
   "scripts": {
     "dev": "vite",
