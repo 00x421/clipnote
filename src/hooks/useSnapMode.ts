@@ -59,14 +59,9 @@ export function useSnapMode({ windowPinned, setWindowPinned, dispatch }: UseSnap
     else expandFromPill();
   }, [windowMode, enterSnap, collapseToPill, expandFromPill]));
 
-  useEffect(() => {
-    if (windowMode !== 'snap') return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') collapseToPill();
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [windowMode, collapseToPill]);
+  // Escape is handled inside SnapPanel, which alone knows whether the panel is
+  // pinned: a second listener here collapsed the panel even when the user asked
+  // to exit snap, and the two calls raced over PRE_SNAP_GEOMETRY.
 
   // Edge watcher: poll cursor position in pill mode, expand on hover near edge
   useEffect(() => {

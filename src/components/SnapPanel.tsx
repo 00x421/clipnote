@@ -95,6 +95,17 @@ export default function SnapPanel({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement).tagName;
+
+      // Escape is the only way out of the panel, so it has to work even while the
+      // search box holds focus. It is handled here and nowhere else: this is the
+      // only place that knows whether the panel is pinned.
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (snapPinned) onExitSnap();
+        else onCollapse();
+        return;
+      }
+
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
       switch (e.key) {
@@ -142,12 +153,6 @@ export default function SnapPanel({
             const nextIdx = Math.min(focusedIndex, filteredItems.length - 2);
             setFocusedIndex(nextIdx >= 0 ? nextIdx : -1);
           }
-          break;
-        }
-        case 'Escape': {
-          e.preventDefault();
-          if (snapPinned) onExitSnap();
-          else onCollapse();
           break;
         }
         case '/': {
