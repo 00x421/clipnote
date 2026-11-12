@@ -101,6 +101,15 @@ pub fn start_edge_watcher(app: tauri::AppHandle, edge: String) {
             }
         };
 
+        // Seed the edge state from where the cursor already is. Otherwise a
+        // collapse triggered while the pointer happens to sit in the hot zone
+        // reads as "just entered" and bounces the panel straight back open.
+        let mut seed = POINT::default();
+        if unsafe { GetCursorPos(&mut seed) }.is_ok() {
+            was_in_zone = cursor_in_hot_zone(seed, &rects, &edge);
+            last_emit = Instant::now();
+        }
+
         while WATCHER_RUNNING.load(Ordering::SeqCst) {
             std::thread::sleep(POLL_INTERVAL);
 
@@ -133,4 +142,45 @@ pub fn start_edge_watcher(_app: tauri::AppHandle, _edge: String) {}
 
 pub fn stop_edge_watcher() {
     WATCHER_RUNNING.store(false, Ordering::SeqCst);
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::*;
+
+    fn rects(work_bottom: i32) -> MonitorRects {
+        MonitorRects {
+            monitor: RECT { left: 0, top: 0, right: 1920, bottom: 1080 },
+            work: RECT { left: 0, top: 0, right: 1920, bottom: work_bottom },
+        }
+    }
+
+    /// The watcher seeds its edge state from these bounds on start, so a wrong
+    /// zone here means either a panel that never opens or one that bounces back.
+    #[test]
+    fn right_zone_is_the_innermost_hot_zone() {
+        let r = rects(1040);
+        assert!(cursor_in_hot_zone(POINT { x: 1919, y: 500 }, &r, "right"));
+        assert!(cursor_in_hot_zone(POINT { x: 1920 - HOT_ZONE_PX, y: 500 }, &r, "right"));
+        assert!(!cursor_in_hot_zone(POINT { x: 1920 - HOT_ZONE_PX - 1, y: 500 }, &r, "right"));
+    }
+
+    #[test]
+    fn bottom_zone_requires_flicking_past_the_taskbar() {
+        // Deliberately measured against the full monitor, not the work area: the
+        // taskbar occupies the gap, so an ordinary cursor near the bottom must
+        // not trigger the panel.
+        let r = rects(1040);
+        assert!(cursor_in_hot_zone(POINT { x: 500, y: 1079 }, &r, "bottom"));
+        assert!(!cursor_in_hot_zone(POINT { x: 500, y: 1040 }, &r, "bottom"));
+    }
+
+    #[test]
+    fn top_zone_and_unknown_edge() {
+        let r = rects(1040);
+        assert!(cursor_in_hot_zone(POINT { x: 500, y: 0 }, &r, "top"));
+        assert!(cursor_in_hot_zone(POINT { x: 500, y: HOT_ZONE_PX }, &r, "top"));
+        assert!(!cursor_in_hot_zone(POINT { x: 500, y: HOT_ZONE_PX + 1 }, &r, "top"));
+        assert!(!cursor_in_hot_zone(POINT { x: 1919, y: 500 }, &r, "nonsense"));
+    }
 }
