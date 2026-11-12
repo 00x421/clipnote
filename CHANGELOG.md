@@ -22,6 +22,13 @@
 - `global_state::SNAP_ACTIVE` 及其读写函数。
 - `SnapActiveGuard`、`SnapActiveClear` 两个手工守卫，由统一的 `RevertMode` 取代。
 
+### 测试
+
+- 为云同步的落库路径（`apply_op_to_db`）补齐 9 条测试，覆盖此前完全没有保护的数据完整性
+  语义：重复应用同一 op 不产生重复行、`use_count` 取最大值而非累加、远端置顶不会撤销本地
+  置顶、墓碑不会删除置顶条目、敏感条目四个字段均以密文写入、缺少 blob 的图片条目不落库、
+  blob 存在时按内容寻址写入 `attachments/`。
+
 ## [0.1.13] - 2026-11-12
 
 ### 修复

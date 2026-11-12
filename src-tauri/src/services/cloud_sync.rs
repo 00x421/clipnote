@@ -1302,4 +1302,300 @@ mod tests {
         let q2 = FailedSeqQueue::from_json(&json).unwrap();
         assert_eq!(q2.to_json(), "[3,4,5]");
     }
+
+    // ── apply_op_to_db ────────────────────────────────────────────────────────
+    //
+    // The only place remote data is written into the local database, and until now
+    // the only major path in this module with no coverage. Every test below is
+    // about what must survive a sync: no duplicate rows, no lost pins, no
+    // half-materialised image entries, no plaintext for sensitive content.
+
+    fn db() -> rusqlite::Connection {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::infrastructure::repository::migrations::run_migrations(&conn).unwrap();
+        conn
+    }
+
+    struct TempDataDir(PathBuf);
+
+    impl TempDataDir {
+        fn new() -> Self {
+            static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "clipnote-sync-test-{}-{}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            TempDataDir(dir)
+        }
+
+        fn path(&self) -> &PathBuf {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDataDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn entry(hash: i64) -> SyncEntry {
+        SyncEntry {
+            content: format!("content-{hash}"),
+            content_type: "text".into(),
+            content_hash: hash,
+            source_app: "peer".into(),
+            timestamp: 1_700_000_000_000,
+            preview: format!("content-{hash}"),
+            is_pinned: false,
+            use_count: 1,
+            rich_content: String::new(),
+            html_content: None,
+            is_sensitive: false,
+            link_title: String::new(),
+            favicon_url: String::new(),
+            tags: Vec::new(),
+            blob_hash: None,
+            blob_size: None,
+        }
+    }
+
+    fn deletion(hash: i64) -> SyncDeletion {
+        SyncDeletion {
+            content_hash: hash,
+            content_type: "text".into(),
+            deleted_at: 1_700_000_000_000,
+        }
+    }
+
+    fn op(entries: Vec<SyncEntry>, deletions: Vec<SyncDeletion>) -> SyncOp {
+        SyncOp {
+            device_id: "peer".into(),
+            seq: 1,
+            timestamp: 1_700_000_000_000,
+            entries,
+            deletions,
+            settings: None,
+            saved_tags: None,
+            snippet_groups: None,
+            snippets: None,
+            file_groups: None,
+            file_favorites: None,
+        }
+    }
+
+    fn apply(conn: &rusqlite::Connection, dir: &TempDataDir, op: &SyncOp) -> Result<(), String> {
+        apply_op_to_db(conn, dir.path(), op, &HashMap::new())
+    }
+
+    fn rows(conn: &rusqlite::Connection, hash: i64) -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM clipboard_history WHERE content_hash = ?",
+            [hash],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn applying_the_same_op_twice_leaves_one_row() {
+        let conn = db();
+        let dir = TempDataDir::new();
+        let op = op(vec![entry(42)], vec![]);
+
+        apply(&conn, &dir, &op).unwrap();
+        apply(&conn, &dir, &op).unwrap();
+
+        assert_eq!(
+            rows(&conn, 42),
+            1,
+            "re-applying an op must not duplicate the entry"
+        );
+    }
+
+    #[test]
+    fn use_count_takes_the_maximum_not_the_sum() {
+        let conn = db();
+        let dir = TempDataDir::new();
+        let mut first = entry(42);
+        first.use_count = 3;
+        apply(&conn, &dir, &op(vec![first], vec![])).unwrap();
+
+        // Pasted twice more locally than the peer knows about.
+        conn.execute(
+            "UPDATE clipboard_history SET use_count = 5 WHERE content_hash = 42",
+            [],
+        )
+        .unwrap();
+        let mut again = entry(42);
+        again.use_count = 3;
+        apply(&conn, &dir, &op(vec![again], vec![])).unwrap();
+
+        let use_count: i32 = conn
+            .query_row(
+                "SELECT use_count FROM clipboard_history WHERE content_hash = 42",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(use_count, 5, "a sync must not lose local use counts");
+    }
+
+    #[test]
+    fn a_remote_pin_reaches_the_local_entry() {
+        let conn = db();
+        let dir = TempDataDir::new();
+        apply(&conn, &dir, &op(vec![entry(42)], vec![])).unwrap();
+
+        let mut pinned = entry(42);
+        pinned.is_pinned = true;
+        apply(&conn, &dir, &op(vec![pinned], vec![])).unwrap();
+
+        let is_pinned: bool = conn
+            .query_row(
+                "SELECT is_pinned FROM clipboard_history WHERE content_hash = 42",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(is_pinned, "a pin made on another device must arrive");
+    }
+
+    #[test]
+    fn a_local_pin_is_never_revoked_by_a_peer() {
+        // Pinning is a local decision. A peer that never saw the pin must not be
+        // able to clear it by sending `is_pinned = false`.
+        let conn = db();
+        let dir = TempDataDir::new();
+        let mut pinned = entry(42);
+        pinned.is_pinned = true;
+        apply(&conn, &dir, &op(vec![pinned], vec![])).unwrap();
+
+        apply(&conn, &dir, &op(vec![entry(42)], vec![])).unwrap();
+
+        let is_pinned: bool = conn
+            .query_row(
+                "SELECT is_pinned FROM clipboard_history WHERE content_hash = 42",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(is_pinned, "a peer must not unpin a local entry");
+    }
+
+    #[test]
+    fn a_deletion_removes_the_unpinned_entry() {
+        let conn = db();
+        let dir = TempDataDir::new();
+        apply(&conn, &dir, &op(vec![entry(42)], vec![])).unwrap();
+
+        apply(&conn, &dir, &op(vec![], vec![deletion(42)])).unwrap();
+
+        assert_eq!(rows(&conn, 42), 0);
+    }
+
+    #[test]
+    fn a_deletion_spares_the_pinned_entry() {
+        // The delete statement carries `is_pinned = 0` on purpose: a pinned entry
+        // survives even when a peer says it was deleted.
+        let conn = db();
+        let dir = TempDataDir::new();
+        let mut pinned = entry(42);
+        pinned.is_pinned = true;
+        apply(&conn, &dir, &op(vec![pinned], vec![])).unwrap();
+
+        apply(&conn, &dir, &op(vec![], vec![deletion(42)])).unwrap();
+
+        assert_eq!(rows(&conn, 42), 1, "a tombstone must not remove a pinned entry");
+    }
+
+    #[test]
+    fn a_sensitive_entry_arrives_encrypted_in_all_four_fields() {
+        let conn = db();
+        let dir = TempDataDir::new();
+        let mut sensitive = entry(42);
+        sensitive.is_sensitive = true;
+        sensitive.preview = "secret-preview".into();
+        sensitive.rich_content = "secret-rich".into();
+        sensitive.html_content = Some("secret-html".into());
+
+        apply(&conn, &dir, &op(vec![sensitive], vec![])).unwrap();
+
+        let (content, preview, rich, html): (String, String, String, Option<String>) = conn
+            .query_row(
+                "SELECT content, preview, rich_content, html_content \
+                 FROM clipboard_history WHERE content_hash = 42",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+
+        #[cfg(target_os = "windows")]
+        {
+            // DPAPI is the only real backend; the other target's `encrypt_value`
+            // is a passthrough, so there is nothing to assert there.
+            for (name, value) in [
+                ("content", &content),
+                ("preview", &preview),
+                ("rich_content", &rich),
+            ] {
+                assert!(
+                    value.starts_with("dpapi:"),
+                    "{name} must be encrypted, got {value:?}"
+                );
+            }
+            let html = html.expect("html_content was present");
+            assert!(
+                html.starts_with("dpapi:"),
+                "html_content must be encrypted, got {html:?}"
+            );
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = (content, preview, rich, html);
+    }
+
+    #[test]
+    fn an_image_without_its_blob_is_skipped() {
+        let conn = db();
+        let dir = TempDataDir::new();
+        let mut image = entry(42);
+        image.content_type = "image".into();
+        image.blob_hash = Some("abc123".into());
+
+        // Empty blob map: sync_images is off, or the download failed.
+        apply(&conn, &dir, &op(vec![image], vec![])).unwrap();
+
+        assert_eq!(
+            rows(&conn, 42),
+            0,
+            "a half-materialised image entry must not be inserted"
+        );
+    }
+
+    #[test]
+    fn an_image_with_its_blob_is_written_to_attachments() {
+        let conn = db();
+        let dir = TempDataDir::new();
+        let mut image = entry(42);
+        image.content_type = "image".into();
+        image.blob_hash = Some("abc123".into());
+        let mut blobs = HashMap::new();
+        blobs.insert("abc123".to_string(), vec![1u8, 2, 3]);
+
+        apply_op_to_db(&conn, dir.path(), &op(vec![image], vec![]), &blobs).unwrap();
+
+        let content: String = conn
+            .query_row(
+                "SELECT content FROM clipboard_history WHERE content_hash = 42",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(content, "attachments/sync_abc123.png");
+        let on_disk = std::fs::read(dir.path().join("attachments").join("sync_abc123.png"))
+            .expect("the blob must be written to attachments/");
+        assert_eq!(on_disk, vec![1u8, 2, 3], "the exact blob bytes must land on disk");
+    }
 }
