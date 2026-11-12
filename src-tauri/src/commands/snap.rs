@@ -41,6 +41,30 @@ fn set_window_alpha(hwnd: HWND, alpha: u8) {
     }
 }
 
+/// Click-through for the collapsed pill.
+///
+/// `SetLayeredWindowAttributes(alpha = 0)` only makes the window invisible; it
+/// still hit-tests, so a 2px strip pinned to the screen edge would eat the clicks
+/// that belong to whatever is underneath — Win11's "show desktop" corner and the
+/// resize border of a window touching the edge. The hover-to-expand path reads the
+/// cursor position directly (`GetCursorPos`), so it keeps working without hits.
+#[cfg(target_os = "windows")]
+const WS_EX_TRANSPARENT: isize = 0x0000_0020;
+
+#[cfg(target_os = "windows")]
+fn set_click_through(hwnd: HWND, on: bool) {
+    unsafe {
+        let index = WINDOW_LONG_PTR_INDEX(-20);
+        let style = GetWindowLongPtrW(hwnd, index);
+        let new_style = if on {
+            style | WS_EX_TRANSPARENT
+        } else {
+            style & !WS_EX_TRANSPARENT
+        };
+        SetWindowLongPtrW(hwnd, index, new_style);
+    }
+}
+
 fn get_work_area(window: &tauri::WebviewWindow) -> Result<(f64, f64, f64, f64), String> {
     let monitor = window.current_monitor().map_err(|e| e.to_string())?
         .ok_or("No current monitor")?;
@@ -131,6 +155,7 @@ pub fn snap_enter(app: tauri::AppHandle, edge: String) -> Result<(), String> {
     if let Ok(hwnd) = window.hwnd() {
         set_no_activate(HWND(hwnd.0), false);
         set_window_alpha(HWND(hwnd.0), 255);
+        set_click_through(HWND(hwnd.0), false);
     }
 
     Ok(())
@@ -153,6 +178,7 @@ pub fn snap_collapse(app: tauri::AppHandle, edge: String) -> Result<(), String> 
     if let Ok(hwnd) = window.hwnd() {
         set_no_activate(HWND(hwnd.0), true);
         set_window_alpha(HWND(hwnd.0), 0);
+        set_click_through(HWND(hwnd.0), true);
     }
 
     Ok(())
@@ -180,6 +206,7 @@ pub fn snap_restore(app: tauri::AppHandle) -> Result<(), String> {
     if let Ok(hwnd) = window.hwnd() {
         set_no_activate(HWND(hwnd.0), false);
         set_window_alpha(HWND(hwnd.0), 255);
+        set_click_through(HWND(hwnd.0), false);
     }
 
     Ok(())
