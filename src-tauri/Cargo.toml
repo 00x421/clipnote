@@ -4,6 +4,7 @@ version = "0.1.13"
 description = "剪记 - 本地剪贴板工具"
 authors = ["ClipNote"]
 edition = "2021"
+license = "GPL-3.0-or-later"
 
 [lib]
 name = "clipnote_lib"

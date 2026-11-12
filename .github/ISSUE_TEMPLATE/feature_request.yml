@@ -1,0 +1,35 @@
+name: 功能建议
+description: 提出一个具体的功能或改进想法
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        功能建议最有用形式是：**你在做什么工作时，卡在了哪一步**。
+        比起"希望支持 X"，描述那个具体场景更容易判断值不值得做。
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你想解决的问题
+      description: 实际场景，不是抽象需求
+      placeholder: |
+        我经常需要把同一个表格分多次粘贴到不同输入框，现在每次都要重新翻历史记录。
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你设想的做法（可选）
+      description: 如果有具体交互设想可以写在这里，没有也没关系
+    validations:
+      required: false
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 现在你是怎么绕过这个问题的（可选）
+      description: 现有的临时做法，能帮助判断痛点强度
+    validations:
+      required: false

@@ -1,0 +1,77 @@
+name: 问题反馈
+description: 报告一个可以复现的缺陷
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。请尽量把「怎么操作 → 看到了什么 → 期望看到什么」写清楚，
+        没有复现步骤的问题通常无法定位。
+
+        涉及贴边面板、托盘、全局快捷键的问题，请务必写明**当时的窗口状态**
+        （正常窗口 / 贴边面板展开 / 已收起 / 拖到顶部吸附）。
+
+  - type: input
+    id: version
+    attributes:
+      label: 应用版本
+      description: 设置 → 关于，或安装包文件名（形如 0.1.13）
+      placeholder: "0.1.13"
+    validations:
+      required: true
+
+  - type: input
+    id: windows
+    attributes:
+      label: Windows 版本
+      description: 例如 Windows 11 23H2
+      placeholder: "Windows 11 23H2"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 一步一步写，包括从什么状态开始
+      placeholder: |
+        1. 在某某程序里复制一段图片
+        2. 按 Ctrl+` 进入贴边面板（右侧）
+        3. 鼠标移到图片卡片上
+        4. …
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为
+      description: 如果界面弹出「出了点问题」，请点「复制错误」后把内容贴在这里
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志或截图
+      description: 控制台输出（`npm run tauri dev` 时的终端）、崩溃页错误文本、或截图
+      render: shell
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: 确认
+      options:
+        - label: 我搜索过已有 issue，没有重复
+          required: true
+        - label: 这是最新版本，或我已确认问题在最新版本仍存在
+          required: true
