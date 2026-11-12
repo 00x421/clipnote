@@ -142,3 +142,22 @@ pub fn is_started_minimized() -> bool {
 pub fn set_started_minimized(value: bool) {
     STARTED_MINIMIZED.store(value, std::sync::atomic::Ordering::SeqCst);
 }
+
+/// True while the main window is a snap panel (`snap` or `pill` mode).
+///
+/// `top_snap` reads this to stand down. The dock feature slides the SAME
+/// window, and the panel's own `set_size`/`set_position` emit `Moved` events
+/// whose debounced `try_dock` would otherwise read a panel parked at the top
+/// edge as a drag-to-dock (the top panel's `rect.top` is always above the dock
+/// threshold), slide it off screen and then fight the panel over the window.
+/// `snap_collapse` keeps this set: `pill` is still snap mode.
+static SNAP_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn is_snap_active() -> bool {
+    SNAP_ACTIVE.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn set_snap_active(value: bool) {
+    SNAP_ACTIVE.store(value, std::sync::atomic::Ordering::SeqCst);
+}

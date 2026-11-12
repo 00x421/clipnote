@@ -1,5 +1,5 @@
 use std::sync::atomic::Ordering;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 #[cfg(target_os = "windows")]
 use windows::Win32::Foundation::HWND;
@@ -82,10 +82,6 @@ fn get_work_area(window: &tauri::WebviewWindow) -> Result<(f64, f64, f64, f64), 
 fn snap_geometry(edge: &str, wa_x: f64, wa_y: f64, wa_w: f64, wa_h: f64) -> (f64, f64, f64, f64) {
     let overlap = 12.0_f64; // extend past screen edges to hide Win11 rounded corners
     match edge {
-        "bottom" => {
-            let h = 200.0_f64;
-            (wa_x - overlap, wa_y + wa_h - h, wa_w + overlap * 2.0, h)
-        }
         "top" => {
             let h = 200.0_f64;
             (wa_x - overlap, wa_y - overlap, wa_w + overlap * 2.0, h + overlap)
@@ -114,6 +110,82 @@ fn reveal_window(app: &tauri::AppHandle) {
     let _ = app;
 }
 
+/// Make the main window opaque again.
+///
+/// `snap_enter` composites the window at alpha 0 until `snap_reveal` lifts the
+/// gate, and every path that shows the window outside this command (tray click,
+/// global hotkey) has to lift it first: a collapse inside the reveal window
+/// cancels the watchdog, which would otherwise leave alpha at 0 and paint an
+/// invisible shell the next time the window is shown.
+pub fn force_opaque(app: &tauri::AppHandle) {
+    reveal_window(app);
+}
+
+/// Present the main window as a normal window.
+///
+/// Every path that shows the window outside `snap_enter` goes through this. A
+/// window left in snap/pill mode renders a collapsed panel (every child is
+/// `display: none`) behind a lifted alpha gate, and it is still always-on-top
+/// with hit testing on — a plain `show()` presented an invisible strip that
+/// swallowed the clicks meant for whatever was underneath. Make it opaque, tell
+/// the frontend to leave snap mode, and only then show it.
+pub fn reveal_main_window(app: &tauri::AppHandle) {
+    force_opaque(app);
+    let _ = app.emit("show-main-window", ());
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// Clears `SNAP_ACTIVE` again if an enter does not reach the end.
+///
+/// `snap_enter` raises the flag before its first window move, but every call
+/// that follows can fail (`?`). Without this, a single failed enter left the
+/// flag set for the rest of the session: `top_snap` never docks again, and the
+/// backend believes the window is a panel while the frontend is in normal mode.
+struct SnapActiveGuard {
+    armed: bool,
+    /// The value to put back on failure. Re-entering from `pill` starts with the
+    /// flag already raised, so clearing it unconditionally would hand the window
+    /// back to `top_snap` while a collapsed panel still owns it.
+    was_active: bool,
+}
+
+impl SnapActiveGuard {
+    fn raise() -> Self {
+        let was_active = crate::global_state::is_snap_active();
+        crate::global_state::set_snap_active(true);
+        SnapActiveGuard { armed: true, was_active }
+    }
+
+    /// The enter completed: keep the flag raised until `snap_restore` clears it.
+    fn commit(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for SnapActiveGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            crate::global_state::set_snap_active(self.was_active);
+        }
+    }
+}
+
+/// Clears `SNAP_ACTIVE` when `snap_restore` leaves, however it leaves.
+///
+/// The flag has to stay raised while the restore moves the window back, so it
+/// cannot be cleared up front. A failed window call used to return early with the
+/// flag still set, which disabled drag-to-top docking for the rest of the session.
+struct SnapActiveClear;
+
+impl Drop for SnapActiveClear {
+    fn drop(&mut self) {
+        crate::global_state::set_snap_active(false);
+    }
+}
+
 /// Lift the alpha gate once the panel has painted a complete frame.
 ///
 /// The frontend calls this from `useSnapMode` two animation frames after the panel
@@ -131,10 +203,20 @@ pub fn snap_reveal(app: tauri::AppHandle) -> Result<(), String> {
 pub fn snap_enter(app: tauri::AppHandle, edge: String) -> Result<(), String> {
     let window = app.get_webview_window("main").ok_or("No main window")?;
     let (wa_x, wa_y, wa_w, wa_h) = get_work_area(&window)?;
-    let edge = if ["right", "bottom", "top"].contains(&edge.as_str()) { edge.as_str() } else { "right" };
+    let edge = if ["right", "top"].contains(&edge.as_str()) { edge.as_str() } else { "right" };
+
+    // The window becomes a snap panel now. Raise the flag BEFORE any move below:
+    // the panel's set_size/set_position emit Moved events, and top_snap's
+    // debounced try_dock would otherwise read a panel parked at the top edge as
+    // a drag-to-dock ~250 ms later and slide the open panel off screen.
+    let snap_guard = SnapActiveGuard::raise();
+    // A stale dock (the window was dragged to the top earlier) must not keep
+    // its poll loop fighting the panel over this window. Its sliver geometry
+    // is not a user position, so skip the pre-snap save when a dock existed.
+    let was_docked = crate::services::top_snap::force_standdown();
 
     // Save current geometry before switching to snap layout (only on first entry from normal mode)
-    {
+    if !was_docked {
         let mut geo = crate::global_state::PRE_SNAP_GEOMETRY.lock().unwrap_or_else(|e| e.into_inner());
         if geo.is_none() {
             if let Ok(size) = window.outer_size() {
@@ -188,6 +270,9 @@ pub fn snap_enter(app: tauri::AppHandle, edge: String) -> Result<(), String> {
         }
     });
 
+    // Every fallible window call above has succeeded: the panel owns the window
+    // until `snap_restore` clears the flag.
+    snap_guard.commit();
     Ok(())
 }
 
@@ -197,6 +282,8 @@ pub fn snap_collapse(app: tauri::AppHandle, edge: String) -> Result<(), String> 
     // The edge is not needed to hide the window; it stays in the signature because
     // the frontend passes it (and a future appbar backend will use it).
     let _ = edge;
+    // `SNAP_ACTIVE` deliberately stays set: `pill` is still snap mode, and the
+    // hidden window must not become dockable in the meantime.
 
     // This enter is over: cancel any watchdog still waiting to lift its alpha gate.
     SNAP_REVEAL_GEN.fetch_add(1, Ordering::SeqCst);
@@ -205,6 +292,14 @@ pub fn snap_collapse(app: tauri::AppHandle, edge: String) -> Result<(), String> 
     // window still hit-tests, which is exactly what made the edge eat clicks and
     // react to hovers; a hidden window does not exist for the mouse at all. Reveal
     // is driven by the edge watcher polling GetCursorPos, which needs no window.
+    // Put the gate back before hiding: the watchdog cancelled above would
+    // otherwise leave alpha at 0, so the next show() (tray click, hotkey) would
+    // present a fully transparent window.
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = window.hwnd() {
+        set_window_alpha(HWND(hwnd.0), 255);
+    }
+
     window.hide().map_err(|e| e.to_string())
 }
 
@@ -212,13 +307,42 @@ pub fn snap_collapse(app: tauri::AppHandle, edge: String) -> Result<(), String> 
 pub fn snap_restore(app: tauri::AppHandle) -> Result<(), String> {
     let window = app.get_webview_window("main").ok_or("No main window")?;
 
-    let mut geo = crate::global_state::PRE_SNAP_GEOMETRY.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((x, y, w, h)) = geo.take() {
+    // Cleared on every exit path below — including a failing window call, which
+    // used to leave the flag set and disable drag-to-top docking for good.
+    let _clear = SnapActiveClear;
+
+    // Read the saved geometry without taking it: a failing set_size/set_position
+    // must not throw away where the user actually had the window.
+    let saved = {
+        let geo = crate::global_state::PRE_SNAP_GEOMETRY
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *geo
+    };
+    if let Some((x, y, w, h)) = saved {
         window.set_size(tauri::LogicalSize::new(w, h)).map_err(|e| e.to_string())?;
         window.set_position(tauri::LogicalPosition::new(x, y)).map_err(|e| e.to_string())?;
+        *crate::global_state::PRE_SNAP_GEOMETRY
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
     } else {
-        // Fallback to default window size from tauri.conf.json
-        window.set_size(tauri::LogicalSize::new(600.0, 500.0)).map_err(|e| e.to_string())?;
+        // Restore the size the app starts with, read from `tauri.conf.json`
+        // instead of being hard-coded. The old literal said 600×500 while the
+        // config said 520×440, so leaving snap mode without a saved geometry
+        // (a window that had been docked to the top never records one) resized
+        // the window to a size it had never been.
+        let default_size = app
+            .config()
+            .app
+            .windows
+            .iter()
+            .find(|w| w.label == "main")
+            .map(|w| (w.width, w.height));
+        if let Some((w, h)) = default_size {
+            window
+                .set_size(tauri::LogicalSize::new(w, h))
+                .map_err(|e| e.to_string())?;
+        }
         window.center().map_err(|e| e.to_string())?;
     }
     window.set_always_on_top(false).map_err(|e| e.to_string())?;

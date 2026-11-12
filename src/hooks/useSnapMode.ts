@@ -103,5 +103,18 @@ export function useSnapMode({ windowPinned, setWindowPinned, dispatch }: UseSnap
     };
   }, [windowMode, edge, expandFromPill]);
 
+
+  // The tray and the window hotkey show the window directly, bypassing this
+  // hook. A window left in snap or pill mode renders a collapsed panel with
+  // every child `display: none`, which reads as a translucent mask with nothing
+  // in it — and it is still always-on-top, so it eats the clicks aimed at
+  // whatever is underneath. Go back to a normal window instead, through the only
+  // path that restores the saved geometry.
+  useEffect(() => {
+    const unlisten = listen('show-main-window', () => {
+      if (modeRef.current !== 'normal') exitSnap();
+    });
+    return () => { unlisten.then(fn => fn()); };
+  }, [exitSnap]);
   return { windowMode, enterSnap, collapseToPill, expandFromPill, exitSnap };
 }

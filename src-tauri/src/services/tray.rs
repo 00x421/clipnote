@@ -18,12 +18,10 @@ pub fn create_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
-            "show" => {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
-            }
+            // Shared with the window hotkey: it lifts the snap alpha gate and tells
+            // the frontend to leave snap mode. A plain `show()` would present the
+            // collapsed panel — invisible, still on top, and still eating clicks.
+            "show" => crate::commands::snap::reveal_main_window(app),
             "quit" => {
                 app.exit(0);
             }
@@ -41,8 +39,7 @@ pub fn create_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                     if window.is_visible().unwrap_or(false) {
                         let _ = window.hide();
                     } else {
-                        let _ = window.show();
-                        let _ = window.set_focus();
+                        crate::commands::snap::reveal_main_window(app);
                     }
                 }
             }
