@@ -14,6 +14,8 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri::async_runtime::JoinHandle;
 
+use crate::domain::window_mode::WindowMode;
+
 #[cfg(target_os = "windows")]
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 #[cfg(target_os = "windows")]
@@ -60,10 +62,9 @@ fn set_no_activate(hwnd: HWND, on: bool) {
 /// above the dock threshold, so the panel's own resize/position moves would
 /// read as a drag-to-dock 250 ms later and slide the open panel off screen.
 pub fn on_window_moved(app: AppHandle) {
-    if IS_DOCKED.load(Ordering::Relaxed) {
-        return;
-    }
-    if crate::global_state::is_snap_active() {
+    // Any mode that already owns the window means this move is not a user drag:
+    // the panel parked itself here, or our own dock slid the window off screen.
+    if crate::domain::window_mode::mode().owns_window() {
         return;
     }
     let mut guard = MOVED_TIMER.lock().unwrap_or_else(|e| e.into_inner());
@@ -83,14 +84,19 @@ pub fn on_window_moved(app: AppHandle) {
 ///
 /// Called by `snap_enter`, which applies its own geometry and styles right
 /// after: the stand-down only resets the flags, and the dock poll loop
-/// observes `IS_DOCKED` and terminates on its next tick. Returns `true` when
-/// a dock was actually cleared, telling the caller the window's geometry is
-/// currently the docked sliver — not a user position worth saving as
-/// pre-snap geometry.
+/// observes `IS_DOCKED` and terminates on its next tick. Returns `true` when a
+/// dock was actually cleared, telling the caller the window's geometry is
+/// currently the docked sliver — not a user position worth saving as pre-snap
+/// geometry.
 pub fn force_standdown() -> bool {
     let was_docked = IS_DOCKED.swap(false, Ordering::Relaxed);
     if was_docked {
         IS_HIDDEN.store(false, Ordering::Relaxed);
+    }
+    // Hand the window back unconditionally: the caller is about to claim it, and
+    // the table refuses `Docked -> Snap` for exactly the same reason.
+    if crate::domain::window_mode::mode() == WindowMode::Docked {
+        crate::domain::window_mode::force(WindowMode::Normal);
     }
     was_docked
 }
@@ -102,12 +108,9 @@ fn try_dock(app: &AppHandle) -> Result<(), String> {
     if !settings.enable_top_snap {
         return Ok(());
     }
-    if IS_DOCKED.load(Ordering::Relaxed) {
-        return Ok(());
-    }
-    // A snap panel owns the window. `on_window_moved` already filters panel
-    // moves, but a timer armed just before `snap_enter` still fires here.
-    if crate::global_state::is_snap_active() {
+    // Only a normal window may dock: the panel and an existing dock own it, and
+    // a timer armed just before `snap_enter` still fires here after the switch.
+    if crate::domain::window_mode::mode() != WindowMode::Normal {
         return Ok(());
     }
 
@@ -138,6 +141,13 @@ fn try_dock(app: &AppHandle) -> Result<(), String> {
     }
     let point = cursor_pos();
     if in_rect(&point, &rect) {
+        return Ok(());
+    }
+
+    // Claim the window before it moves: the table refuses a dock while the panel
+    // owns it, and moving first would have slid the window off screen anyway.
+    if let Err(e) = crate::domain::window_mode::transition(WindowMode::Docked) {
+        log::debug!("top_snap: {}", e);
         return Ok(());
     }
 
@@ -247,6 +257,10 @@ fn undock(app: &AppHandle) -> Result<(), String> {
     if !IS_DOCKED.swap(false, Ordering::Relaxed) {
         return Ok(());
     }
+    // The dock no longer owns the window. `force` rather than a table check: an
+    // undock is also reached when the user turns the setting off mid-dock, and it
+    // must always hand the window back.
+    crate::domain::window_mode::force(WindowMode::Normal);
     IS_HIDDEN.store(false, Ordering::Relaxed);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.set_always_on_top(false);

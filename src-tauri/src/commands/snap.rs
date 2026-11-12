@@ -1,6 +1,8 @@
 use std::sync::atomic::Ordering;
 use tauri::{Emitter, Manager};
 
+use crate::domain::window_mode::{self, Edge, WindowMode};
+
 #[cfg(target_os = "windows")]
 use windows::Win32::Foundation::HWND;
 #[cfg(target_os = "windows")]
@@ -138,51 +140,34 @@ pub fn reveal_main_window(app: &tauri::AppHandle) {
     }
 }
 
-/// Clears `SNAP_ACTIVE` again if an enter does not reach the end.
+/// Restores a window mode when it goes out of scope, unless committed.
 ///
-/// `snap_enter` raises the flag before its first window move, but every call
-/// that follows can fail (`?`). Without this, a single failed enter left the
-/// flag set for the rest of the session: `top_snap` never docks again, and the
-/// backend believes the window is a panel while the frontend is in normal mode.
-struct SnapActiveGuard {
+/// Entering and restoring both move the window before the mode can be considered
+/// settled, and every call in between can fail (`?`). Without this a single
+/// failed enter left the mode set for the rest of the session, which disabled
+/// drag-to-top docking for good. This one type covers both directions: enter
+/// commits on success, restore simply never commits and lands on `Normal`.
+struct RevertMode {
+    target: WindowMode,
     armed: bool,
-    /// The value to put back on failure. Re-entering from `pill` starts with the
-    /// flag already raised, so clearing it unconditionally would hand the window
-    /// back to `top_snap` while a collapsed panel still owns it.
-    was_active: bool,
 }
 
-impl SnapActiveGuard {
-    fn raise() -> Self {
-        let was_active = crate::global_state::is_snap_active();
-        crate::global_state::set_snap_active(true);
-        SnapActiveGuard { armed: true, was_active }
+impl RevertMode {
+    fn new(target: WindowMode) -> Self {
+        RevertMode { target, armed: true }
     }
 
-    /// The enter completed: keep the flag raised until `snap_restore` clears it.
+    /// The operation completed: leave the mode where it is.
     fn commit(mut self) {
         self.armed = false;
     }
 }
 
-impl Drop for SnapActiveGuard {
+impl Drop for RevertMode {
     fn drop(&mut self) {
         if self.armed {
-            crate::global_state::set_snap_active(self.was_active);
+            window_mode::force(self.target);
         }
-    }
-}
-
-/// Clears `SNAP_ACTIVE` when `snap_restore` leaves, however it leaves.
-///
-/// The flag has to stay raised while the restore moves the window back, so it
-/// cannot be cleared up front. A failed window call used to return early with the
-/// flag still set, which disabled drag-to-top docking for the rest of the session.
-struct SnapActiveClear;
-
-impl Drop for SnapActiveClear {
-    fn drop(&mut self) {
-        crate::global_state::set_snap_active(false);
     }
 }
 
@@ -203,17 +188,20 @@ pub fn snap_reveal(app: tauri::AppHandle) -> Result<(), String> {
 pub fn snap_enter(app: tauri::AppHandle, edge: String) -> Result<(), String> {
     let window = app.get_webview_window("main").ok_or("No main window")?;
     let (wa_x, wa_y, wa_w, wa_h) = get_work_area(&window)?;
-    let edge = if ["right", "top"].contains(&edge.as_str()) { edge.as_str() } else { "right" };
+    let edge = Edge::parse(&edge);
 
-    // The window becomes a snap panel now. Raise the flag BEFORE any move below:
-    // the panel's set_size/set_position emit Moved events, and top_snap's
-    // debounced try_dock would otherwise read a panel parked at the top edge as
-    // a drag-to-dock ~250 ms later and slide the open panel off screen.
-    let snap_guard = SnapActiveGuard::raise();
-    // A stale dock (the window was dragged to the top earlier) must not keep
-    // its poll loop fighting the panel over this window. Its sliver geometry
-    // is not a user position, so skip the pre-snap save when a dock existed.
+    // A stale dock (the window was dragged to the top earlier) must not keep its
+    // poll loop fighting the panel over this window. Its sliver geometry is not a
+    // user position, so skip the pre-snap save when a dock existed. The table
+    // refuses `Docked -> Snap` for the same reason: one owner at a time.
     let was_docked = crate::services::top_snap::force_standdown();
+
+    // Claim the window before the first move: the panel's set_size/set_position
+    // emit Moved events, and top_snap's debounced try_dock would otherwise read a
+    // panel parked at the top edge as a drag-to-dock ~250 ms later and slide the
+    // open panel off screen.
+    let from = window_mode::transition(WindowMode::Snap(edge))?;
+    let revert = RevertMode::new(from);
 
     // Save current geometry before switching to snap layout (only on first entry from normal mode)
     if !was_docked {
@@ -233,7 +221,7 @@ pub fn snap_enter(app: tauri::AppHandle, edge: String) -> Result<(), String> {
         }
     }
 
-    let (px, py, pw, ph) = snap_geometry(edge, wa_x, wa_y, wa_w, wa_h);
+    let (px, py, pw, ph) = snap_geometry(edge.as_str(), wa_x, wa_y, wa_w, wa_h);
 
     // Final geometry first, reveal second: no wrong-sized frame is ever visible.
     window.set_size(tauri::LogicalSize::new(pw, ph)).map_err(|e| e.to_string())?;
@@ -272,18 +260,22 @@ pub fn snap_enter(app: tauri::AppHandle, edge: String) -> Result<(), String> {
 
     // Every fallible window call above has succeeded: the panel owns the window
     // until `snap_restore` clears the flag.
-    snap_guard.commit();
+    revert.commit();
     Ok(())
 }
 
 #[tauri::command]
 pub fn snap_collapse(app: tauri::AppHandle, edge: String) -> Result<(), String> {
     let window = app.get_webview_window("main").ok_or("No main window")?;
-    // The edge is not needed to hide the window; it stays in the signature because
-    // the frontend passes it (and a future appbar backend will use it).
-    let _ = edge;
-    // `SNAP_ACTIVE` deliberately stays set: `pill` is still snap mode, and the
-    // hidden window must not become dockable in the meantime.
+    // The mode knows which edge the panel is on; the argument is only a fallback
+    // for the case where the two have already drifted apart.
+    let edge = window_mode::mode().edge().unwrap_or_else(|| Edge::parse(&edge));
+    // Hiding the window is the point of a collapse, so a refused transition (the
+    // frontend and the backend drifted apart) must not leave a visible panel on
+    // screen: record it and keep hiding.
+    if let Err(e) = window_mode::transition(WindowMode::Pill(edge)) {
+        log::warn!("snap_collapse: {}", e);
+    }
 
     // This enter is over: cancel any watchdog still waiting to lift its alpha gate.
     SNAP_REVEAL_GEN.fetch_add(1, Ordering::SeqCst);
@@ -307,9 +299,10 @@ pub fn snap_collapse(app: tauri::AppHandle, edge: String) -> Result<(), String> 
 pub fn snap_restore(app: tauri::AppHandle) -> Result<(), String> {
     let window = app.get_webview_window("main").ok_or("No main window")?;
 
-    // Cleared on every exit path below — including a failing window call, which
-    // used to leave the flag set and disable drag-to-top docking for good.
-    let _clear = SnapActiveClear;
+    // Restoring always ends on `Normal`. The guard forces that even when a window
+    // call below fails, so a half-finished restore cannot leave the window
+    // claimed and drag-to-top docking dead for the rest of the session.
+    let _finish = RevertMode::new(WindowMode::Normal);
 
     // Read the saved geometry without taking it: a failing set_size/set_position
     // must not throw away where the user actually had the window.

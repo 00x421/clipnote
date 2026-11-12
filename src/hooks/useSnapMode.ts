@@ -29,6 +29,10 @@ export function useSnapMode({ windowPinned, setWindowPinned, dispatch }: UseSnap
   // show()/resize/alpha on a window that was already open — a visible double flash.
   const modeRef = useRef(windowMode);
   useEffect(() => { modeRef.current = windowMode; }, [windowMode]);
+  // Guards against a burst of watcher events while one transition is in flight.
+  // This is not a mode of its own: the mode only changes once the backend has
+  // answered, so a failed call cannot leave the UI ahead of the window.
+  const busyRef = useRef(false);
 
   // `snap_enter` leaves the window alpha-gated (shown but fully transparent) until
   // the webview has painted a complete frame; see the comment on the Rust command.
@@ -43,31 +47,40 @@ export function useSnapMode({ windowPinned, setWindowPinned, dispatch }: UseSnap
   }, []);
 
   const enterSnap = useCallback(async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     try {
       if (windowPinned) { setWindowPinned(false); await api.setWindowPinned(false); }
       await api.snapEnter(edge);
       dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
       revealAfterPaint();
     } catch (e) { console.error('enterSnap failed:', e); }
+    finally { busyRef.current = false; }
   }, [dispatch, windowPinned, setWindowPinned, edge, revealAfterPaint]);
 
+  // The backend owns the mode, so it is only adopted once the call returns. It
+  // used to be dispatched first: a call that then failed left the UI claiming a
+  // state the window was not in, which is how a collapsed panel ended up on
+  // screen as an invisible strip.
   const collapseToPill = useCallback(async () => {
-    if (modeRef.current !== 'snap') return;
-    modeRef.current = 'pill';
+    if (busyRef.current || modeRef.current !== 'snap') return;
+    busyRef.current = true;
     try {
-      dispatch({ type: 'SET_WINDOW_MODE', payload: 'pill' });
       await api.snapCollapse(edge);
+      dispatch({ type: 'SET_WINDOW_MODE', payload: 'pill' });
     } catch (e) { console.error('collapseToPill failed:', e); }
+    finally { busyRef.current = false; }
   }, [dispatch, edge]);
 
   const expandFromPill = useCallback(async () => {
-    if (modeRef.current !== 'pill') return;
-    modeRef.current = 'snap';
+    if (busyRef.current || modeRef.current !== 'pill') return;
+    busyRef.current = true;
     try {
-      dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
       await api.snapEnter(edge);
+      dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
       revealAfterPaint();
     } catch (e) { console.error('expandFromPill failed:', e); }
+    finally { busyRef.current = false; }
   }, [dispatch, edge, revealAfterPaint]);
 
   const exitSnap = useCallback(async () => {
