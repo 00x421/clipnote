@@ -1,3 +1,14 @@
+//! Edge watcher: opens the snap panel when the pointer is pushed against the
+//! screen edge.
+//!
+//! The trigger is *pinned to the edge and held*, not proximity. Reach for a
+//! scrollbar, close button or resize border — all of which live on the screen edge
+//! — and nothing happens, because the pointer is passing through rather than
+//! pressing against the edge. This mirrors the mature implementations: Windows'
+//! own auto-hide taskbar reveals from a hard band at the edge, and GNOME's hot
+//! corner requires sustained pressure (100 px of continued push, 1 s timeout)
+//! rather than arrival.
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tauri::Emitter;
@@ -18,24 +29,23 @@ use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 /// A single "am I running" boolean cannot express a stop-then-start pair: the old
 /// thread only re-reads the flag every 50ms, so a restart inside that window
 /// either saw it still `true` (early return — the new watcher never starts, so the
-/// panel stops responding to hover) or reset it to `true` again (the old thread
-/// survives — two watchers now emit one event per hover, so the panel expands
-/// twice). Both read as an unstable, flickering panel, and each stop/start pair can
-/// leak another thread. Every start takes a fresh number and the loop checks its
-/// own, so a restart always leaves exactly one watcher, on the current edge.
+/// panel stops responding) or reset it to `true` again (the old thread survives —
+/// two watchers emit per hover, so the panel expands twice). Every start takes a
+/// fresh number and the loop checks its own, so a restart always leaves exactly
+/// one watcher, on the current edge.
 static WATCHER_GEN: AtomicU64 = AtomicU64::new(0);
 
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
-const HOT_ZONE_PX: i32 = 20;
-/// How fast a flick must be, measured between two polls, to read as "the user is
-/// pushing past the edge" instead of "the user is aiming at something on the edge".
-///
-/// ~35 px per 50 ms poll. Precise edge aiming (scrollbar, close button, resize
-/// border) stays well under this; a deliberate fling is far above it.
-const FLICK_SPEED_PX_PER_SEC: f64 = 700.0;
-/// Polls shorter than this are clock noise, not intent.
-const MIN_SAMPLE: Duration = Duration::from_millis(8);
-const COOLDOWN: Duration = Duration::from_millis(500);
+/// The pointer must be within this many pixels of the edge to count as pressed
+/// against it. Deliberately tiny: a wide band is what made ordinary edge work
+/// trigger the panel.
+const EDGE_PIN_PX: i32 = 3;
+/// How long the press has to be held. One or two polls — enough to reject a
+/// pointer that merely crosses the edge on its way somewhere else.
+const REVEAL_DWELL: Duration = Duration::from_millis(140);
+/// After revealing, ignore further presses for a moment so the panel is not
+/// re-opened while the user is already interacting with it.
+const COOLDOWN: Duration = Duration::from_millis(400);
 const REFRESH_INTERVAL: u64 = 100; // polls (≈5s at 50ms)
 
 /// Full monitor rect + work area rect
@@ -64,38 +74,19 @@ fn get_monitor_rects(hwnd: HWND) -> Option<MonitorRects> {
     }
 }
 
-/// Whether the cursor sits in the edge's hot zone.
+/// Whether the cursor is pressed against `edge`.
 ///
-/// This is only half the trigger — `is_flick` decides intent. The bottom edge
-/// measures against the full monitor rather than the work area, so the pointer has
-/// to travel past the taskbar.
-/// Whether this sample is a deliberate push past `edge`.
-///
-/// Position alone is a poor trigger: maximised windows keep their close button,
-/// scrollbar and resize border on the screen edge, so a hot zone that fires on
-/// proximity interrupts ordinary work. Requiring a fast movement *toward* the edge
-/// keeps slow, precise edge aiming inert while a fling still opens the panel.
+/// The right edge measures against the work area so a taskbar docked on the right
+/// keeps its buttons usable; top and bottom measure against the full monitor, so
+/// the pointer has to travel past the taskbar to reach the bottom band.
 #[cfg(target_os = "windows")]
-fn is_flick(prev: POINT, cur: POINT, elapsed: Duration, edge: &str) -> bool {
-    if elapsed < MIN_SAMPLE {
-        return false;
-    }
-    let secs = elapsed.as_secs_f64();
-    let dx = (cur.x - prev.x) as f64 / secs;
-    let dy = (cur.y - prev.y) as f64 / secs;
+fn cursor_pinned_to_edge(cursor: POINT, rects: &MonitorRects, edge: &str) -> bool {
     match edge {
-        "right" => dx >= FLICK_SPEED_PX_PER_SEC,
-        "bottom" => dy >= FLICK_SPEED_PX_PER_SEC,
-        "top" => -dy >= FLICK_SPEED_PX_PER_SEC,
-        _ => false,
-    }
-}
-#[cfg(target_os = "windows")]
-fn cursor_in_hot_zone(cursor: POINT, rects: &MonitorRects, edge: &str) -> bool {
-    match edge {
-        "right" => cursor.x >= rects.work.right - HOT_ZONE_PX && cursor.x <= rects.work.right,
-        "bottom" => cursor.y >= rects.monitor.bottom - 4 && cursor.y <= rects.monitor.bottom,
-        "top" => cursor.y >= rects.monitor.top && cursor.y <= rects.monitor.top + HOT_ZONE_PX,
+        "right" => cursor.x >= rects.work.right - EDGE_PIN_PX && cursor.x <= rects.work.right,
+        "bottom" => {
+            cursor.y >= rects.monitor.bottom - EDGE_PIN_PX && cursor.y <= rects.monitor.bottom
+        }
+        "top" => cursor.y >= rects.monitor.top && cursor.y <= rects.monitor.top + EDGE_PIN_PX,
         _ => false,
     }
 }
@@ -113,8 +104,7 @@ pub fn start_edge_watcher(app: tauri::AppHandle, edge: String) {
 
     std::thread::spawn(move || {
         let mut last_emit = Instant::now() - COOLDOWN;
-        // Previous poll, for the flick speed.
-        let mut prev_cursor: Option<(POINT, Instant)> = None;
+        let mut pinned_since: Option<Instant> = None;
         let mut poll_count: u64 = 0;
 
         let window = match app.get_webview_window("main") {
@@ -147,23 +137,26 @@ pub fn start_edge_watcher(app: tauri::AppHandle, edge: String) {
                 continue;
             }
 
-            let in_zone = cursor_in_hot_zone(cursor, &rects, &edge);
-            let flicked = match prev_cursor {
-                Some((prev, sampled_at)) => is_flick(prev, cursor, now - sampled_at, &edge),
-                None => false,
-            };
-            prev_cursor = Some((cursor, now));
-
-            // Position alone does not open the panel: the edge is where maximised
-            // windows keep their scrollbar, close button and resize border, so a
-            // proximity trigger fights the user. Only a deliberate flick does it.
-            if in_zone && flicked && last_emit.elapsed() >= COOLDOWN {
-                log::debug!(
-                    "snap edge flick: edge={} cursor=({}, {}) gen={}",
-                    edge, cursor.x, cursor.y, my_gen
-                );
-                let _ = app.emit("snap-edge-hover", ());
-                last_emit = now;
+            if cursor_pinned_to_edge(cursor, &rects, &edge) {
+                let since = *pinned_since.get_or_insert(now);
+                if now.duration_since(since) >= REVEAL_DWELL
+                    && last_emit.elapsed() >= COOLDOWN
+                {
+                    log::debug!(
+                        "snap edge press: edge={} cursor=({}, {}) held={}ms gen={}",
+                        edge,
+                        cursor.x,
+                        cursor.y,
+                        now.duration_since(since).as_millis(),
+                        my_gen
+                    );
+                    let _ = app.emit("snap-edge-hover", ());
+                    last_emit = now;
+                    pinned_since = None;
+                }
+            } else {
+                // Leaving the edge disarms: the next reveal needs a fresh press.
+                pinned_since = None;
             }
         }
     });
@@ -189,95 +182,30 @@ mod tests {
         }
     }
 
-    /// The watcher seeds its edge state from these bounds on start, so a wrong
-    /// zone here means either a panel that never opens or one that bounces back.
     #[test]
-    fn right_zone_is_the_innermost_hot_zone() {
+    fn right_edge_requires_the_last_few_pixels() {
         let r = rects(1040);
-        assert!(cursor_in_hot_zone(POINT { x: 1919, y: 500 }, &r, "right"));
-        assert!(cursor_in_hot_zone(POINT { x: 1920 - HOT_ZONE_PX, y: 500 }, &r, "right"));
-        assert!(!cursor_in_hot_zone(POINT { x: 1920 - HOT_ZONE_PX - 1, y: 500 }, &r, "right"));
+        assert!(cursor_pinned_to_edge(POINT { x: 1920, y: 500 }, &r, "right"));
+        assert!(cursor_pinned_to_edge(POINT { x: 1920 - EDGE_PIN_PX, y: 500 }, &r, "right"));
+        // One pixel further in is "near the edge", not "pressed against it".
+        assert!(!cursor_pinned_to_edge(POINT { x: 1920 - EDGE_PIN_PX - 1, y: 500 }, &r, "right"));
     }
 
     #[test]
-    fn bottom_zone_requires_flicking_past_the_taskbar() {
-        // Deliberately measured against the full monitor, not the work area: the
-        // taskbar occupies the gap, so an ordinary cursor near the bottom must
-        // not trigger the panel.
+    fn bottom_edge_is_measured_past_the_taskbar() {
+        // The taskbar occupies 1040..1080 here, so a cursor at the work area bottom
+        // is over the taskbar itself and must not count.
         let r = rects(1040);
-        assert!(cursor_in_hot_zone(POINT { x: 500, y: 1079 }, &r, "bottom"));
-        assert!(!cursor_in_hot_zone(POINT { x: 500, y: 1040 }, &r, "bottom"));
+        assert!(cursor_pinned_to_edge(POINT { x: 500, y: 1080 }, &r, "bottom"));
+        assert!(!cursor_pinned_to_edge(POINT { x: 500, y: 1040 }, &r, "bottom"));
     }
 
     #[test]
-    fn top_zone_and_unknown_edge() {
+    fn top_edge_and_unknown_edge() {
         let r = rects(1040);
-        assert!(cursor_in_hot_zone(POINT { x: 500, y: 0 }, &r, "top"));
-        assert!(cursor_in_hot_zone(POINT { x: 500, y: HOT_ZONE_PX }, &r, "top"));
-        assert!(!cursor_in_hot_zone(POINT { x: 500, y: HOT_ZONE_PX + 1 }, &r, "top"));
-        assert!(!cursor_in_hot_zone(POINT { x: 1919, y: 500 }, &r, "nonsense"));
-    }
-
-    #[test]
-    fn slow_edge_aiming_is_not_a_flick() {
-        // 10 px in 50 ms = 200 px/s: reaching for a scrollbar or a close button that
-        // happens to sit on the edge.
-        assert!(!is_flick(
-            POINT { x: 1900, y: 500 },
-            POINT { x: 1910, y: 500 },
-            Duration::from_millis(50),
-            "right"
-        ));
-    }
-
-    #[test]
-    fn deliberate_push_counts_as_a_flick() {
-        // 40 px in 50 ms = 800 px/s.
-        assert!(is_flick(
-            POINT { x: 1860, y: 500 },
-            POINT { x: 1900, y: 500 },
-            Duration::from_millis(50),
-            "right"
-        ));
-    }
-
-    #[test]
-    fn flick_must_move_toward_its_own_edge() {
-        // Fast, but away from the right edge.
-        assert!(!is_flick(
-            POINT { x: 1900, y: 500 },
-            POINT { x: 1860, y: 500 },
-            Duration::from_millis(50),
-            "right"
-        ));
-        assert!(is_flick(
-            POINT { x: 500, y: 40 },
-            POINT { x: 500, y: 0 },
-            Duration::from_millis(50),
-            "top"
-        ));
-        assert!(is_flick(
-            POINT { x: 500, y: 1040 },
-            POINT { x: 500, y: 1080 },
-            Duration::from_millis(50),
-            "bottom"
-        ));
-        assert!(!is_flick(
-            POINT { x: 500, y: 1040 },
-            POINT { x: 500, y: 1080 },
-            Duration::from_millis(50),
-            "nonsense"
-        ));
-    }
-
-    #[test]
-    fn tiny_sample_is_clock_noise() {
-        // A 1 ms gap would divide a few pixels into an enormous speed.
-        assert!(!is_flick(
-            POINT { x: 1900, y: 500 },
-            POINT { x: 1999, y: 500 },
-            Duration::from_millis(1),
-            "right"
-        ));
+        assert!(cursor_pinned_to_edge(POINT { x: 500, y: 0 }, &r, "top"));
+        assert!(cursor_pinned_to_edge(POINT { x: 500, y: EDGE_PIN_PX }, &r, "top"));
+        assert!(!cursor_pinned_to_edge(POINT { x: 500, y: EDGE_PIN_PX + 1 }, &r, "top"));
+        assert!(!cursor_pinned_to_edge(POINT { x: 1919, y: 500 }, &r, "nonsense"));
     }
 }
