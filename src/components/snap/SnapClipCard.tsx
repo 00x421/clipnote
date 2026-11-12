@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo, memo } from 'react';
-import { Pin, Code2, ExternalLink, Eye, EyeOff, ClipboardCopy, Trash2, Link } from 'lucide-react';
+import { Pin, Code2, ExternalLink, Eye, EyeOff, ClipboardCopy, Trash2, Link, Maximize2, Minimize2 } from 'lucide-react';
 import type { ClipboardEntry } from '../../types';
 import { useImageSrc } from '../../hooks/useImageCache';
 import AppIcon from '../AppIcon';
@@ -48,7 +48,7 @@ export const SnapClipCard = memo(function SnapClipCard({
   const [showUrlPreview, setShowUrlPreview] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
-  const [imgPreview, setImgPreview] = useState(false);
+  const [imgExpanded, setImgExpanded] = useState(false);
 
   const maskedText = formatSensitivePreview(item.preview || item.content, item.content_type);
   const realText = item.preview || item.content;
@@ -79,14 +79,15 @@ export const SnapClipCard = memo(function SnapClipCard({
 
   const renderContent = () => {
     if (isImage && !(shouldMask && !revealed) && !imgFailed) {
+      // Expanded shows the whole image (contain, height follows the picture);
+      // collapsed is the fixed-height thumbnail. Toggled from the card's meta
+      // actions — hovering used to do it, but the overlay it used was
+      // `position: fixed` inside a card that translates on hover, and
+      // `transform` creates a containing block, so the "fullscreen" mask
+      // collapsed into a frame drawn around the card.
       return (
-        <div className="snap-card-image" onMouseEnter={() => setImgPreview(true)}>
+        <div className={`snap-card-image${imgExpanded ? ' expanded' : ''}`}>
           <img src={imageSrc} alt="" onError={() => setImgFailed(true)} />
-          {imgPreview && (
-            <div className="snap-card-image-preview" onClick={e => { e.stopPropagation(); setImgPreview(false); }} onMouseLeave={() => setImgPreview(false)}>
-              <img src={imageSrc} alt="" />
-            </div>
-          )}
         </div>
       );
     }
@@ -133,7 +134,7 @@ export const SnapClipCard = memo(function SnapClipCard({
                 onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }} />
             )}
             <div className="snap-url-info">
-              <span className="snap-url-title">{urlTitle}</span>
+              <span className="snap-url-title" title={urlTitle}>{urlTitle}</span>
             </div>
           </div>
           {showUrlPreview && !(shouldMask && !revealed) && (
@@ -182,6 +183,15 @@ export const SnapClipCard = memo(function SnapClipCard({
           <span className="snap-card-source">{(item.source_app || '未知').substring(0, 20)}</span>
         </div>
         <div className="snap-card-actions">
+          {isImage && !imgFailed && !(shouldMask && !revealed) && (
+            <button
+              className={`snap-card-btn${imgExpanded ? ' active' : ''}`}
+              title={imgExpanded ? '收起图片' : '展开完整图片'}
+              onClick={e => { e.stopPropagation(); setImgExpanded(v => !v); }}
+            >
+              {imgExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+            </button>
+          )}
           <button className="snap-card-btn" title="打开" onClick={e => { e.stopPropagation(); handleOpen(); }}>
             <ExternalLink size={13} />
           </button>

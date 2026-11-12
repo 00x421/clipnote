@@ -97,7 +97,6 @@ export function GeneralGroup({ settings, onUpdateSetting, onEnterSnap }: General
         <div style={{ display: 'flex', gap: 6 }}>
           {[
             { key: 'right', label: '右侧' },
-            { key: 'bottom', label: '底部' },
             { key: 'top', label: '顶部' },
           ].map(opt => (
             <button key={opt.key}

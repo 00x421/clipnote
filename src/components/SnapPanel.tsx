@@ -1,4 +1,5 @@
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
+import * as api from '../hooks/useApi';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { Pin, X, Search, Inbox, ChevronsDown, ChevronsUp } from 'lucide-react';
 import type { ClipboardEntry } from '../types';
@@ -15,25 +16,70 @@ interface SnapPanelProps {
   onCollapse: () => void;
   onExitSnap: () => void;
   collapsed: boolean;
-  edge: 'right' | 'bottom' | 'top';
+  edge: 'right' | 'top';
 }
 
 export default function SnapPanel({
   items, onCopy, onPaste, onTogglePin, onDelete,
   onCollapse, onExitSnap, collapsed, edge,
 }: SnapPanelProps) {
-  const isHorizontal = edge === 'bottom' || edge === 'top';
+  // Only the top edge is a horizontal strip now: the bottom edge was dropped
+  // because it shares the taskbar, which makes it awkward to press against.
+  const isHorizontal = edge === 'top';
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState('all');
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [snapPinned, setSnapPinned] = useState(false);
+  const [searchResults, setSearchResults] = useState<ClipboardEntry[] | null>(null);
+  const [isSearching, setIsSearching] = useState(false);
+  const searchSeqRef = useRef(0);
   const [focusedIndex, setFocusedIndex] = useState(-1);
   const [showMore, setShowMore] = useState(false);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const horizontalListRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
 
+  // Full-history search: the panel only holds the first page of history, so a
+  // client-side filter could never find older entries. Debounce + sequence
+  // guard mirror useSearch; results are never paginated further (cap 200).
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q) {
+      searchSeqRef.current++;
+      setSearchResults(null);
+      setIsSearching(false);
+      return;
+    }
+    const seq = ++searchSeqRef.current;
+    const timer = setTimeout(async () => {
+      setIsSearching(true);
+      try {
+        // 'text' also covers 'other', but the backend filter is an exact
+        // content_type match: passing 'text' here dropped every 'other' row from
+        // the results, so a search emptied the chip that showed them a moment
+        // before. Leave the type off and let the local filter below extend it.
+        const type = activeFilter === 'all' || activeFilter === 'text' ? undefined : activeFilter;
+        const data = await api.searchHistory(q, 200, type);
+        if (seq === searchSeqRef.current) setSearchResults(data);
+      } catch (e) {
+        console.error('Snap search failed', e);
+        // Do not leave the previous query's rows on screen: they look like the
+        // result of what the user just typed.
+        if (seq === searchSeqRef.current) setSearchResults([]);
+      } finally {
+        if (seq === searchSeqRef.current) setIsSearching(false);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery, activeFilter]);
   const filteredItems = useMemo(() => {
+    // Server-side results are already filtered by query and content type; only
+    // the 'text' chip needs its local extension ('other' counts as text here).
+    if (searchResults) {
+      return activeFilter === 'text'
+        ? searchResults.filter(i => i.content_type === 'text' || i.content_type === 'other')
+        : searchResults;
+    }
     let result = items;
     if (activeFilter !== 'all') {
       result = result.filter(i => {
@@ -50,10 +96,24 @@ export default function SnapPanel({
       );
     }
     return result;
-  }, [items, activeFilter, searchQuery]);
+  }, [items, activeFilter, searchQuery, searchResults]);
 
   const pinnedItems = useMemo(() => filteredItems.filter(i => i.is_pinned), [filteredItems]);
   const recentItems = useMemo(() => filteredItems.filter(i => !i.is_pinned), [filteredItems]);
+
+  // While a search is active the list is `searchResults`, which does not follow
+  // `items`. Without patching it here, a deleted card stayed on screen and a
+  // pinned one kept its old icon and group — pressing Delete again then targeted
+  // an id the backend no longer had and raised an error toast.
+  const handleDelete = useCallback((id: number) => {
+    onDelete(id);
+    setSearchResults(prev => prev && prev.filter(i => i.id !== id));
+  }, [onDelete]);
+
+  const handleTogglePin = useCallback((id: number, pinned: boolean) => {
+    onTogglePin(id, pinned);
+    setSearchResults(prev => prev && prev.map(i => (i.id === id ? { ...i, is_pinned: pinned } : i)));
+  }, [onTogglePin]);
 
   const handleMouseLeave = useCallback(() => {
     if (snapPinned) return;
@@ -108,6 +168,18 @@ export default function SnapPanel({
       }
 
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      // Alt+1~9: paste the Nth pinned entry of the current view — the same
+      // contract as the main window, so the panel is usable without the mouse.
+      if (e.altKey && !e.ctrlKey && !e.shiftKey) {
+        const num = parseInt(e.key, 10);
+        if (num >= 1 && num <= 9) {
+          e.preventDefault();
+          const target = filteredItems.filter(i => i.is_pinned)[num - 1];
+          if (target) onPaste(target.id, snapPinned);
+          return;
+        }
+      }
+
 
       switch (e.key) {
         case nextKey: {
@@ -150,7 +222,7 @@ export default function SnapPanel({
         case 'Delete': {
           e.preventDefault();
           if (focusedIndex >= 0 && focusedIndex < filteredItems.length) {
-            onDelete(filteredItems[focusedIndex].id);
+            handleDelete(filteredItems[focusedIndex].id);
             const nextIdx = Math.min(focusedIndex, filteredItems.length - 2);
             setFocusedIndex(nextIdx >= 0 ? nextIdx : -1);
           }
@@ -226,6 +298,24 @@ export default function SnapPanel({
     </>
   );
 
+  // Horizontal panels share the vertical panel's pinned/recent split: pinned
+  // entries never reorder with recency, so mixing them into one strip hid them.
+  const renderHorizontalCard = (item: ClipboardEntry) => (
+    <SnapClipCard
+      key={item.id}
+      item={item}
+      selected={selectedId === item.id}
+      focused={focusedItemId === item.id}
+      panelPinned={snapPinned}
+      onSelect={setSelectedId}
+      onCopy={onCopy}
+      onPaste={onPaste}
+      onTogglePin={handleTogglePin}
+      onDelete={handleDelete}
+      horizontal
+    />
+  );
+
   if (isHorizontal) {
     return (
       <div
@@ -237,7 +327,7 @@ export default function SnapPanel({
         <div className="snap-h-toolbar">
           <div className="snap-title-group">
             <span className="snap-title">ClipNote</span>
-            <span className="snap-title-count">{filteredItems.length}</span>
+            <span className="snap-title-count">{isSearching ? '…' : filteredItems.length}</span>
           </div>
           <div className="snap-h-search">
             <Search size={12} className="snap-h-search-icon" />
@@ -274,21 +364,11 @@ export default function SnapPanel({
             </div>
           ) : (
             <div className="snap-h-list" ref={horizontalListRef}>
-              {filteredItems.map(item => (
-                <SnapClipCard
-                  key={item.id}
-                  item={item}
-                  selected={selectedId === item.id}
-                  focused={focusedItemId === item.id}
-                  panelPinned={snapPinned}
-                  onSelect={setSelectedId}
-                  onCopy={onCopy}
-                  onPaste={onPaste}
-                  onTogglePin={onTogglePin}
-                  onDelete={onDelete}
-                  horizontal
-                />
-              ))}
+              {pinnedItems.map(renderHorizontalCard)}
+              {pinnedItems.length > 0 && recentItems.length > 0 && (
+                <div className="snap-h-divider" aria-hidden />
+              )}
+              {recentItems.map(renderHorizontalCard)}
             </div>
           )}
         </div>
@@ -306,7 +386,7 @@ export default function SnapPanel({
       <div className="snap-header">
         <div className="snap-title-group">
           <span className="snap-title">ClipNote</span>
-          <span className="snap-title-count">{filteredItems.length}</span>
+          <span className="snap-title-count">{isSearching ? '…' : filteredItems.length}</span>
         </div>
         <div className="snap-controls">
           <button
@@ -377,8 +457,8 @@ export default function SnapPanel({
                   onSelect={setSelectedId}
                   onCopy={onCopy}
                   onPaste={onPaste}
-                  onTogglePin={onTogglePin}
-                  onDelete={onDelete}
+                  onTogglePin={handleTogglePin}
+                  onDelete={handleDelete}
                 />
               );
             }}

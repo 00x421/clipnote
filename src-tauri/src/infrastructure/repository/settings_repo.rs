@@ -129,7 +129,17 @@ impl SettingsRepo {
                 "privacy_suffix_visible" => settings.privacy_suffix_visible = value.parse().unwrap_or(3),
                 "sequential_mode" => settings.sequential_mode = value == "true",
                 "clipboard_monitoring" => settings.clipboard_monitoring = value == "true",
-                "snap_edge" => settings.snap_edge = value,
+                // The bottom edge was removed: it shares the taskbar, which makes
+                // it hard to press against. Normalise on read so an install that
+                // still stores "bottom" falls back instead of rendering a panel
+                // at an edge no geometry branch handles any more.
+                "snap_edge" => {
+                    settings.snap_edge = if ["right", "top"].contains(&value.as_str()) {
+                        value
+                    } else {
+                        "right".to_string()
+                    }
+                }
                 "background_image" => settings.background_image = value,
                 "background_opacity" => settings.background_opacity = value.parse().unwrap_or(100),
                 "webdav_url" => settings.webdav_url = value,
@@ -280,8 +290,8 @@ fn validate_setting(key: &str, value: &str) -> Result<(), String> {
                 }
             }
         }
-        "snap_edge" if !["right", "bottom", "top"].contains(&value) => {
-            return Err("snap_edge must be right, bottom, or top".into());
+        "snap_edge" if !["right", "top"].contains(&value) => {
+            return Err("snap_edge must be right or top".into());
         }
         "background_opacity" => {
             let v: i32 = value.parse().map_err(|_| "background_opacity must be a number")?;
@@ -418,7 +428,8 @@ mod tests {
     #[test]
     fn validate_snap_edge() {
         assert!(validate_setting("snap_edge", "right").is_ok());
-        assert!(validate_setting("snap_edge", "bottom").is_ok());
+        // The bottom edge was removed — it shares the taskbar.
+        assert!(validate_setting("snap_edge", "bottom").is_err());
         assert!(validate_setting("snap_edge", "top").is_ok());
         assert!(validate_setting("snap_edge", "left").is_err());
     }
