@@ -1,0 +1,39 @@
+# Dependency updates.
+#
+# Weekly rather than daily: this project pins Tauri 2 plugins that move together,
+# and a stream of single-crate bumps is noise. Grouped dev dependencies keep the
+# PR count low enough to actually review.
+#
+# Note: Dependabot only runs on public repositories (or private ones with GitHub
+# Advanced Security). Config is inert until the repo is made public.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      dev-dependencies:
+        dependency-type: "development"
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "cargo"
+    directory: "/src-tauri"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      # Tauri's crates are version-locked to each other; bumping one alone
+      # usually fails to build.
+      tauri:
+        patterns:
+          - "tauri*"
+          - "wry"
+          - "tao"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
