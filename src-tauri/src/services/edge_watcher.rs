@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tauri::Emitter;
 
@@ -13,7 +13,17 @@ use windows::Win32::Graphics::Gdi::{
 #[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
-static WATCHER_RUNNING: AtomicBool = AtomicBool::new(false);
+/// Generation driving the watcher's lifecycle.
+///
+/// A single "am I running" boolean cannot express a stop-then-start pair: the old
+/// thread only re-reads the flag every 50ms, so a restart inside that window
+/// either saw it still `true` (early return — the new watcher never starts, so the
+/// panel stops responding to hover) or reset it to `true` again (the old thread
+/// survives — two watchers now emit one event per hover, so the panel expands
+/// twice). Both read as an unstable, flickering panel, and each stop/start pair can
+/// leak another thread. Every start takes a fresh number and the loop checks its
+/// own, so a restart always leaves exactly one watcher, on the current edge.
+static WATCHER_GEN: AtomicU64 = AtomicU64::new(0);
 
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const HOT_ZONE_PX: i32 = 20;
@@ -61,10 +71,8 @@ fn cursor_in_hot_zone(cursor: POINT, rects: &MonitorRects, edge: &str) -> bool {
 
 #[cfg(target_os = "windows")]
 pub fn start_edge_watcher(app: tauri::AppHandle, edge: String) {
-    if WATCHER_RUNNING.load(Ordering::SeqCst) {
-        return;
-    }
-    WATCHER_RUNNING.store(true, Ordering::SeqCst);
+    // Retire any watcher still running, then own the new generation.
+    let my_gen = WATCHER_GEN.fetch_add(1, Ordering::SeqCst) + 1;
 
     let edge = if ["right", "bottom", "top"].contains(&edge.as_str()) {
         edge
@@ -79,26 +87,16 @@ pub fn start_edge_watcher(app: tauri::AppHandle, edge: String) {
 
         let window = match app.get_webview_window("main") {
             Some(w) => w,
-            None => {
-                WATCHER_RUNNING.store(false, Ordering::SeqCst);
-                return;
-            }
+            None => return,
         };
-
         let hwnd = match window.hwnd() {
             Ok(h) => HWND(h.0),
-            Err(_) => {
-                WATCHER_RUNNING.store(false, Ordering::SeqCst);
-                return;
-            }
+            Err(_) => return,
         };
 
         let mut rects = match get_monitor_rects(hwnd) {
             Some(r) => r,
-            None => {
-                WATCHER_RUNNING.store(false, Ordering::SeqCst);
-                return;
-            }
+            None => return,
         };
 
         // Seed the edge state from where the cursor already is. Otherwise a
@@ -110,7 +108,7 @@ pub fn start_edge_watcher(app: tauri::AppHandle, edge: String) {
             last_emit = Instant::now();
         }
 
-        while WATCHER_RUNNING.load(Ordering::SeqCst) {
+        while WATCHER_GEN.load(Ordering::SeqCst) == my_gen {
             std::thread::sleep(POLL_INTERVAL);
 
             poll_count += 1;
@@ -128,6 +126,10 @@ pub fn start_edge_watcher(app: tauri::AppHandle, edge: String) {
             let in_zone = cursor_in_hot_zone(cursor, &rects, &edge);
 
             if in_zone && !was_in_zone && last_emit.elapsed() >= COOLDOWN {
+                log::debug!(
+                    "snap edge hover: edge={} cursor=({}, {}) gen={}",
+                    edge, cursor.x, cursor.y, my_gen
+                );
                 let _ = app.emit("snap-edge-hover", ());
                 last_emit = Instant::now();
             }
@@ -141,7 +143,9 @@ pub fn start_edge_watcher(app: tauri::AppHandle, edge: String) {
 pub fn start_edge_watcher(_app: tauri::AppHandle, _edge: String) {}
 
 pub fn stop_edge_watcher() {
-    WATCHER_RUNNING.store(false, Ordering::SeqCst);
+    // Bump rather than clear: a watcher that has not observed the change yet still
+    // exits on its next poll, and a watcher started after this call is untouched.
+    WATCHER_GEN.fetch_add(1, Ordering::SeqCst);
 }
 
 #[cfg(all(test, target_os = "windows"))]
