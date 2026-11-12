@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { useSnapShortcut } from './useSnapShortcut';
 import { useAppState } from '../store/AppContext';
@@ -24,6 +24,12 @@ export function useSnapMode({ windowPinned, setWindowPinned, dispatch }: UseSnap
   const windowMode = state.windowMode;
   const edge = state.settings.snap_edge;
 
+  // The edge watcher emits asynchronously, and its thread only exits a poll later,
+  // so an event can land after the panel already expanded. Re-entering snap re-ran
+  // show()/resize/alpha on a window that was already open — a visible double flash.
+  const modeRef = useRef(windowMode);
+  useEffect(() => { modeRef.current = windowMode; }, [windowMode]);
+
   const enterSnap = useCallback(async () => {
     try {
       if (windowPinned) { setWindowPinned(false); await api.setWindowPinned(false); }
@@ -33,6 +39,8 @@ export function useSnapMode({ windowPinned, setWindowPinned, dispatch }: UseSnap
   }, [dispatch, windowPinned, setWindowPinned, edge]);
 
   const collapseToPill = useCallback(async () => {
+    if (modeRef.current !== 'snap') return;
+    modeRef.current = 'pill';
     try {
       dispatch({ type: 'SET_WINDOW_MODE', payload: 'pill' });
       await api.snapCollapse(edge);
@@ -40,6 +48,8 @@ export function useSnapMode({ windowPinned, setWindowPinned, dispatch }: UseSnap
   }, [dispatch, edge]);
 
   const expandFromPill = useCallback(async () => {
+    if (modeRef.current !== 'pill') return;
+    modeRef.current = 'snap';
     try {
       dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
       await api.snapEnter(edge);
