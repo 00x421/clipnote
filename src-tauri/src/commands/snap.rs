@@ -143,7 +143,8 @@ pub fn snap_enter(app: tauri::AppHandle, edge: String) -> Result<(), String> {
 
     let (px, py, pw, ph) = snap_geometry(edge, wa_x, wa_y, wa_w, wa_h);
 
-    let _ = window.show();
+    // Geometry and style first, reveal last: showing the window before it is
+    // resized makes it flash through a wrong-sized frame on every expand.
     window.set_size(tauri::LogicalSize::new(pw, ph)).map_err(|e| e.to_string())?;
     window.set_position(tauri::LogicalPosition::new(px, py)).map_err(|e| e.to_string())?;
     window.set_always_on_top(true).map_err(|e| e.to_string())?;
@@ -154,9 +155,11 @@ pub fn snap_enter(app: tauri::AppHandle, edge: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     if let Ok(hwnd) = window.hwnd() {
         set_no_activate(HWND(hwnd.0), false);
-        set_window_alpha(HWND(hwnd.0), 255);
         set_click_through(HWND(hwnd.0), false);
+        set_window_alpha(HWND(hwnd.0), 255);
     }
+
+    let _ = window.show();
 
     Ok(())
 }
@@ -169,7 +172,14 @@ pub fn snap_collapse(app: tauri::AppHandle, edge: String) -> Result<(), String> 
 
     let (px, py, pw, ph) = pill_geometry(edge, wa_x, wa_y, wa_w, wa_h);
 
-    let _ = window.show();
+    // Fade out before shrinking: otherwise the panel visibly squeezes down into a
+    // 2px sliver, which is the flash users see when the pointer sits near the edge.
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = window.hwnd() {
+        set_window_alpha(HWND(hwnd.0), 0);
+        set_click_through(HWND(hwnd.0), true);
+    }
+
     window.set_size(tauri::LogicalSize::new(pw, ph)).map_err(|e| e.to_string())?;
     window.set_position(tauri::LogicalPosition::new(px, py)).map_err(|e| e.to_string())?;
     window.set_focusable(false).map_err(|e| e.to_string())?;
@@ -177,9 +187,9 @@ pub fn snap_collapse(app: tauri::AppHandle, edge: String) -> Result<(), String> 
     #[cfg(target_os = "windows")]
     if let Ok(hwnd) = window.hwnd() {
         set_no_activate(HWND(hwnd.0), true);
-        set_window_alpha(HWND(hwnd.0), 0);
-        set_click_through(HWND(hwnd.0), true);
     }
+
+    let _ = window.show();
 
     Ok(())
 }
