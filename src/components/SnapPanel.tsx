@@ -171,16 +171,22 @@ export default function SnapPanel({
 
   useEffect(() => { setFocusedIndex(-1); }, [activeFilter, searchQuery]);
 
-  // Replay the slide-in whenever the panel becomes visible. The window is already at
-  // its final geometry (see `snap_enter`), so the motion happens inside it: a moving
-  // window is throttled by Chromium while hidden and shows an unpainted frame first.
+  // Fade, never slide. The panel fills the window exactly, so moving it inside the
+  // window exposes a strip of unpainted window on the trailing side — that strip is
+  // see-through and still hit-tests. Opacity keeps the geometry fixed, so the surface
+  // and the cards appear as one object and no empty frame is ever on screen.
   useEffect(() => {
     if (collapsed) return;
     const el = panelRef.current;
     if (!el) return;
-    el.classList.remove('slide-in');
-    void el.offsetWidth; // reflow, so the animation restarts on every reveal
-    el.classList.add('slide-in');
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    // `backwards` holds the first keyframe until the animation starts, so even the
+    // very first frame is not opaque.
+    const anim = el.animate(
+      [{ opacity: 0 }, { opacity: 1 }],
+      { duration: 120, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'backwards' },
+    );
+    return () => anim.cancel();
   }, [collapsed]);
 
   useEffect(() => {
