@@ -112,6 +112,7 @@
 [data-style="mica"].dark {
   --surface: rgba(32,32,32,0.96);
   --g-panel: rgba(32,32,32, calc(0.92 * var(--surface-opacity-scale, 1)));
+  --g-snap-panel: var(--g-panel);
   --g-highlight: rgba(255,255,255,0.015);
   --border: rgba(255,255,255,0.04); --border-s: rgba(255,255,255,0.07);
   --code-bg: rgba(0,0,0,0.3); --code-header-bg: rgba(0,0,0,0.2);
@@ -165,6 +166,7 @@
 [data-style="acrylic"].dark {
   --surface: rgba(28,28,40,0.48);
   --g-panel: rgba(28,28,40, calc(0.40 * var(--surface-opacity-scale, 1)));
+  --g-snap-panel: rgba(28, 28, 40, calc(min(1, 0.40 * var(--surface-opacity-scale, 1) + 0.42)));
   --g-highlight: rgba(255,255,255,0.08);
   --border: rgba(255,255,255,0.14); --border-s: rgba(255,255,255,0.22);
   --code-bg: rgba(0,0,0,0.40); --code-header-bg: rgba(0,0,0,0.30);
@@ -227,6 +229,7 @@
 [data-style="mica"]:not(.dark) {
   --surface: rgba(255,255,255,0.96);
   --g-panel: rgba(255,255,255, calc(0.95 * var(--surface-opacity-scale, 1)));
+  --g-snap-panel: var(--g-panel);
   --g-highlight: rgba(255,255,255,0.6);
   --border: rgba(0,0,0,0.04); --border-s: rgba(0,0,0,0.06);
   --code-bg: rgba(255,255,255,0.80); --code-header-bg: rgba(255,255,255,0.65);
@@ -280,6 +283,11 @@
 [data-style="acrylic"]:not(.dark) {
   --surface: rgba(255,255,255,0.48);
   --g-panel: rgba(255,255,255, calc(0.42 * var(--surface-opacity-scale, 1)));
+  /* The snap panel is a strip pinned to the desktop edge, with nothing behind it
+     to provide contrast: acrylic's 42% panel over 40% cards let wallpaper and
+     desktop icons read straight through the cards. Give it its own floor while
+     keeping the slider meaningful (50% → 84%, 100% → opaque). */
+  --g-snap-panel: rgba(255, 255, 255, calc(min(1, 0.42 * var(--surface-opacity-scale, 1) + 0.42)));
   --g-highlight: rgba(255,255,255,0.75);
   --border: rgba(0,0,0,0.10); --border-s: rgba(0,0,0,0.16);
   --code-bg: rgba(255,255,255,0.60); --code-header-bg: rgba(255,255,255,0.45);
@@ -433,7 +441,7 @@
 
 /* ── Snap Mode ── */
 [data-style="mica"] .snap-panel, [data-style="acrylic"] .snap-panel {
-  background: var(--g-panel);
+  background: var(--g-snap-panel);
   border-color: var(--g-panel-border);
   box-shadow: var(--g-panel-shadow);
 }
