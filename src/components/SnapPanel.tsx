@@ -31,6 +31,7 @@ export default function SnapPanel({
   const [showMore, setShowMore] = useState(false);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const horizontalListRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
 
   const filteredItems = useMemo(() => {
     let result = items;
@@ -170,6 +171,18 @@ export default function SnapPanel({
 
   useEffect(() => { setFocusedIndex(-1); }, [activeFilter, searchQuery]);
 
+  // Replay the slide-in whenever the panel becomes visible. The window is already at
+  // its final geometry (see `snap_enter`), so the motion happens inside it: a moving
+  // window is throttled by Chromium while hidden and shows an unpainted frame first.
+  useEffect(() => {
+    if (collapsed) return;
+    const el = panelRef.current;
+    if (!el) return;
+    el.classList.remove('slide-in');
+    void el.offsetWidth; // reflow, so the animation restarts on every reveal
+    el.classList.add('slide-in');
+  }, [collapsed]);
+
   useEffect(() => {
     if (!isHorizontal) return;
     const el = horizontalListRef.current;
@@ -210,6 +223,7 @@ export default function SnapPanel({
   if (isHorizontal) {
     return (
       <div
+        ref={panelRef}
         className={`snap-panel snap-panel-h${collapsed ? ' snap-collapsed' : ''}`}
         data-edge={edge}
         onMouseLeave={handleMouseLeave}
@@ -278,8 +292,9 @@ export default function SnapPanel({
 
   return (
     <div
+      ref={panelRef}
       className={`snap-panel${collapsed ? ' snap-collapsed' : ''}`}
-      data-edge="right"
+      data-edge={edge}
       onMouseLeave={handleMouseLeave}
     >
       <div className="snap-header">

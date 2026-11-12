@@ -232,6 +232,7 @@ pub fn run() {
             services::paste_queue::paste_next_step,
             // Snap mode commands
             commands::snap::snap_enter,
+            commands::snap::snap_reveal,
             commands::snap::snap_collapse,
             commands::snap::snap_restore,
             commands::snap::get_screen_info,

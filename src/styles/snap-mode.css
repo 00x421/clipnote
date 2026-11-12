@@ -821,3 +821,43 @@
   width: 100%;
   padding: 24px;
 }
+
+/* ── Reveal motion ──────────────────────────────
+   The window is already at its final geometry when it is revealed (see
+   `snap_enter`), so the motion happens inside it: the panel starts slightly past
+   the edge it slid in from and settles into place. The short delay covers the
+   alpha gate — the window is composited transparent until the frontend reports a
+   painted frame, and by holding the offset we land on the first visible frame
+   already in motion instead of snapping from the resting position. */
+.snap-panel.slide-in[data-edge="right"] {
+  animation: snap-slide-in-from-right 160ms cubic-bezier(0.22, 1, 0.36, 1) 48ms both;
+}
+
+.snap-panel.slide-in[data-edge="bottom"] {
+  animation: snap-slide-in-from-bottom 160ms cubic-bezier(0.22, 1, 0.36, 1) 48ms both;
+}
+
+.snap-panel.slide-in[data-edge="top"] {
+  animation: snap-slide-in-from-top 160ms cubic-bezier(0.22, 1, 0.36, 1) 48ms both;
+}
+
+@keyframes snap-slide-in-from-right {
+  from { transform: translateX(16px); }
+  to { transform: translateX(0); }
+}
+
+@keyframes snap-slide-in-from-bottom {
+  from { transform: translateY(16px); }
+  to { transform: translateY(0); }
+}
+
+@keyframes snap-slide-in-from-top {
+  from { transform: translateY(-16px); }
+  to { transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .snap-panel.slide-in[data-edge] {
+    animation: none;
+  }
+}

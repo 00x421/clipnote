@@ -34,6 +34,7 @@ const CMD_LABELS: Record<string, string> = {
   snap_enter: '进入贴靠',
   snap_collapse: '折叠',
   snap_restore: '恢复窗口',
+  snap_reveal: '显示贴靠面板',
   snap_watch_start: '启动边缘监听',
   snap_watch_stop: '停止边缘监听',
   register_hotkey: '注册快捷键',
@@ -302,6 +303,11 @@ export async function snapCollapse(edge: string = 'right'): Promise<void> {
 
 export async function snapRestore(): Promise<void> {
   return safeInvoke('snap_restore');
+}
+
+/** Lift the reveal gate once the panel has painted a full frame. */
+export async function snapReveal(): Promise<void> {
+  return safeInvoke('snap_reveal');
 }
 
 export async function getScreenInfo(): Promise<{ width: number; height: number }> {
