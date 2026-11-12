@@ -114,6 +114,8 @@ npm run publish -- "release notes 文本"
 
 版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 
+发现安全问题请按 [SECURITY.md](SECURITY.md) 私下报告，不要开公开 issue。
+
 ## 许可
 
 本项目以 [GNU General Public License v3.0](LICENSE) 发布。你可以自由使用、修改和再分发，但衍生作品必须以同一许可证开放源代码。
