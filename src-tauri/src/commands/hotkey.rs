@@ -53,8 +53,11 @@ pub fn check_window_shortcut(shortcut: &Shortcut, app: &AppHandle) -> bool {
                 if window.is_visible().unwrap_or(false) {
                     let _ = window.hide();
                 } else {
-                    let _ = window.show();
-                    let _ = window.set_focus();
+                    // Same entry point as the tray. Showing the collapsed panel
+                    // would leave an invisible, always-on-top strip that still
+                    // hit-tests, so clicks aimed at the desktop underneath went
+                    // nowhere until the hotkey was pressed again.
+                    crate::commands::snap::reveal_main_window(app);
                 }
             }
             return true;

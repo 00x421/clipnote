@@ -77,17 +77,67 @@ fn get_monitor_rects(hwnd: HWND) -> Option<MonitorRects> {
 /// Whether the cursor is pressed against `edge`.
 ///
 /// The right edge measures against the work area so a taskbar docked on the right
-/// keeps its buttons usable; top and bottom measure against the full monitor, so
-/// the pointer has to travel past the taskbar to reach the bottom band.
+/// keeps its buttons usable; the top edge measures against the full monitor.
 #[cfg(target_os = "windows")]
 fn cursor_pinned_to_edge(cursor: POINT, rects: &MonitorRects, edge: &str) -> bool {
     match edge {
         "right" => cursor.x >= rects.work.right - EDGE_PIN_PX && cursor.x <= rects.work.right,
-        "bottom" => {
-            cursor.y >= rects.monitor.bottom - EDGE_PIN_PX && cursor.y <= rects.monitor.bottom
-        }
         "top" => cursor.y >= rects.monitor.top && cursor.y <= rects.monitor.top + EDGE_PIN_PX,
         _ => false,
+    }
+}
+
+/// Dwell-trigger state for one watcher.
+///
+/// Seeded from the cursor position at start so a watcher born under a
+/// pointer that is already pressed against the edge does not read that
+/// pressure as a fresh press (the bounce 708fa3a seeded away, lost when
+/// the trigger was rewritten to dwell semantics).
+#[cfg(target_os = "windows")]
+struct Trigger {
+    pinned_since: Option<Instant>,
+    last_emit: Instant,
+    /// False until the cursor has left the band once since the watcher
+    /// started: pressure present at start is a leftover press, not a new one.
+    seen_leave: bool,
+}
+
+#[cfg(target_os = "windows")]
+impl Trigger {
+    fn new(now: Instant, starts_in_band: bool) -> Self {
+        Trigger {
+            pinned_since: None,
+            // Start with the cooldown already spent. A watcher is created on every
+            // collapse, so charging the first press 400 ms instead of the 140 ms
+            // dwell reads as "the edge stopped responding" for the opening press
+            // of each session. The bounce this used to guard against is handled by
+            // `seen_leave`, not by the cooldown.
+            last_emit: now.checked_sub(COOLDOWN).unwrap_or(now),
+            seen_leave: !starts_in_band,
+        }
+    }
+
+    /// Feed one poll; true when the panel should be revealed.
+    fn poll(&mut self, now: Instant, in_band: bool) -> bool {
+        if !in_band {
+            // Leaving the edge disarms: the next reveal needs a fresh press.
+            self.seen_leave = true;
+            self.pinned_since = None;
+            return false;
+        }
+        if !self.seen_leave {
+            // Still the same press the watcher started under.
+            return false;
+        }
+        let since = *self.pinned_since.get_or_insert(now);
+        if now.duration_since(since) >= REVEAL_DWELL
+            && now.duration_since(self.last_emit) >= COOLDOWN
+        {
+            self.last_emit = now;
+            self.pinned_since = None;
+            return true;
+        }
+        false
     }
 }
 
@@ -96,15 +146,13 @@ pub fn start_edge_watcher(app: tauri::AppHandle, edge: String) {
     // Retire any watcher still running, then own the new generation.
     let my_gen = WATCHER_GEN.fetch_add(1, Ordering::SeqCst) + 1;
 
-    let edge = if ["right", "bottom", "top"].contains(&edge.as_str()) {
+    let edge = if ["right", "top"].contains(&edge.as_str()) {
         edge
     } else {
         "right".to_string()
     };
 
     std::thread::spawn(move || {
-        let mut last_emit = Instant::now() - COOLDOWN;
-        let mut pinned_since: Option<Instant> = None;
         let mut poll_count: u64 = 0;
 
         let window = match app.get_webview_window("main") {
@@ -119,6 +167,19 @@ pub fn start_edge_watcher(app: tauri::AppHandle, edge: String) {
         let mut rects = match get_monitor_rects(hwnd) {
             Some(r) => r,
             None => return,
+        };
+
+        // Seed the trigger from where the cursor already is: a watcher starts
+        // the moment the panel collapses, and the collapse is often caused by
+        // the window being pulled out from under a pointer still pressed
+        // against the edge. Reading that pressure as a fresh press re-expands
+        // the panel ~150 ms later and it visibly bounces.
+        let mut trigger = {
+            let mut p = POINT::default();
+            let in_band = unsafe { GetCursorPos(&mut p) }
+                .map(|_| cursor_pinned_to_edge(p, &rects, &edge))
+                .unwrap_or(false);
+            Trigger::new(Instant::now(), in_band)
         };
 
         while WATCHER_GEN.load(Ordering::SeqCst) == my_gen {
@@ -137,26 +198,12 @@ pub fn start_edge_watcher(app: tauri::AppHandle, edge: String) {
                 continue;
             }
 
-            if cursor_pinned_to_edge(cursor, &rects, &edge) {
-                let since = *pinned_since.get_or_insert(now);
-                if now.duration_since(since) >= REVEAL_DWELL
-                    && last_emit.elapsed() >= COOLDOWN
-                {
-                    log::debug!(
-                        "snap edge press: edge={} cursor=({}, {}) held={}ms gen={}",
-                        edge,
-                        cursor.x,
-                        cursor.y,
-                        now.duration_since(since).as_millis(),
-                        my_gen
-                    );
-                    let _ = app.emit("snap-edge-hover", ());
-                    last_emit = now;
-                    pinned_since = None;
-                }
-            } else {
-                // Leaving the edge disarms: the next reveal needs a fresh press.
-                pinned_since = None;
+            if trigger.poll(now, cursor_pinned_to_edge(cursor, &rects, &edge)) {
+                log::debug!(
+                    "snap edge press: edge={} cursor=({}, {}) gen={}",
+                    edge, cursor.x, cursor.y, my_gen
+                );
+                let _ = app.emit("snap-edge-hover", ());
             }
         }
     });
@@ -192,20 +239,77 @@ mod tests {
     }
 
     #[test]
-    fn bottom_edge_is_measured_past_the_taskbar() {
-        // The taskbar occupies 1040..1080 here, so a cursor at the work area bottom
-        // is over the taskbar itself and must not count.
-        let r = rects(1040);
-        assert!(cursor_pinned_to_edge(POINT { x: 500, y: 1080 }, &r, "bottom"));
-        assert!(!cursor_pinned_to_edge(POINT { x: 500, y: 1040 }, &r, "bottom"));
-    }
-
-    #[test]
     fn top_edge_and_unknown_edge() {
         let r = rects(1040);
         assert!(cursor_pinned_to_edge(POINT { x: 500, y: 0 }, &r, "top"));
         assert!(cursor_pinned_to_edge(POINT { x: 500, y: EDGE_PIN_PX }, &r, "top"));
         assert!(!cursor_pinned_to_edge(POINT { x: 500, y: EDGE_PIN_PX + 1 }, &r, "top"));
         assert!(!cursor_pinned_to_edge(POINT { x: 1919, y: 500 }, &r, "nonsense"));
+    }
+
+    #[test]
+    fn a_press_present_at_start_is_not_a_fresh_press() {
+        let t0 = Instant::now();
+        let mut trig = Trigger::new(t0, true);
+        // Held far past every threshold: the leftover press never emits.
+        let mut t = t0;
+        for _ in 0..50 {
+            t += POLL_INTERVAL;
+            assert!(!trig.poll(t, true));
+        }
+        // Leaving once re-arms; a fresh held press then emits exactly once
+        // before the cooldown blocks the rest of the window.
+        t += POLL_INTERVAL;
+        assert!(!trig.poll(t, false));
+        let mut emitted = 0;
+        for _ in 0..10 {
+            t += POLL_INTERVAL;
+            if trig.poll(t, true) {
+                emitted += 1;
+            }
+        }
+        assert_eq!(emitted, 1);
+    }
+
+    #[test]
+    fn a_watcher_started_out_of_band_fires_on_a_held_press() {
+        let t0 = Instant::now();
+        let mut trig = Trigger::new(t0, false);
+        let mut t = t0;
+        let mut emitted = 0;
+        for _ in 0..10 {
+            t += POLL_INTERVAL;
+            if trig.poll(t, true) {
+                emitted += 1;
+            }
+        }
+        assert_eq!(emitted, 1);
+    }
+
+    /// The opening press of a pill session must cost the dwell, not the cooldown.
+    ///
+    /// A watcher is created on every collapse. If it started with the cooldown
+    /// unspent, the first press needed 400 ms of pressure instead of 140 ms — a
+    /// user who presses and releases within 200 ms saw nothing and concluded the
+    /// edge had stopped working.
+    #[test]
+    fn the_first_press_of_a_session_uses_the_dwell_not_the_cooldown() {
+        let t0 = Instant::now();
+        let mut trig = Trigger::new(t0, false);
+        let mut t = t0;
+        let mut emitted_at = None;
+        for i in 1..=10 {
+            t += POLL_INTERVAL;
+            if trig.poll(t, true) {
+                emitted_at = Some(i);
+                break;
+            }
+        }
+        let poll = emitted_at.expect("a held press must reveal the panel");
+        assert!(
+            poll <= 4,
+            "revealed only on poll {poll} ({:?}); the cooldown was charged to the first press",
+            POLL_INTERVAL * poll
+        );
     }
 }

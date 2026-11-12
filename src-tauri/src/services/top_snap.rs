@@ -54,8 +54,16 @@ fn set_no_activate(hwnd: HWND, on: bool) {
 
 /// Called from `WindowEvent::Moved` on the main window. Idempotent under docked
 /// state — `set_position` while docked also fires Moved, so we early-return.
+///
+/// Also ignores every move while a snap panel owns the window: `snap_enter`
+/// parks the panel at the screen edge and the top panel's `rect.top` sits
+/// above the dock threshold, so the panel's own resize/position moves would
+/// read as a drag-to-dock 250 ms later and slide the open panel off screen.
 pub fn on_window_moved(app: AppHandle) {
     if IS_DOCKED.load(Ordering::Relaxed) {
+        return;
+    }
+    if crate::global_state::is_snap_active() {
         return;
     }
     let mut guard = MOVED_TIMER.lock().unwrap_or_else(|e| e.into_inner());
@@ -71,6 +79,22 @@ pub fn on_window_moved(app: AppHandle) {
     *guard = Some(handle);
 }
 
+/// Clear the dock state without touching window styles.
+///
+/// Called by `snap_enter`, which applies its own geometry and styles right
+/// after: the stand-down only resets the flags, and the dock poll loop
+/// observes `IS_DOCKED` and terminates on its next tick. Returns `true` when
+/// a dock was actually cleared, telling the caller the window's geometry is
+/// currently the docked sliver — not a user position worth saving as
+/// pre-snap geometry.
+pub fn force_standdown() -> bool {
+    let was_docked = IS_DOCKED.swap(false, Ordering::Relaxed);
+    if was_docked {
+        IS_HIDDEN.store(false, Ordering::Relaxed);
+    }
+    was_docked
+}
+
 #[cfg(target_os = "windows")]
 fn try_dock(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<crate::AppState>();
@@ -79,6 +103,11 @@ fn try_dock(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     if IS_DOCKED.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    // A snap panel owns the window. `on_window_moved` already filters panel
+    // moves, but a timer armed just before `snap_enter` still fires here.
+    if crate::global_state::is_snap_active() {
         return Ok(());
     }
 
