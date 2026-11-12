@@ -27,6 +27,14 @@ static WATCHER_GEN: AtomicU64 = AtomicU64::new(0);
 
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const HOT_ZONE_PX: i32 = 20;
+/// How fast a flick must be, measured between two polls, to read as "the user is
+/// pushing past the edge" instead of "the user is aiming at something on the edge".
+///
+/// ~35 px per 50 ms poll. Precise edge aiming (scrollbar, close button, resize
+/// border) stays well under this; a deliberate fling is far above it.
+const FLICK_SPEED_PX_PER_SEC: f64 = 700.0;
+/// Polls shorter than this are clock noise, not intent.
+const MIN_SAMPLE: Duration = Duration::from_millis(8);
 const COOLDOWN: Duration = Duration::from_millis(500);
 const REFRESH_INTERVAL: u64 = 100; // polls (≈5s at 50ms)
 
@@ -56,9 +64,32 @@ fn get_monitor_rects(hwnd: HWND) -> Option<MonitorRects> {
     }
 }
 
-/// Check if cursor is in the hot zone.
-/// Bottom: only triggers at the very bottom edge of the screen (within taskbar area),
-/// so the user must flick all the way down past the taskbar.
+/// Whether the cursor sits in the edge's hot zone.
+///
+/// This is only half the trigger — `is_flick` decides intent. The bottom edge
+/// measures against the full monitor rather than the work area, so the pointer has
+/// to travel past the taskbar.
+/// Whether this sample is a deliberate push past `edge`.
+///
+/// Position alone is a poor trigger: maximised windows keep their close button,
+/// scrollbar and resize border on the screen edge, so a hot zone that fires on
+/// proximity interrupts ordinary work. Requiring a fast movement *toward* the edge
+/// keeps slow, precise edge aiming inert while a fling still opens the panel.
+#[cfg(target_os = "windows")]
+fn is_flick(prev: POINT, cur: POINT, elapsed: Duration, edge: &str) -> bool {
+    if elapsed < MIN_SAMPLE {
+        return false;
+    }
+    let secs = elapsed.as_secs_f64();
+    let dx = (cur.x - prev.x) as f64 / secs;
+    let dy = (cur.y - prev.y) as f64 / secs;
+    match edge {
+        "right" => dx >= FLICK_SPEED_PX_PER_SEC,
+        "bottom" => dy >= FLICK_SPEED_PX_PER_SEC,
+        "top" => -dy >= FLICK_SPEED_PX_PER_SEC,
+        _ => false,
+    }
+}
 #[cfg(target_os = "windows")]
 fn cursor_in_hot_zone(cursor: POINT, rects: &MonitorRects, edge: &str) -> bool {
     match edge {
@@ -81,8 +112,9 @@ pub fn start_edge_watcher(app: tauri::AppHandle, edge: String) {
     };
 
     std::thread::spawn(move || {
-        let mut was_in_zone = false;
         let mut last_emit = Instant::now() - COOLDOWN;
+        // Previous poll, for the flick speed.
+        let mut prev_cursor: Option<(POINT, Instant)> = None;
         let mut poll_count: u64 = 0;
 
         let window = match app.get_webview_window("main") {
@@ -99,15 +131,6 @@ pub fn start_edge_watcher(app: tauri::AppHandle, edge: String) {
             None => return,
         };
 
-        // Seed the edge state from where the cursor already is. Otherwise a
-        // collapse triggered while the pointer happens to sit in the hot zone
-        // reads as "just entered" and bounces the panel straight back open.
-        let mut seed = POINT::default();
-        if unsafe { GetCursorPos(&mut seed) }.is_ok() {
-            was_in_zone = cursor_in_hot_zone(seed, &rects, &edge);
-            last_emit = Instant::now();
-        }
-
         while WATCHER_GEN.load(Ordering::SeqCst) == my_gen {
             std::thread::sleep(POLL_INTERVAL);
 
@@ -119,22 +142,29 @@ pub fn start_edge_watcher(app: tauri::AppHandle, edge: String) {
             }
 
             let mut cursor = POINT::default();
-            let Ok(_) = (unsafe { GetCursorPos(&mut cursor) }) else {
+            let now = Instant::now();
+            if unsafe { GetCursorPos(&mut cursor) }.is_err() {
                 continue;
-            };
+            }
 
             let in_zone = cursor_in_hot_zone(cursor, &rects, &edge);
+            let flicked = match prev_cursor {
+                Some((prev, sampled_at)) => is_flick(prev, cursor, now - sampled_at, &edge),
+                None => false,
+            };
+            prev_cursor = Some((cursor, now));
 
-            if in_zone && !was_in_zone && last_emit.elapsed() >= COOLDOWN {
+            // Position alone does not open the panel: the edge is where maximised
+            // windows keep their scrollbar, close button and resize border, so a
+            // proximity trigger fights the user. Only a deliberate flick does it.
+            if in_zone && flicked && last_emit.elapsed() >= COOLDOWN {
                 log::debug!(
-                    "snap edge hover: edge={} cursor=({}, {}) gen={}",
+                    "snap edge flick: edge={} cursor=({}, {}) gen={}",
                     edge, cursor.x, cursor.y, my_gen
                 );
                 let _ = app.emit("snap-edge-hover", ());
-                last_emit = Instant::now();
+                last_emit = now;
             }
-
-            was_in_zone = in_zone;
         }
     });
 }
@@ -186,5 +216,68 @@ mod tests {
         assert!(cursor_in_hot_zone(POINT { x: 500, y: HOT_ZONE_PX }, &r, "top"));
         assert!(!cursor_in_hot_zone(POINT { x: 500, y: HOT_ZONE_PX + 1 }, &r, "top"));
         assert!(!cursor_in_hot_zone(POINT { x: 1919, y: 500 }, &r, "nonsense"));
+    }
+
+    #[test]
+    fn slow_edge_aiming_is_not_a_flick() {
+        // 10 px in 50 ms = 200 px/s: reaching for a scrollbar or a close button that
+        // happens to sit on the edge.
+        assert!(!is_flick(
+            POINT { x: 1900, y: 500 },
+            POINT { x: 1910, y: 500 },
+            Duration::from_millis(50),
+            "right"
+        ));
+    }
+
+    #[test]
+    fn deliberate_push_counts_as_a_flick() {
+        // 40 px in 50 ms = 800 px/s.
+        assert!(is_flick(
+            POINT { x: 1860, y: 500 },
+            POINT { x: 1900, y: 500 },
+            Duration::from_millis(50),
+            "right"
+        ));
+    }
+
+    #[test]
+    fn flick_must_move_toward_its_own_edge() {
+        // Fast, but away from the right edge.
+        assert!(!is_flick(
+            POINT { x: 1900, y: 500 },
+            POINT { x: 1860, y: 500 },
+            Duration::from_millis(50),
+            "right"
+        ));
+        assert!(is_flick(
+            POINT { x: 500, y: 40 },
+            POINT { x: 500, y: 0 },
+            Duration::from_millis(50),
+            "top"
+        ));
+        assert!(is_flick(
+            POINT { x: 500, y: 1040 },
+            POINT { x: 500, y: 1080 },
+            Duration::from_millis(50),
+            "bottom"
+        ));
+        assert!(!is_flick(
+            POINT { x: 500, y: 1040 },
+            POINT { x: 500, y: 1080 },
+            Duration::from_millis(50),
+            "nonsense"
+        ));
+    }
+
+    #[test]
+    fn tiny_sample_is_clock_noise() {
+        // A 1 ms gap would divide a few pixels into an enormous speed.
+        assert!(!is_flick(
+            POINT { x: 1900, y: 500 },
+            POINT { x: 1999, y: 500 },
+            Duration::from_millis(1),
+            "right"
+        ));
     }
 }
