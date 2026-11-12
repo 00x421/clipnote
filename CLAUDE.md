@@ -74,11 +74,13 @@ Incremental, server-logic-free WebDAV sync. Each device has a uuid v4 `device_id
 
 ### Snap mode
 
-`Ctrl+`` (registered at startup with graceful degradation when another app holds it) toggles the main window between `normal` / `snap` / `pill` (`useSnapMode` + `SnapPanel`). `pill` starts the edge watcher; hovering the edge emits `snap-edge-hover`.
+`Ctrl+`` (registered at startup with graceful degradation when another app holds it) toggles the main window between `normal` / `snap` / `pill` (`useSnapMode` + `SnapPanel`). `pill` starts the edge watcher; hovering the edge emits `snap-edge-hover`. Only the **right** and **top** edges are supported: the bottom edge was removed because it shares the taskbar, which made it awkward to press against. `settings_repo` normalises a stored `snap_edge` of `bottom` (or anything else) to `right`, so no migration is needed.
+`top_snap` (drag-to-top dock) stands down while `global_state::is_snap_active()` is set: `snap_enter` raises the flag before its first window move, `snap_collapse` keeps it (`pill` is still snap mode), `snap_restore` clears it after geometry is restored. Without the flag, the panel's own `set_size`/`set_position` reads as a drag-to-dock and the dock's 150 ms poll fights the panel over the same window.
+`snap_enter` composites the window at alpha 0 until the frontend calls `snap_reveal` two frames later (with a 700 ms watchdog). Any path that shows the window outside `snap_enter` must go through `commands::snap::reveal_main_window` — the tray and the window hotkey both do — because a collapse inside that window cancels the watchdog and would otherwise leave alpha at 0 forever. That helper lifts the gate, emits `show-main-window` so the frontend leaves snap mode, and only then shows the window: a collapsed panel is all `display: none`, and it is still always-on-top with hit testing on, so a plain `show()` presented an invisible strip that swallowed clicks meant for the desktop underneath.
 
 ### CSS (`src/styles/`)
 
-Design token system in `tokens.css` (`:root` + `.dark`). Glass themes (mica/acrylic) in `glass-theme.css` toggled via `data-style` attribute, with runtime fallback Mica → Acrylic → Blur. Component styles in `components.css`, layout in `layout.css`, snap mode in `snap-mode.css`.
+Design token system in `tokens.css` (`:root` + `.dark`). Glass themes (mica/acrylic) in `glass-theme.css` toggled via `data-style` attribute, with runtime fallback Mica → Acrylic → Blur. Component styles in `components.css`, layout in `layout.css`, snap mode in `snap-mode.css`. The snap panel reads `--g-snap-panel` rather than `--g-panel`: it is pinned to a desktop edge with nothing behind it to give contrast, and acrylic's ~42 % panel over near-transparent cards let wallpaper and desktop icons read through. `--g-snap-panel` keeps its own floor while still following the `surface_opacity` slider.
 
 ### Key patterns
 
