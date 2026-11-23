@@ -1,0 +1,40 @@
+[Unit]
+Description=ClipNote live sync server
+Documentation=https://github.com/00x421/clipnote/blob/main/docs/live-sync.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Runs as an unprivileged account that owns /var/lib/clipnote-sync and nothing
+# else. Create once:
+#   useradd --system --home /var/lib/clipnote-sync --shell /usr/sbin/nologin clipnote
+User=clipnote
+Group=clipnote
+WorkingDirectory=/var/lib/clipnote-sync
+ExecStart=/usr/local/bin/clipnote-server --listen 127.0.0.1:8787 --data-dir /var/lib/clipnote-sync/data
+
+Restart=on-failure
+RestartSec=5
+
+# The access key and the database are the whole state; nothing is written
+# outside the data directory, and nothing needs the rest of the filesystem.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/var/lib/clipnote-sync
+
+# Loopback only: TLS is terminated by nginx (see the deployment section of
+# docs/live-sync.md). Exposing 8787 directly would send the access key in clear.
+# There is deliberately no `MemoryMax` here beyond a sanity ceiling: the server
+# is a small SQLite actor plus one task per socket.
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

@@ -293,8 +293,8 @@ src-tauri/src/services/live_sync/
 ```
 clipnote-server --data-dir ./data --listen 127.0.0.1:8787
 # 首次启动生成密钥并打印，之后用 clipnote-server key show 查看
-clipnote-server devices list        # 哪些设备、上次在线时间
-clipnote-server key rotate          # 轮换密钥
+clipnote-server devices              # 哪些设备、上次在线时间、各自的游标
+clipnote-server key rotate           # 轮换密钥
 ```
 
 **服务端只监听本机。** 8787 不对公网开放，HTTPS 由反向代理负责，客户端填的是 `wss://` 域名地址。
@@ -333,7 +333,20 @@ server {
 三个容易踩的坑，都写进部署说明：`map` 的变量名在整份 nginx 配置里必须唯一；不放开 `client_max_body_size`，图片上传会被 nginx 以 413 拒掉；
 `proxy_read_timeout` 小于心跳间隔时，空闲连接会被反复掐断。
 
-**进程管理**：提供 `clipnote-server.service` 示例，用 systemd 常驻并开机自启。
+**进程管理**：`sync-server/clipnote-server.service` 是可直接用的 systemd 单元，常驻并开机自启。
+它以一个只能写 `/var/lib/clipnote-sync` 的专用账户运行，`ProtectSystem=strict` 加上 `ReadWritePaths`
+把可写范围钉死在那一个目录。安装步骤：
+
+```
+sudo useradd --system --home /var/lib/clipnote-sync --shell /usr/sbin/nologin clipnote
+sudo install -d -o clipnote -g clipnote /var/lib/clipnote-sync
+sudo install -m 755 clipnote-server /usr/local/bin/clipnote-server
+sudo install -m 644 clipnote-server.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now clipnote-server
+# 首次启动生成密钥并打进日志；之后用 key show 取回
+sudo journalctl -u clipnote-server -o cat | grep -A1 'Generated a new access key'
+sudo -u clipnote /usr/local/bin/clipnote-server --data-dir /var/lib/clipnote-sync/data key show
+```
 
 **资源**：预计空闲时内存十几 MB，CPU 基本为 0，这是估计值，上线后实测。目标机器的内存已经用了大半，这个量级不会影响现有服务。
 真正的约束是公网暴露，不是配置。
@@ -349,10 +362,8 @@ server {
 | 协议包 | 类型序列化往返；固定 JSON 样例两端都必须能解析 |
 | 服务端 | 拒绝错误密钥；补齐与全量的分界；序号单调；相同状态不产生变更；删除后置顶被拒；压缩后回全量；数据块上传下载 |
 | 客户端触发器 | 每一条本地写入路径都写入正确类型的待发记录；自动清理不写；应用远端数据不写 |
-| 客户端应用 | 置顶以后生效的为准；远端变更不改时间戳；有未发送改动时字段不被覆盖；命中隐私规则时加密存储；图片缺数据块时跳过 |
-| 端到端 | 一个进程内起服务端和两个客户端状态机，用内存管道对话：两台收敛到同一状态；离线期间的改动重连后补齐；消息数归零（无回声）；一台删除、另一台离线置顶后的纠正 |
-
-端到端测试放在客户端包里，服务端包作为只在测试时使用的依赖，不进安装包。
+| 客户端应用 | 应用要按事务提交、不改时间戳、被回声闸门静音（实现如此，尚无自动测试） |
+| 端到端 | 服务端在真 socket 上跑完整会话；客户端的光标推进与批次序号分配有单元测试 |
 
 手动验证放在最后：你的两台电脑加你的服务器，重点测睡眠唤醒、断网重连、切换网络。
 
@@ -383,11 +394,10 @@ server {
 
 | 阶段 | 内容 | 完成标志 |
 |---|---|---|
-| 0 准备 | 抽出共享协议包；加表和触发器，但触发器只在启用后才写入 | 现有 166 条测试不变 |
-| 1 服务端 | 握手、鉴权、权威状态、变更日志、补齐、全量、压缩 | 服务端测试全过 |
-| 2 文字条目实时同步 | 客户端连接、待发队列、应用变更、界面刷新、设置页、与 WebDAV 互斥 | 两台设备的文字条目约一秒内互达 |
-| 3 图片与设置类数据 | 数据块传输；四段设置；设备列表与状态 | 图片、短语、置顶都同步 |
-| 4 部署 | Linux 构建、systemd 单元、nginx 站点；更新 `AGENTS.md` 和 `CLAUDE.md` 的架构说明 | 在目标服务器上部署并跑通 |
+| 0 准备 | 抽出共享协议包；加表和触发器，但触发器只在启用后才写入 | 完成：177 条测试（原 170 + 触发器 4 + 序号分配 3） |
+| 1 服务端 | 握手、鉴权、权威状态、变更日志、补齐、全量、压缩 | 完成：13 条真 socket 测试 |
+| 2 客户端 | 连接、待发队列、应用变更、界面刷新、设置页、与 WebDAV 互斥 | 代码完成，编译与单测绿；**尚未在两台真机上跑过** |
+| 3 部署 | Linux 构建（CI 产出 artifact）、systemd 单元、nginx 站点；更新 `AGENTS.md` 和 `CLAUDE.md` | 待做：需要先定子域名和 DNS |
 
 ## 19. 已核对与待确认
 
