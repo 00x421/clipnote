@@ -111,6 +111,24 @@ const IDENTITY_SCHEMA_SQL: &str = r#"
         PRIMARY KEY (device_id, seq)
     );
 
+    -- ── Live-sync bookkeeping ──────────────────────────────
+    -- sync_outbox holds "this entry changed" rows written by the outbox
+    -- triggers; sync_live_state is a singleton with the cursor and the gate
+    -- that keeps remote data from being queued right back.
+    CREATE TABLE IF NOT EXISTS sync_outbox (
+        content_hash INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL,
+        ver INTEGER NOT NULL DEFAULT 1
+    );
+
+    CREATE TABLE IF NOT EXISTS sync_live_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        server_id TEXT NOT NULL DEFAULT '',
+        applied_seq INTEGER,
+        apply_depth INTEGER NOT NULL DEFAULT 0,
+        last_sync_ts INTEGER NOT NULL DEFAULT 0
+    );
+
     -- ── FTS5 virtual table ───────────────────────────────────
     CREATE VIRTUAL TABLE IF NOT EXISTS clip_fts USING fts5(
         content, preview, tags, rich_content,
@@ -145,6 +163,73 @@ const IDENTITY_SCHEMA_SQL: &str = r#"
             VALUES (new.id, new.content, new.preview, new.tags, COALESCE(new.rich_content, ''));
     END;
 
+    -- ── Triggers feeding the live-sync outbox ──────────────
+    -- The same idea as the FTS triggers: every write path that touches
+    -- clipboard_history records "this entry changed" without having to know
+    -- the sync exists, so nothing can forget to. Three guards keep the queue
+    -- honest:
+    --   * apply_depth is above zero while remote data or a local-only cleanup
+    --     is being written, so neither comes back as an echo.
+    --   * nothing is queued until live sync is enabled, so a local-only
+    --     install never accumulates rows.
+    --   * rows without a hash have no identity on the server and are skipped.
+    -- ver counts how often a row was re-queued: the sender names the ver it
+    -- answered, so an acknowledgement never drops a change made in flight.
+    CREATE TRIGGER IF NOT EXISTS sync_outbox_insert AFTER INSERT ON clipboard_history
+    WHEN new.content_hash <> 0
+     AND (SELECT apply_depth FROM sync_live_state WHERE id = 1) = 0
+     AND EXISTS (SELECT 1 FROM settings WHERE key = 'db.live_sync_enabled' AND value = 'true')
+    BEGIN
+        INSERT INTO sync_outbox (content_hash, kind, ver)
+        VALUES (new.content_hash, 'upsert', 1)
+        ON CONFLICT (content_hash) DO UPDATE SET kind = 'upsert', ver = sync_outbox.ver + 1;
+    END;
+
+    -- Only the fields the server cares about count as a change. use_count and
+    -- timestamp are device-local: they ride along with the next real change
+    -- instead of producing a change of their own on every paste.
+    CREATE TRIGGER IF NOT EXISTS sync_outbox_update AFTER UPDATE ON clipboard_history
+    WHEN old.content_hash = new.content_hash
+     AND new.content_hash <> 0
+     AND (old.is_pinned IS NOT new.is_pinned
+          OR old.content IS NOT new.content
+          OR old.tags IS NOT new.tags
+          OR old.link_title IS NOT new.link_title
+          OR old.favicon_url IS NOT new.favicon_url
+          OR COALESCE(old.rich_content, '') IS NOT COALESCE(new.rich_content, '')
+          OR COALESCE(old.html_content, '') IS NOT COALESCE(new.html_content, ''))
+     AND (SELECT apply_depth FROM sync_live_state WHERE id = 1) = 0
+     AND EXISTS (SELECT 1 FROM settings WHERE key = 'db.live_sync_enabled' AND value = 'true')
+    BEGIN
+        INSERT INTO sync_outbox (content_hash, kind, ver)
+        VALUES (new.content_hash,
+                CASE WHEN old.is_pinned IS NOT new.is_pinned
+                          AND old.content IS new.content
+                          AND old.tags IS new.tags
+                          AND old.link_title IS new.link_title
+                          AND old.favicon_url IS new.favicon_url
+                          AND COALESCE(old.rich_content, '') IS COALESCE(new.rich_content, '')
+                          AND COALESCE(old.html_content, '') IS COALESCE(new.html_content, '')
+                     THEN 'pin' ELSE 'upsert' END,
+                1)
+        ON CONFLICT (content_hash) DO UPDATE SET
+            -- A pin is part of the entry, so it folds into a pending full
+            -- update instead of replacing it.
+            kind = CASE WHEN excluded.kind = 'pin' AND sync_outbox.kind = 'upsert'
+                        THEN 'upsert' ELSE excluded.kind END,
+            ver = sync_outbox.ver + 1;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS sync_outbox_delete AFTER DELETE ON clipboard_history
+    WHEN old.content_hash <> 0
+     AND (SELECT apply_depth FROM sync_live_state WHERE id = 1) = 0
+     AND EXISTS (SELECT 1 FROM settings WHERE key = 'db.live_sync_enabled' AND value = 'true')
+    BEGIN
+        INSERT INTO sync_outbox (content_hash, kind, ver)
+        VALUES (old.content_hash, 'delete', 1)
+        ON CONFLICT (content_hash) DO UPDATE SET kind = 'delete', ver = sync_outbox.ver + 1;
+    END;
+
     -- ── Indexes ──────────────────────────────────────────────
     CREATE INDEX IF NOT EXISTS idx_clipboard_timestamp ON clipboard_history(timestamp DESC);
     -- Backs the list/search ordering `is_pinned DESC, timestamp DESC`; without
@@ -162,6 +247,8 @@ const IDENTITY_SCHEMA_SQL: &str = r#"
     INSERT OR IGNORE INTO sync_device (id, device_id, device_name, created_at)
         VALUES (1, '', '', 0);
     INSERT OR IGNORE INTO sync_upload_state (id) VALUES (1);
+    -- Cursor and echo gate for the live sync (see the outbox triggers).
+    INSERT OR IGNORE INTO sync_live_state (id) VALUES (1);
 "#;
 
 /// Highest version reachable by `run_migrations`. Bump this in the same change
@@ -171,7 +258,7 @@ const IDENTITY_SCHEMA_SQL: &str = r#"
 /// Only the test suite reads it, hence the allow: the release build would
 /// otherwise warn about an unused constant.
 #[cfg_attr(not(test), allow(dead_code))]
-pub const LATEST_SCHEMA_VERSION: i32 = 18;
+pub const LATEST_SCHEMA_VERSION: i32 = 19;
 
 /// Apply the full idempotent schema. Creates every table, FTS virtual table,
 /// trigger, index, and singleton row that the application expects, using
@@ -610,6 +697,15 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
             );
         }
         conn.execute("INSERT INTO schema_migrations (version) VALUES (18)", [])?;
+    }
+
+    // Migration 19: live-sync bookkeeping (`sync_outbox`, `sync_live_state`
+    // and the triggers that feed them). The objects are created by
+    // `apply_idempotent_schema`, which every open path runs; this records
+    // when they appeared.
+    if starting_version < 19 {
+        apply_idempotent_schema(conn)?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (19)", [])?;
     }
 
     // Log if this run upgraded the schema (useful for diagnosing cross-version
@@ -1194,4 +1290,144 @@ mod tests {
         assert_eq!(favorites, 0, "orphaned file favorites must be purged");
     }
 
+
+    // ── Live-sync outbox triggers ───────────────────────────
+
+    fn outbox(conn: &Connection) -> Vec<(i64, String, i64)> {
+        let mut stmt = conn
+            .prepare("SELECT content_hash, kind, ver FROM sync_outbox ORDER BY content_hash")
+            .unwrap();
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap();
+        rows.map(|r| r.unwrap()).collect()
+    }
+
+    fn insert_entry(conn: &Connection, hash: i64) {
+        conn.execute(
+            "INSERT INTO clipboard_history (content, content_type, content_hash, preview, timestamp)
+             VALUES (?1, 'text', ?2, ?1, 1)",
+            params![format!("entry {hash}"), hash],
+        )
+        .unwrap();
+    }
+
+    fn enable_live_sync(conn: &Connection) {
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('db.live_sync_enabled', 'true')",
+            [],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn outbox_stays_empty_until_live_sync_is_enabled() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize_db_after_open(&conn).unwrap();
+
+        insert_entry(&conn, 1);
+        conn.execute("UPDATE clipboard_history SET is_pinned = 1", [])
+            .unwrap();
+        conn.execute("DELETE FROM clipboard_history", []).unwrap();
+
+        assert!(
+            outbox(&conn).is_empty(),
+            "a local-only install must never queue anything"
+        );
+    }
+
+    #[test]
+    fn outbox_records_every_kind_of_change_once_enabled() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize_db_after_open(&conn).unwrap();
+        enable_live_sync(&conn);
+
+        insert_entry(&conn, 7);
+        assert_eq!(outbox(&conn), vec![(7, "upsert".to_string(), 1)]);
+
+        // Device-local bookkeeping is not a change.
+        conn.execute(
+            "UPDATE clipboard_history SET use_count = use_count + 1, timestamp = 2",
+            [],
+        )
+        .unwrap();
+        assert_eq!(outbox(&conn), vec![(7, "upsert".to_string(), 1)]);
+
+        // An empty queue is what a completed flush leaves behind.
+        conn.execute("DELETE FROM sync_outbox", []).unwrap();
+
+        conn.execute("UPDATE clipboard_history SET is_pinned = 1", [])
+            .unwrap();
+        assert_eq!(outbox(&conn), vec![(7, "pin".to_string(), 1)]);
+
+        // A pin folds into a pending full update, never the other way round.
+        conn.execute(
+            "UPDATE clipboard_history SET tags = '[\"work\"]'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(outbox(&conn), vec![(7, "upsert".to_string(), 2)]);
+        conn.execute("UPDATE clipboard_history SET is_pinned = 0", [])
+            .unwrap();
+        assert_eq!(outbox(&conn), vec![(7, "upsert".to_string(), 3)]);
+
+        conn.execute("DELETE FROM clipboard_history", []).unwrap();
+        assert_eq!(outbox(&conn), vec![(7, "delete".to_string(), 4)]);
+    }
+
+    #[test]
+    fn outbox_is_silent_while_the_echo_gate_is_closed() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize_db_after_open(&conn).unwrap();
+        enable_live_sync(&conn);
+        conn.execute("UPDATE sync_live_state SET apply_depth = 1", [])
+            .unwrap();
+
+        insert_entry(&conn, 1);
+        conn.execute("UPDATE clipboard_history SET is_pinned = 1", [])
+            .unwrap();
+        conn.execute("DELETE FROM clipboard_history", []).unwrap();
+
+        assert!(
+            outbox(&conn).is_empty(),
+            "remote data must not come back as an echo"
+        );
+
+        // The gate rolls back with the transaction it was opened in, so a
+        // failed apply cannot leave the queue switched off for good.
+        conn.execute("BEGIN", []).unwrap();
+        conn.execute(
+            "UPDATE sync_live_state SET apply_depth = apply_depth + 1",
+            [],
+        )
+        .unwrap();
+        conn.execute("ROLLBACK", []).unwrap();
+        let depth: i64 = conn
+            .query_row(
+                "SELECT apply_depth FROM sync_live_state WHERE id = 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(depth, 1);
+    }
+
+    #[test]
+    fn outbox_ignores_entries_without_a_hash_and_a_disabled_flag() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize_db_after_open(&conn).unwrap();
+        enable_live_sync(&conn);
+
+        insert_entry(&conn, 0);
+        assert!(outbox(&conn).is_empty(), "a zero hash is no identity");
+
+        // Turning live sync off stops the queue; it does not drain it.
+        conn.execute(
+            "UPDATE settings SET value = 'false' WHERE key = 'db.live_sync_enabled'",
+            [],
+        )
+        .unwrap();
+        insert_entry(&conn, 2);
+        assert!(outbox(&conn).is_empty());
+    }
 }

@@ -11,6 +11,12 @@ use tauri::{Emitter, Manager};
 
 use crate::AppState;
 use super::webdav::{self, WebDavInfo};
+// The data types are shared with the live sync protocol crate, so the WebDAV
+// op format and the server wire format cannot drift apart.
+use clipnote_sync_protocol::{
+    SyncEntry, SyncFileFavorite, SyncFileGroup, SyncSavedTag, SyncSnippet, SyncSnippetGroup,
+    SyncDeletion,
+};
 
 static SYNC_RUNNING: AtomicBool = AtomicBool::new(false);
 static SYNC_STOP: AtomicBool = AtomicBool::new(false);
@@ -136,67 +142,6 @@ struct SyncOp {
     file_favorites: Option<Vec<SyncFileFavorite>>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct SyncEntry {
-    content: String,
-    content_type: String,
-    content_hash: i64,
-    source_app: String,
-    timestamp: i64,
-    preview: String,
-    is_pinned: bool,
-    use_count: i32,
-    rich_content: String,
-    html_content: Option<String>,
-    is_sensitive: bool,
-    link_title: String,
-    favicon_url: String,
-    tags: Vec<String>,
-    blob_hash: Option<String>,
-    blob_size: Option<u64>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct SyncDeletion {
-    content_hash: i64,
-    content_type: String,
-    deleted_at: i64,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct SyncSavedTag {
-    name: String,
-    color: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct SyncSnippetGroup {
-    name: String,
-    sort_order: i32,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct SyncSnippet {
-    group_name: String,
-    content: String,
-    title: String,
-    sort_order: i32,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct SyncFileGroup {
-    name: String,
-    sort_order: i32,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct SyncFileFavorite {
-    group_name: String,
-    path: String,
-    name: String,
-    is_folder: bool,
-    sort_order: i32,
-}
 
 // ── Public API ──
 
