@@ -37,3 +37,32 @@ jobs:
           workspaces: src-tauri
       - run: cargo test --lib
       - run: cargo build
+
+  # The sync server and the wire-format crate are separate packages, not part of
+  # the app's build, so the backend job above never touches them. The deployment
+  # target has no Rust toolchain (a 4-core box with no swap to spare), which
+  # makes this the only place they are ever compiled.
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            sync-protocol
+            sync-server
+      - name: Test the wire format
+        working-directory: sync-protocol
+        run: cargo test
+      - name: Test the server
+        working-directory: sync-server
+        run: cargo test
+      - name: Build the server for Linux
+        working-directory: sync-server
+        run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clipnote-server-linux-x86_64
+          path: sync-server/target/release/clipnote-server
+          if-no-files-found: error
