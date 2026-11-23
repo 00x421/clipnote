@@ -447,6 +447,67 @@ export async function cloudSyncTriggerNow(): Promise<void> {
   return safeInvoke('cloud_sync_trigger_now');
 }
 
+// Live sync
+CMD_LABELS['live_sync_get_config'] = '读取实时同步配置';
+CMD_LABELS['live_sync_get_status'] = '获取实时同步状态';
+CMD_LABELS['live_sync_connect'] = '连接同步服务器';
+CMD_LABELS['live_sync_disconnect'] = '断开同步服务器';
+CMD_LABELS['live_sync_forget'] = '清除同步配置';
+CMD_LABELS['live_sync_test_connection'] = '测试同步服务器';
+
+/** The address and the fact that a key is stored — never the key itself. */
+export interface LiveSyncConfig {
+  url: string;
+  has_key: boolean;
+  enabled: boolean;
+}
+
+/** One peer, as the server last reported it. */
+export interface LiveSyncDevice {
+  name: string;
+  online: boolean;
+  last_seen_at: number;
+}
+
+export interface LiveSyncStatus {
+  enabled: boolean;
+  configured: boolean;
+  url: string;
+  /** `unconfigured` | `connecting` | `connected` | `retrying` | `idle`. */
+  state: string;
+  last_sync_ts: number;
+  pending: number;
+  server_id: string;
+  cursor: number | null;
+  other_devices: LiveSyncDevice[];
+  error: string | null;
+}
+
+export async function liveSyncGetConfig(): Promise<LiveSyncConfig> {
+  return safeInvoke('live_sync_get_config');
+}
+
+export async function liveSyncGetStatus(): Promise<LiveSyncStatus> {
+  return safeInvoke('live_sync_get_status');
+}
+
+/** Resolves with the server version. An empty key keeps the stored one. */
+export async function liveSyncConnect(url: string, key?: string): Promise<string> {
+  return safeInvoke('live_sync_connect', { url, key: key ?? null });
+}
+
+export async function liveSyncDisconnect(): Promise<void> {
+  return safeInvoke('live_sync_disconnect');
+}
+
+export async function liveSyncForget(): Promise<void> {
+  return safeInvoke('live_sync_forget');
+}
+
+export async function liveSyncTestConnection(url: string, key?: string): Promise<string> {
+  return safeInvoke('live_sync_test_connection', { url, key: key ?? null });
+}
+
 // OCR
 CMD_LABELS['ocr_extract_text'] = '识别文字';
 export async function ocrExtractText(id: number): Promise<string> {

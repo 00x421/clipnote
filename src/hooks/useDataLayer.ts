@@ -51,6 +51,12 @@ export function useDataLayer() {
     dispatch({ type: 'ADD_CLIPBOARD_ENTRY', payload: entry });
   }, [dispatch]);
 
+  // A remote change rewrote rows behind our back: refetch the first page rather
+  // than guessing which entry changed. Deliberately silent.
+  const handleRemoteChange = useCallback(() => {
+    fetchHistory(true).catch(e => console.warn('refresh after remote change:', e));
+  }, [fetchHistory]);
+
   const handleLinkMetadataUpdated = useCallback(async (id: number) => {
     try {
       const entries = await api.getHistory(100, 0);
@@ -61,7 +67,7 @@ export function useDataLayer() {
     } catch (e) { console.warn('Failed to refresh link metadata:', e); }
   }, [dispatch]);
 
-  useClipboardEvents({ onNewEntry: handleNewEntry, onLinkMetadataUpdated: handleLinkMetadataUpdated });
+  useClipboardEvents({ onNewEntry: handleNewEntry, onLinkMetadataUpdated: handleLinkMetadataUpdated, onRemoteChange: handleRemoteChange });
 
   return { loadMore };
 }

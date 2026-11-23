@@ -13,3 +13,4 @@ pub mod cloud_sync;
 pub mod ocr;
 pub mod edge_watcher;
 pub mod top_snap;
+pub mod live_sync;
