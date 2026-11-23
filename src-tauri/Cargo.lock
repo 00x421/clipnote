@@ -588,6 +588,7 @@ dependencies = [
  "arboard",
  "base64 0.22.1",
  "chrono",
+ "clipnote-sync-protocol",
  "dirs 6.0.0",
  "env_logger",
  "image",
@@ -611,6 +612,14 @@ dependencies = [
  "uuid",
  "windows 0.61.3",
  "zip 2.4.2",
+]
+
+[[package]]
+name = "clipnote-sync-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
