@@ -6,9 +6,11 @@ import type { ClipboardEntry } from '../types';
 interface UseClipboardEventsOptions {
   onNewEntry: (entry: ClipboardEntry) => void;
   onLinkMetadataUpdated?: (id: number) => void;
+  /** Remote changes landed: refetch without the sound or the focus steal. */
+  onRemoteChange?: () => void;
 }
 
-export function useClipboardEvents({ onNewEntry, onLinkMetadataUpdated }: UseClipboardEventsOptions) {
+export function useClipboardEvents({ onNewEntry, onLinkMetadataUpdated, onRemoteChange }: UseClipboardEventsOptions) {
   useEffect(() => {
     const unlisten = listen<{ id: number; content: string; content_type: string; source_app: string; preview: string }>(
       'clipboard-change', async (event) => {
@@ -26,9 +28,17 @@ export function useClipboardEvents({ onNewEntry, onLinkMetadataUpdated }: UseCli
       onLinkMetadataUpdated?.(event.payload);
     });
 
+    // The live sync emitted this: another device's change has been written into
+    // the local database, so the list is stale. No sound and no focus: the user
+    // did not copy anything here.
+    const unlistenRemote = listen('history-changed', () => {
+      onRemoteChange?.();
+    });
+
     return () => {
       unlisten.then(fn => fn());
       unlistenLink.then(fn => fn());
+      unlistenRemote.then(fn => fn());
     };
-  }, [onNewEntry, onLinkMetadataUpdated]);
+  }, [onNewEntry, onLinkMetadataUpdated, onRemoteChange]);
 }

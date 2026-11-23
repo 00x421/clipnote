@@ -30,7 +30,7 @@ const TOMBSTONE_EXPIRY_DAYS: i64 = 7;
 /// symmetrically on upload (filter local keys) and on download (reject
 /// unknown keys from remote) so a buggy or malicious peer cannot pollute
 /// the local settings table.
-const SYNCABLE_SETTINGS_KEYS: &[&str] = &[
+pub(crate) const SYNCABLE_SETTINGS_KEYS: &[&str] = &[
     "theme", "style", "surface_opacity", "hotkey", "autostart",
     "retention_days", "max_history", "deduplicate",
     "privacy_prefix_visible", "privacy_suffix_visible", "privacy_categories",
@@ -147,6 +147,13 @@ struct SyncOp {
 
 pub fn start_sync_loop(app: tauri::AppHandle) {
     if SYNC_RUNNING.load(Ordering::SeqCst) {
+        return;
+    }
+    // Only one transport may be writing at a time. The live sync keeps its own
+    // cursor on `sync_live_state`, so letting both run would double every entry
+    // and leave the two cursors disagreeing about what has been sent.
+    if crate::services::live_sync::is_running() {
+        log::warn!("[sync] live sync is active; the WebDAV loop stays off");
         return;
     }
     SYNC_RUNNING.store(true, Ordering::SeqCst);

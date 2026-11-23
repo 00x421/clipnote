@@ -268,6 +268,13 @@ pub fn run() {
             commands::cloud_sync::cloud_sync_enable,
             commands::cloud_sync::cloud_sync_disable,
             commands::cloud_sync::cloud_sync_trigger_now,
+            // Live sync commands
+            commands::live_sync::live_sync_get_config,
+            commands::live_sync::live_sync_get_status,
+            commands::live_sync::live_sync_connect,
+            commands::live_sync::live_sync_disconnect,
+            commands::live_sync::live_sync_forget,
+            commands::live_sync::live_sync_test_connection,
             // Installed apps (for source-app blacklist picker)
             commands::installed_apps::list_installed_apps,
             commands::installed_apps::get_app_icon_paths,
@@ -297,7 +304,12 @@ pub fn run() {
                     // `autostart` used to be stored and never applied, so existing
                     // installs have no Run entry: reconcile once at startup.
                     services::autostart::reconcile(&app_handle, settings.autostart);
-                    if settings.cloud_sync_enabled && !settings.webdav_url.is_empty() {
+                    // The live sync owns the change queue and its own cursor, so
+                    // only one of the two transports may run (see
+                    // `cloud_sync::start_sync_loop`, which guards the other side).
+                    if services::live_sync::enabled_flag(&state.settings_repo) {
+                        services::live_sync::start(app_handle.clone());
+                    } else if settings.cloud_sync_enabled && !settings.webdav_url.is_empty() {
                         services::cloud_sync::start_sync_loop(app_handle.clone());
                     }
                 }
