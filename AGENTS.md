@@ -21,7 +21,7 @@ Release: keep `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.t
 
 ## Architecture
 
-ClipNote (剪记) is a local-first Windows clipboard manager built with **Tauri 2 + React 19 + TypeScript + Rust**. The UI is in Chinese. All data lives in local SQLite; the only network paths are user-configured WebDAV (sync + backup) and link-title fetching.
+ClipNote (剪记) is a local-first Windows clipboard manager built with **Tauri 2 + React 19 + TypeScript + Rust**. The UI is in Chinese. All data lives in local SQLite; the only network paths are user-configured WebDAV (sync + backup), an optional self-hosted live sync server, and link-title fetching.
 
 ### Frontend (`src/`)
 
@@ -37,7 +37,7 @@ ClipNote (剪记) is a local-first Windows clipboard manager built with **Tauri 
 
 DDD-style layout:
 - **`commands/`** — Tauri `#[tauri::command]` handlers (thin, delegate to services/repos). All are registered in one `generate_handler!` list in `lib.rs`.
-- **`services/`** — Business logic: `clipboard_listener.rs` (Win32 listener), `pipeline/` (discovery → transform → validation → persistence → distribution), `cloud_sync.rs`, `webdav.rs`, `backup.rs`, `sensitive_detector.rs`, `sensitive_align.rs`, `window_tracker.rs`, `top_snap.rs`, `edge_watcher.rs`, `paste_queue.rs`, `ocr.rs`, `tray.rs`.
+- **`services/`** — Business logic: `clipboard_listener.rs` (Win32 listener), `pipeline/` (discovery → transform → validation → persistence → distribution), `cloud_sync.rs`, `webdav.rs`, `live_sync/` (`outbox` → `session` → `apply`), `backup.rs`, `sensitive_detector.rs`, `sensitive_align.rs`, `window_tracker.rs`, `top_snap.rs`, `edge_watcher.rs`, `paste_queue.rs`, `ocr.rs`, `tray.rs`.
 - **`infrastructure/repository/`** — SQLite via `rusqlite`: `clipboard_repo.rs`, `settings_repo.rs`, `tag_repo.rs`, `migrations.rs`.
 - **`domain/models.rs`** — Shared types (`ClipboardEntry`, `Settings`) and domain helpers.
 - **`global_state.rs`** — Cross-thread globals (privacy categories, custom patterns, excluded apps, current data dir).
@@ -67,6 +67,16 @@ Data lives in `%LOCALAPPDATA%\ClipNote\` (`clipnote.db`, `attachments/`, `snapsh
 Incremental, server-logic-free WebDAV sync. Each device has a uuid v4 `device_id`; uploads are written as `devices/<id>/ops/<seq:08>.json` (≤200 entries per op) with the seq taken from `sync_upload_state.last_op_seq`. Download applies remote ops idempotently using `sync_applied_ops` as a per-device cursor. Deletes propagate as tombstones matched by `content_hash` (pinned entries are never deleted remotely). Images travel as `blobs/<hash[0..2]>/<hash>.blob`. A periodic `full.json` re-aligns settings (whitelist), tags, snippets and file favorites. The loop runs on its own thread (default 120s incremental / 3600s full).
 
 **Sensitive entries are never uploaded** — they stay local-only until end-to-end encrypted sync ships. The upload loop skips them (the upload cursor still advances past them), and `is_sensitive` rows arriving from older peers are re-encrypted across all four content fields on download so the stored shape matches `add_clipboard`.
+
+### Live sync
+
+Optional real-time transport to a self-hosted server (`sync-server/`, wire types in `sync-protocol/`; design in `docs/live-sync.md`). The server orders changes and is the arbiter; every device keeps its full local history. No server configured means no change from a purely local install.
+
+The client never notifies the sync from a write path. Database triggers on `clipboard_history` write one row per changed entry into `sync_outbox`, so nothing can forget to; three guards keep that honest — nothing is queued while `db.live_sync_enabled` is not `'true'`, nothing while `sync_live_state.apply_depth > 0` (remote data being applied — this is the echo gate), and nothing for hash `0`. `ver` counts re-queues so an acknowledgement matched on `(hash, ver)` never drops a change made while a batch was in flight.
+
+`outbox.rs` builds a batch from the entries' *current* state, `session.rs` owns the socket (hello → resume/snapshot → push/apply, 200 ms outbox tick, exponential backoff), `apply.rs` writes a batch in one transaction with `apply_depth` raised so the triggers stay silent. Images are separate HTTP uploads done *before* the entry that points at them, and an entry whose upload failed stays queued. `SetPinned` is a separate command from `upsert` so pinning cannot resurrect an entry the server deleted.
+
+The two transports are mutually exclusive: `cloud_sync::start_sync_loop` refuses to run while live sync is active, because live sync owns the outbox and its own cursor. The access key is DPAPI-ciphered under `db.live_sync_key` and never reaches the frontend — only `has_key` does. CI job `sync` is the only place the server is compiled (the deployment box has no Rust toolchain) and uploads the release binary as an artifact.
 
 ### Backup
 
