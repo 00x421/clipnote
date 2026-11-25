@@ -1,6 +1,6 @@
 [package]
 name = "clipnote"
-version = "0.1.13"
+version = "0.2.0"
 description = "剪记 - 本地剪贴板工具"
 authors = ["ClipNote"]
 edition = "2021"
