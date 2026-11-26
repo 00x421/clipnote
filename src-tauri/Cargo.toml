@@ -28,7 +28,10 @@ base64 = "0.22"
 tokio = { version = "1", features = ["full"] }
 chrono = { version = "0.4", features = ["serde"] }
 log = "0.4"
-tokio-tungstenite = "0.24"
+# The default features are connect + handshake only, with no TLS backend, so a
+# `wss://` endpoint would fail to connect. Native roots let the client trust the
+# system store, which is where a normal certificate lives.
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
 futures-util = "0.3"
 env_logger = "0.11"
 dirs = "6"
