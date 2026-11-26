@@ -300,12 +300,26 @@ clipnote-server key rotate           # 轮换密钥
 **服务端只监听本机。** 8787 不对公网开放，HTTPS 由反向代理负责，客户端填的是 `wss://` 域名地址。
 
 **HTTPS**：沿用目标机器现有的做法，每个服务一个子域名，一张 Let's Encrypt 证书，nginx 转发到本机端口。
-80 端口那一段照抄现有站点（用于验证证书和跳转），443 这一段如下：
+80 端口那一段照抄现有站点（用于验证证书和跳转）。下面这份 443 配置就是线上在跑的
+`/etc/nginx/sites-available/clipnote`：
 
 ```
 map $http_upgrade $clipnote_connection_upgrade {
     default upgrade;
-    ''      close;
+    ""      "";
+}
+
+server {
+    listen 80;
+    server_name sync.example.com;
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/html;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
 }
 
 server {
@@ -315,6 +329,8 @@ server {
     ssl_certificate     /etc/letsencrypt/live/sync.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/sync.example.com/privkey.pem;
     ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_session_cache   shared:CLIPNOTE_SSL:10m;
+    ssl_session_timeout 1d;
 
     client_max_body_size 64m;       # 数据块默认上限 50 MB，nginx 默认只放行 1 MB
 
@@ -325,13 +341,20 @@ server {
         proxy_set_header Connection $clipnote_connection_upgrade;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_read_timeout 300s;    # 要大于心跳间隔
+
+        proxy_read_timeout 300s;    # 要大于心跳间隔（30 秒）
+        proxy_send_timeout 300s;
+        proxy_buffering off;            # 攒着会让"立刻收到"变成"稍后收到"
+        proxy_request_buffering off;
     }
 }
 ```
 
-三个容易踩的坑，都写进部署说明：`map` 的变量名在整份 nginx 配置里必须唯一；不放开 `client_max_body_size`，图片上传会被 nginx 以 413 拒掉；
-`proxy_read_timeout` 小于心跳间隔时，空闲连接会被反复掐断。
+四个容易踩的坑，都写进部署说明：`map` 的变量名在整份 nginx 配置里必须唯一（这里用
+`$clipnote_connection_upgrade`，与已有的 `$pi_connection_upgrade` 区分开）；不放开
+`client_max_body_size`，图片上传会被 nginx 以 413 拒掉；`proxy_read_timeout` 小于心跳间隔时，
+空闲连接会被反复掐断；**`map` 的空值必须写 `""  "";` 而不是 `""  close;`** —— 后者会给
+普通 HTTP 请求也塞一个 `Connection: close`，把上传后的连接直接断掉。
 
 **进程管理**：`sync-server/clipnote-server.service` 是可直接用的 systemd 单元，常驻并开机自启。
 它以一个只能写 `/var/lib/clipnote-sync` 的专用账户运行，`ProtectSystem=strict` 加上 `ReadWritePaths`
@@ -397,20 +420,41 @@ sudo -u clipnote /usr/local/bin/clipnote-server --data-dir /var/lib/clipnote-syn
 | 0 准备 | 抽出共享协议包；加表和触发器，但触发器只在启用后才写入 | 完成：177 条测试（原 170 + 触发器 4 + 序号分配 3） |
 | 1 服务端 | 握手、鉴权、权威状态、变更日志、补齐、全量、压缩 | 完成：13 条真 socket 测试 |
 | 2 客户端 | 连接、待发队列、应用变更、界面刷新、设置页、与 WebDAV 互斥 | 代码完成，编译与单测绿；**尚未在两台真机上跑过** |
-| 3 部署 | Linux 构建（CI 产出 artifact）、systemd 单元、nginx 站点；更新 `AGENTS.md` 和 `CLAUDE.md` | 待做：需要先定子域名和 DNS |
+| 3 部署 | Linux 构建（CI 产出 artifact）、systemd 单元、nginx 站点；更新 `AGENTS.md` 和 `CLAUDE.md` | 完成：见第 19 节，`https://sync.example.com` 已在跑 |
 
-## 19. 已核对与待确认
+## 19. 部署现状
 
-**已核对**（登录目标服务器只读查看过）：
+**线上**：`https://sync.example.com` → nginx → `127.0.0.1:8787`，systemd 常驻、开机自启。
+数据在 `/var/lib/clipnote-sync/data`，以专用账户 `clipnote` 运行，可写范围只有那个目录。
 
-- 系统是 Ubuntu 24.04，x86_64。
-- HTTPS 已经由 nginx 加 certbot 负责，每个服务一个子域名。同步服务端照这个模式接入，不引入 Caddy。
-- 防火墙默认拒绝入站，只开 22、80、443。服务端只监听本机，不需要新开端口。
-- 服务器上没有 Rust 工具链，二进制由 CI 构建。
+**验收记录**（都在目标服务器上跑过，通过公网域名）：
+
+| 检查 | 结果 |
+|---|---|
+| `curl /healthz` | `ok` |
+| 80 端口 | 301 → https |
+| 证书 | `CN=sync.example.com`，到 2027-02-24 |
+| WebSocket 无密钥 / 错密钥 | 401 / 401（未升级） |
+| WebSocket 正确密钥 | 101，`hello` 收到 `welcome`，`mode=snapshot` |
+| 数据块无密钥 / 缺块 / 3 MB 上传再读回 | 401 / 404 / 204 → 200，字节一致 |
+| 常驻内存 | 约 6 MB |
+
+**踩到并修掉的两个真问题**（都写进了上面的配置与依赖说明）：
+
+1. `tokio-tungstenite` 的默认 feature 只有 `connect` + `handshake`，**没有 TLS 后端**，
+   `connect_async` 打 `wss://` 会直接失败。已改为 `rustls-tls-native-roots`。
+2. nginx 的 `map` 空值如果写成 `""  close;`，普通 HTTP 上传之后连接会被立刻关掉；
+   必须写 `""  "";`，即「没有 Upgrade 头就不动 Connection」。
+
+另外记一笔排查过程：用 `curl` 测 WebSocket 会得到 400 `Connection header did not include
+'upgrade'`，那是 **curl 协商了 HTTP/2** 的产物 —— HTTP/2 里 `Connection` 头本身非法。
+真实客户端走 HTTP/1.1 升级，不受影响。要复现升级必须加 `--http1.1`，但即使加了，
+curl 也发不出 WebSocket 帧，真正验证 `hello`/`welcome` 要用能发帧的客户端。
+
+**仍需你做的**：在两台机器上发布 0.2.0 并实测。**客户端从未在两台真机上跑过**，
+睡眠唤醒、断网重连、切换网络都还没验证；发版后按实际情况修。
 
 **仍是默认值，不同意直接改**：
 
-1. 发布版本号 0.2.0，因为这是新功能，不是修补。
+1. 发布版本号 0.2.0，因为这是新功能，不是修补（已照此发布）。
 2. 设置类数据以后改的为准，见第 8 节的取舍。
-
-**部署时要你动手的一件事**：给同步服务端选一个子域名并添加 DNS 记录。证书用现有的 certbot 签。
