@@ -104,6 +104,21 @@ Design token system in `tokens.css` (`:root` + `.dark`). Glass themes (mica/acry
 - `clip_fts_update` must keep its `WHEN` clause and the `idx_clipboard_pin_ts` index must stay: without them every `use_count`/`timestamp`/`is_pinned` bump re-tokenizes a row (i.e. every paste re-indexes, and every page sorts in a temp B-tree)
 - WebDAV blobs are content-addressed, so the sync loop PUTs without a HEAD probe and memoizes directory creation per hash prefix
 
+## Operating notes for agents
+
+Two ways this repository has been diagnosed wrongly, both worth not repeating:
+
+- **A tool hanging is not a negative result.** `--password ""` is parsed by
+  PowerShell as "argument not supplied", so the CLI falls back to an interactive
+  prompt and blocks. That looks identical to "this password is wrong", and a
+  whole wrong conclusion was built on it. When a CLI offers an optional value,
+  pass empty strings through `cmd /c` and confirm the exit code, or prove the
+  claim some other way.
+- **Check the doc before trusting it.** `AGENTS.md` claimed the signing key was
+  not on this machine; it was, and that stale line fed the same wrong trail.
+  When a conclusion contradicts the user's own memory, verify against the files
+  first and say which evidence is weak.
+
 ## Commit style
 
 Chinese user. Commit messages in English, concise. The user is the sole author — every commit must be authored and committed as `00x421 <715157670@qq.com>`; never set a different author or committer, never add `Co-Authored-By` or other tool trailers. Ask before pushing to remote.
@@ -123,8 +138,13 @@ with `A public key has been found, but no private key`.
 - The key id is `D1BFEB22C3C4CD62` and must not change: every installed build
   pins its public key, so a release signed by any other key is rejected by them
   (verified against `ClipNote_0.1.12_x64-setup.exe.sig`, whose signature carries
-  key id `62CDC4C322EBBFD1` = that id in little-endian). The private half is not
-  on this machine — copy it in before publishing, and never regenerate it.
+ key id `62CDC4C322EBBFD1` = that id in little-endian). The private half IS on
+  this machine (a backup lives in `Desktop\clipnote-key`, byte-identical), and
+  it must never be regenerated.
+- **The private key has an empty password.** `tauri signer generate` wrapped it
+  with scrypt anyway, so the file still says `rsign encrypted secret key` — that
+  header means "wrapped", not "a non-empty password is required". An empty
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` is correct and signs fine.
 - A build embeds whatever pubkey `tauri.conf.json` had at compile time, so an
   installer produced while the config held the wrong key is itself unusable:
   fix the config, rebuild, then publish.
