@@ -33,6 +33,10 @@ export function useSnapMode({ windowPinned, setWindowPinned, dispatch }: UseSnap
   // This is not a mode of its own: the mode only changes once the backend has
   // answered, so a failed call cannot leave the UI ahead of the window.
   const busyRef = useRef(false);
+  // Whether the window was pinned before snap mode cleared it. Entering clears the
+  // pin, so exiting has to put both the window and this state back or the title bar
+  // reports a pin that is no longer active.
+  const pinnedBeforeSnap = useRef(false);
 
   // `snap_enter` leaves the window alpha-gated (shown but fully transparent) until
   // the webview has painted a complete frame; see the comment on the Rust command.
@@ -50,6 +54,7 @@ export function useSnapMode({ windowPinned, setWindowPinned, dispatch }: UseSnap
     if (busyRef.current) return;
     busyRef.current = true;
     try {
+      pinnedBeforeSnap.current = windowPinned;
       if (windowPinned) { setWindowPinned(false); await api.setWindowPinned(false); }
       await api.snapEnter(edge);
       dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
@@ -85,10 +90,15 @@ export function useSnapMode({ windowPinned, setWindowPinned, dispatch }: UseSnap
 
   const exitSnap = useCallback(async () => {
     try {
-      dispatch({ type: 'SET_WINDOW_MODE', payload: 'normal' });
+      // Restore the window first, then let React swap back to the main layout.
+      // The other order mounts `.app-window` while the window is still panel
+      // sized, so `useWindowManager` reads a 360 px client width, auto-collapses
+      // the sidebar, and the window looks unrestored even when it is not.
       await api.snapRestore();
+      dispatch({ type: 'SET_WINDOW_MODE', payload: 'normal' });
+      setWindowPinned(pinnedBeforeSnap.current);
     } catch (e) { console.error('exitSnap failed:', e); }
-  }, [dispatch]);
+  }, [dispatch, setWindowPinned]);
 
   useSnapShortcut(useCallback(() => {
     if (windowMode === 'normal') enterSnap();

@@ -96,6 +96,62 @@ fn snap_geometry(edge: &str, wa_x: f64, wa_y: f64, wa_w: f64, wa_h: f64) -> (f64
     }
 }
 
+/// Whether the current window should be recorded as "the geometry to come back
+/// to".
+///
+/// Split out from the command so the decision can be tested without a window: it
+/// is the difference between a recoverable and an unrecoverable bug. Recording a
+/// panel-sized window as the user's geometry makes every later restore faithfully
+/// restore panel dimensions, which is what a window stuck at panel size looks like.
+fn should_snapshot(already_saved: bool, window: (u32, u32), panel: Option<(u32, u32)>) -> bool {
+    if already_saved {
+        return false;
+    }
+    match panel {
+        // A tolerance of two pixels absorbs the rounding in DPI conversion without
+        // accepting a genuinely different size.
+        Some((panel_w, panel_h)) => {
+            !(window.0.abs_diff(panel_w) <= 2 && window.1.abs_diff(panel_h) <= 2)
+        }
+        None => true,
+    }
+}
+
+/// The physical size `snap_geometry` gives this edge.
+///
+/// Used to recognise a window that is still parked as a panel: recording that as
+/// the user's geometry is what turned a restore that once failed into a window
+/// permanently stuck at panel size.
+fn panel_physical_size(window: &tauri::WebviewWindow, edge: Edge) -> Option<(u32, u32)> {
+    let (wa_x, wa_y, wa_w, wa_h) = get_work_area(window).ok()?;
+    let (_, _, w, h) = snap_geometry(edge.as_str(), wa_x, wa_y, wa_w, wa_h);
+    let scale = window.scale_factor().ok()?;
+    Some((
+        (w * scale).round().max(0.0) as u32,
+        (h * scale).round().max(0.0) as u32,
+    ))
+}
+
+/// Append one line to `snap-diag.log` in the data directory.
+///
+/// A release build has no console, so `log::info!` from a snap session is
+/// invisible after the fact and the only feedback loop was "it still looks
+/// wrong". This stays tiny and best-effort: a diagnostic must never be able to
+/// break the feature it observes.
+fn diag(message: impl AsRef<str>) {
+    let path = crate::global_state::get_current_data_dir().join("snap-diag.log");
+    if let Ok(meta) = std::fs::metadata(&path) {
+        if meta.len() > 64 * 1024 {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        use std::io::Write;
+        let stamp = chrono::Local::now().format("%H:%M:%S%.3f");
+        let _ = writeln!(file, "{stamp} {}", message.as_ref());
+    }
+}
+
 /// Bumped on every reveal decision. A pending watchdog compares against the
 /// generation it was spawned with, so it can never lift the gate of a later enter.
 static SNAP_REVEAL_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -203,22 +259,50 @@ pub fn snap_enter(app: tauri::AppHandle, edge: String) -> Result<(), String> {
     let from = window_mode::transition(WindowMode::Snap(edge))?;
     let revert = RevertMode::new(from);
 
-    // Save current geometry before switching to snap layout (only on first entry from normal mode)
+    // Snapshot what the window looked like as an ordinary window. Three guards
+    // keep a panel from ever being recorded as the user's geometry, because that
+    // is unrecoverable: a later restore would faithfully restore panel size.
+    //   * a stale dock means the sliver on screen is not a user position;
+    //   * an existing snapshot means this is a re-enter (pill -> snap), not a
+    //     fresh one, so the original position must not be overwritten;
+    //   * a window whose size already equals the panel geometry is a leftover
+    //     from a restore that did not finish.
     if !was_docked {
-        let mut geo = crate::global_state::PRE_SNAP_GEOMETRY.lock().unwrap_or_else(|e| e.into_inner());
-        if geo.is_none() {
-            if let Ok(size) = window.outer_size() {
-                if let Ok(pos) = window.outer_position() {
-                    let sf = window.scale_factor().unwrap_or(1.0);
-                    *geo = Some((
-                        pos.x as f64 / sf,
-                        pos.y as f64 / sf,
-                        size.width as f64 / sf,
-                        size.height as f64 / sf,
+        let size = window.outer_size().ok();
+        let pos = window.outer_position().ok();
+        match (size, pos) {
+            (Some(size), Some(pos)) => {
+                let panel = panel_physical_size(&window, edge);
+
+                let mut geo = crate::global_state::PRE_SNAP_GEOMETRY
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if should_snapshot(geo.is_some(), (size.width, size.height), panel) {
+                    let pinned = window.is_always_on_top().unwrap_or(false);
+                    *geo = Some(crate::global_state::PreSnapGeometry {
+                        x: pos.x,
+                        y: pos.y,
+                        width: size.width,
+                        height: size.height,
+                        pinned,
+                    });
+                    diag(format!(
+                        "enter: saved {}x{} at ({}, {}) pinned={pinned}",
+                        size.width, size.height, pos.x, pos.y
+                    ));
+                } else {
+                    diag(format!(
+                        "enter: not saving (already_saved={}) window {}x{}",
+                        geo.is_some(),
+                        size.width,
+                        size.height
                     ));
                 }
             }
+            _ => diag("enter: could not read the window geometry, nothing saved"),
         }
+    } else {
+        diag("enter: skipped the save because a top dock was active");
     }
 
     let (px, py, pw, ph) = snap_geometry(edge.as_str(), wa_x, wa_y, wa_w, wa_h);
@@ -304,55 +388,95 @@ pub fn snap_restore(app: tauri::AppHandle) -> Result<(), String> {
     // claimed and drag-to-top docking dead for the rest of the session.
     let _finish = RevertMode::new(WindowMode::Normal);
 
-    // Read the saved geometry without taking it: a failing set_size/set_position
-    // must not throw away where the user actually had the window.
+    // Taken, not read: the snapshot describes one snap session and must not be
+    // applied twice. If a call below fails the snapshot is gone rather than
+    // stale, and `snap_enter`'s panel guard keeps the leftover panel geometry
+    // from being recorded as the user's — the next exit then falls back to the
+    // configured size instead of restoring panel dimensions forever.
     let saved = {
-        let geo = crate::global_state::PRE_SNAP_GEOMETRY
+        let mut geo = crate::global_state::PRE_SNAP_GEOMETRY
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        *geo
+        geo.take()
     };
-    if let Some((x, y, w, h)) = saved {
-        window.set_size(tauri::LogicalSize::new(w, h)).map_err(|e| e.to_string())?;
-        window.set_position(tauri::LogicalPosition::new(x, y)).map_err(|e| e.to_string())?;
-        *crate::global_state::PRE_SNAP_GEOMETRY
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = None;
-    } else {
-        // Restore the size the app starts with, read from `tauri.conf.json`
-        // instead of being hard-coded. The old literal said 600×500 while the
-        // config said 520×440, so leaving snap mode without a saved geometry
-        // (a window that had been docked to the top never records one) resized
-        // the window to a size it had never been.
-        let default_size = app
-            .config()
-            .app
-            .windows
-            .iter()
-            .find(|w| w.label == "main")
-            .map(|w| (w.width, w.height));
-        if let Some((w, h)) = default_size {
-            window
-                .set_size(tauri::LogicalSize::new(w, h))
-                .map_err(|e| e.to_string())?;
-        }
-        window.center().map_err(|e| e.to_string())?;
-    }
-    window.set_always_on_top(false).map_err(|e| e.to_string())?;
-    window.set_skip_taskbar(false).map_err(|e| e.to_string())?;
+    let before = window.outer_size().ok();
+
+    // Geometry before styles. `set_resizable` and `set_skip_taskbar` repaint the
+    // frame (SWP_FRAMECHANGED), and a frame repaint between the two calls can
+    // clamp or discard the size that was just set.
     window.set_resizable(true).map_err(|e| e.to_string())?;
-    window.set_focusable(true).map_err(|e| e.to_string())?;
+
+    let pinned = match saved {
+        Some(geometry) => {
+            // Physical pixels, matching what `outer_size` / `outer_position`
+            // return: no logical round trip, so no DPI rounding drift.
+            window
+                .set_size(tauri::PhysicalSize::new(geometry.width, geometry.height))
+                .map_err(|e| e.to_string())?;
+            window
+                .set_position(tauri::PhysicalPosition::new(geometry.x, geometry.y))
+                .map_err(|e| e.to_string())?;
+            diag(format!(
+                "restore: applied {}x{} at ({}, {}) pinned={}",
+                geometry.width, geometry.height, geometry.x, geometry.y, geometry.pinned
+            ));
+            geometry.pinned
+        }
+        None => {
+            // Nothing to restore: use the size the app starts with, read from
+            // `tauri.conf.json` rather than a hard-coded literal. The old literal
+            // said 600×500 while the config said 520×440, so this path resized
+            // the window to a size it had never been.
+            let default_size = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|w| w.label == "main")
+                .map(|w| (w.width, w.height));
+            if let Some((w, h)) = default_size {
+                window
+                    .set_size(tauri::LogicalSize::new(w, h))
+                    .map_err(|e| e.to_string())?;
+            }
+            window.center().map_err(|e| e.to_string())?;
+            diag("restore: no saved geometry, used the configured size and centered");
+            false
+        }
+    };
+
+    window.set_skip_taskbar(false).map_err(|e| e.to_string())?;
 
     #[cfg(target_os = "windows")]
     if let Ok(hwnd) = window.hwnd() {
-        set_no_activate(HWND(hwnd.0), false);
         set_window_alpha(HWND(hwnd.0), 255);
         set_click_through(HWND(hwnd.0), false);
     }
     // The panel may be hidden (collapsed), so restoring has to reveal it again.
     window.show().map_err(|e| e.to_string())?;
 
+    // Pinned is part of "what the window looked like": `snap_enter` clears it, so
+    // leaving it cleared would hand back an unpinned window whose title bar still
+    // shows the pin as active. One implementation, shared with the pin button.
+    let _ = crate::commands::quick_panel::set_window_pinned(app.clone(), pinned);
+    if !pinned {
+        let _ = window.set_focus();
+    }
+
+    let after = window.outer_size().ok();
+    diag(format!(
+        "restore: size {} -> {}",
+        describe(before),
+        describe(after)
+    ));
     Ok(())
+}
+
+fn describe(size: Option<tauri::PhysicalSize<u32>>) -> String {
+    match size {
+        Some(s) => format!("{}x{}", s.width, s.height),
+        None => "?".into(),
+    }
 }
 
 #[tauri::command]
@@ -372,4 +496,52 @@ pub fn snap_watch_start(app: tauri::AppHandle, edge: String) -> Result<(), Strin
 pub fn snap_watch_stop() -> Result<(), String> {
     crate::services::edge_watcher::stop_edge_watcher();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PANEL_TOP: (u32, u32) = (1936, 212);
+
+    #[test]
+    fn an_ordinary_window_is_recorded() {
+        assert!(should_snapshot(false, (520, 440), Some(PANEL_TOP)));
+    }
+
+    #[test]
+    fn a_panel_sized_window_is_never_recorded() {
+        // This is the unrecoverable case: recording the panel as the user's
+        // geometry makes every later restore put the panel size back.
+        assert!(!should_snapshot(false, PANEL_TOP, Some(PANEL_TOP)));
+    }
+
+    #[test]
+    fn a_size_within_rounding_tolerance_still_counts_as_the_panel() {
+        assert!(!should_snapshot(false, (1936, 213), Some(PANEL_TOP)));
+        assert!(!should_snapshot(false, (1935, 211), Some(PANEL_TOP)));
+    }
+
+    #[test]
+    fn a_clearly_different_size_is_recorded() {
+        // Taller than the panel by more than the tolerance: a real window.
+        assert!(should_snapshot(false, (1936, 300), Some(PANEL_TOP)));
+        // Same height but a normal width: also a real window.
+        assert!(should_snapshot(false, (520, 212), Some(PANEL_TOP)));
+    }
+
+    #[test]
+    fn an_existing_snapshot_is_never_overwritten() {
+        // A re-enter (pill -> snap) must keep the original position, otherwise the
+        // first exit would "restore" the panel it was already showing.
+        assert!(!should_snapshot(true, (520, 440), Some(PANEL_TOP)));
+        assert!(!should_snapshot(true, PANEL_TOP, Some(PANEL_TOP)));
+    }
+
+    #[test]
+    fn an_unknown_panel_size_still_allows_a_snapshot() {
+        // If the work area could not be read there is nothing to compare against;
+        // recording something is better than losing the window's position.
+        assert!(should_snapshot(false, (520, 440), None));
+    }
 }
