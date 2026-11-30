@@ -4,8 +4,25 @@ use std::sync::Mutex;
 /// Last foreground window handle that is NOT our own app
 pub static LAST_ACTIVE_HWND: AtomicUsize = AtomicUsize::new(0);
 
-/// Saved window geometry before entering snap mode: (x, y, width, height) in logical pixels
-pub static PRE_SNAP_GEOMETRY: Mutex<Option<(f64, f64, f64, f64)>> = Mutex::new(None);
+/// What the window looked like before snap mode took it over.
+///
+/// Physical pixels, not logical: the value is written by `outer_size` /
+/// `outer_position` and read back by `set_size` / `set_position`, so keeping it
+/// in the units those calls actually use removes the two floating-point DPI
+/// conversions a logical round trip used to perform.
+#[derive(Clone, Copy, Debug)]
+pub struct PreSnapGeometry {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    /// Whether the window was pinned (always-on-top) before entering. `snap_enter`
+    /// clears it, so restoring has to put it back or the title bar keeps showing a
+    /// pin that is no longer active.
+    pub pinned: bool,
+}
+
+pub static PRE_SNAP_GEOMETRY: Mutex<Option<PreSnapGeometry>> = Mutex::new(None);
 
 /// Current data directory, initialized at startup and updated on migration.
 pub static DATA_DIR: Mutex<Option<String>> = Mutex::new(None);
