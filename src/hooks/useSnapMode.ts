@@ -89,15 +89,32 @@ export function useSnapMode({ windowPinned, setWindowPinned, dispatch }: UseSnap
   }, [dispatch, edge, revealAfterPaint]);
 
   const exitSnap = useCallback(async () => {
+    // Every other transition in this hook is gated this way. Without it the panel's
+    // close button, the Escape handler and the tray's `show-main-window` listener can
+    // all be in flight at once, and the edge watcher still considers itself armed
+    // while the restore runs.
+    if (busyRef.current) return;
+    busyRef.current = true;
+    // Recorded before the await: `snap_restore` always hands back an unpinned window
+    // and the panel's controller (this hook) is the only side that knows whether the
+    // user had it pinned.
+    modeRef.current = 'normal';
     try {
-      // Restore the window first, then let React swap back to the main layout.
-      // The other order mounts `.app-window` while the window is still panel
-      // sized, so `useWindowManager` reads a 360 px client width, auto-collapses
-      // the sidebar, and the window looks unrestored even when it is not.
+      // Restore the window first, then let React swap back to the main layout. The
+      // other order mounts `.app-window` while the window is still panel sized, so
+      // `useWindowManager` reads a 360 px client width and auto-collapses the sidebar.
       await api.snapRestore();
+      await api.setWindowPinned(pinnedBeforeSnap.current);
+    } catch (e) {
+      // The backend lands on `normal` even when a window call fails, so the UI has to
+      // follow it: otherwise the panel keeps rendering over a normal window and the
+      // snap hotkey can no longer leave it.
+      console.error('exitSnap failed:', e);
+    } finally {
       dispatch({ type: 'SET_WINDOW_MODE', payload: 'normal' });
       setWindowPinned(pinnedBeforeSnap.current);
-    } catch (e) { console.error('exitSnap failed:', e); }
+      busyRef.current = false;
+    }
   }, [dispatch, setWindowPinned]);
 
   useSnapShortcut(useCallback(() => {

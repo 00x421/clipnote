@@ -10,21 +10,20 @@ pub static LAST_ACTIVE_HWND: AtomicUsize = AtomicUsize::new(0);
 /// `outer_position` and read back by `set_size` / `set_position`, so keeping it
 /// in the units those calls actually use removes the two floating-point DPI
 /// conversions a logical round trip used to perform.
+///
+/// The pinned state is deliberately *not* here. `useSnapMode` clears the pin
+/// before calling `snap_enter`, so reading it there would always record `false`;
+/// the frontend already tracks the user's preference and re-applies it through
+/// `set_window_pinned` after the geometry is restored.
 #[derive(Clone, Copy, Debug)]
 pub struct PreSnapGeometry {
     pub x: i32,
     pub y: i32,
     pub width: u32,
     pub height: u32,
-    /// Whether the window was pinned (always-on-top) before entering. `snap_enter`
-    /// clears it, so restoring has to put it back or the title bar keeps showing a
-    /// pin that is no longer active.
-    pub pinned: bool,
 }
 
 pub static PRE_SNAP_GEOMETRY: Mutex<Option<PreSnapGeometry>> = Mutex::new(None);
-
-/// Current data directory, initialized at startup and updated on migration.
 pub static DATA_DIR: Mutex<Option<String>> = Mutex::new(None);
 
 /// Returns the current data directory path, falling back to the default.
