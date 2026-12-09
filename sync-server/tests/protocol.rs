@@ -162,6 +162,7 @@ async fn hello(ws: &mut Ws, id: &str, cursor: Option<u64>) -> ResumeMode {
             v: PROTOCOL_VERSION,
             device: device(id),
             cursor,
+            probe: false,
         },
     )
     .await;
@@ -391,6 +392,7 @@ async fn a_protocol_version_mismatch_is_fatal() {
             v: PROTOCOL_VERSION + 1,
             device: device("dev-a"),
             cursor: None,
+            probe: false,
         },
     )
     .await;
@@ -400,6 +402,61 @@ async fn a_protocol_version_mismatch_is_fatal() {
             assert!(fatal);
         }
         other => panic!("expected an error, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_probe_is_answered_but_never_recorded_as_a_device() {
+    let server = TestServer::start().await;
+
+    // The settings screen's "test" button: it has to see a welcome, so the address
+    // and key are proven, but it must leave no trace.
+    let mut probe = connect(&server.url(), KEY).await;
+    send(
+        &mut probe,
+        ClientMessage::Hello {
+            v: PROTOCOL_VERSION,
+            device: device("probe-only"),
+            cursor: None,
+            probe: true,
+        },
+    )
+    .await;
+    match recv(&mut probe).await {
+        ServerMessage::Welcome { devices, mode, .. } => {
+            assert_eq!(mode, ResumeMode::Snapshot);
+            assert!(
+                devices.iter().all(|d| d.id != "probe-only"),
+                "a probe must not appear in its own device list"
+            );
+        }
+        other => panic!("expected welcome, got {other:?}"),
+    }
+
+    // A real device connecting afterwards must not see the probe either.
+    let mut ws = connect(&server.url(), KEY).await;
+    send(
+        &mut ws,
+        ClientMessage::Hello {
+            v: PROTOCOL_VERSION,
+            device: device("dev-a"),
+            cursor: None,
+            probe: false,
+        },
+    )
+    .await;
+    match recv(&mut ws).await {
+        ServerMessage::Welcome { devices, .. } => {
+            assert!(
+                devices.iter().all(|d| d.id != "probe-only"),
+                "a probe must never be recorded: {devices:?}"
+            );
+            assert!(
+                devices.iter().any(|d| d.id == "dev-a"),
+                "a real connection is recorded: {devices:?}"
+            );
+        }
+        other => panic!("expected welcome, got {other:?}"),
     }
 }
 

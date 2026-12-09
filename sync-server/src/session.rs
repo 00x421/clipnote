@@ -35,12 +35,12 @@ pub async fn run(mut socket: WebSocket, ctx: SessionContext) {
     // 1. Handshake.
     let hello = match tokio::time::timeout(Duration::from_secs(10), socket.next()).await {
         Ok(Some(Ok(Message::Text(text)))) => match clipnote_sync_protocol::from_json::<ClientMessage>(&text) {
-            Ok(ClientMessage::Hello { v, device, cursor }) => Some((v, device, cursor)),
+            Ok(ClientMessage::Hello { v, device, cursor, probe }) => Some((v, device, cursor, probe)),
             _ => None,
         },
         _ => None,
     };
-    let Some((v, device, cursor)) = hello else {
+    let Some((v, device, cursor, probe)) = hello else {
         let _ = send(&mut socket, &ServerMessage::Error {
             code: ErrorCode::BadMessage,
             message: "expected a hello message first".into(),
@@ -57,6 +57,34 @@ pub async fn run(mut socket: WebSocket, ctx: SessionContext) {
             message: format!("server speaks protocol {PROTOCOL_VERSION}, device sent {v}"),
             fatal: true,
         })
+        .await;
+        let _ = socket.close().await;
+        return;
+    }
+
+    // A probe (the settings screen's "test" button) only has to prove the address
+    // and the key: answering the handshake and closing is the whole contract. It
+    // must not be recorded as a device — it would sit in every device list forever
+    // — and must not be registered with the hub, which would supersede the real
+    // connection this machine already has.
+    if probe {
+        let db = ctx.server.db();
+        let server_id = db
+            .call(|conn| db::ensure_server_id(conn))
+            .await
+            .unwrap_or_default();
+        let _ = send(
+            &mut socket,
+            &ServerMessage::Welcome {
+                v: PROTOCOL_VERSION,
+                server_version: ctx.server.version().to_string(),
+                server_id,
+                // Nothing follows a probe: the client closes once it reads this.
+                mode: ResumeMode::Snapshot,
+                limits: ctx.server.config().limits,
+                devices: Vec::new(),
+            },
+        )
         .await;
         let _ = socket.close().await;
         return;
