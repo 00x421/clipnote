@@ -361,6 +361,11 @@ pub async fn test_connection(url: &str, key: &str) -> Result<String, String> {
         v: protocol_version(),
         device: config.device.clone(),
         cursor: None,
+        // This connection only proves the address and the key. Without the flag the
+        // server records it as a device (it would appear in every device list for
+        // good) and registers it with the hub, superseding the real connection this
+        // machine already has.
+        probe: true,
     };
     let text = clipnote_sync_protocol::to_json(&hello).map_err(|e| e.to_string())?;
     socket

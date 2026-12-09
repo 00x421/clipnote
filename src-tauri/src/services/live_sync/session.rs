@@ -262,6 +262,8 @@ async fn run_session(
             v: super::protocol_version(),
             device: config.device.clone(),
             cursor: session.cursor,
+            // A real connection: this device must be recorded and registered.
+            probe: false,
         },
     )
     .await?;

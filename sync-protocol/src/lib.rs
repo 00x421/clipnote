@@ -321,6 +321,16 @@ pub enum ClientMessage {
         v: u32,
         device: DeviceInfo,
         cursor: Option<u64>,
+        /// Set by the settings screen's "test" button. The server answers the
+        /// handshake so the client can prove the address and key work, but must not
+        /// record the device or register it with the hub: a probe that did either
+        /// would show up in every device list forever and would supersede the real
+        /// connection this machine already has.
+        ///
+        /// Optional on the wire, so a server that predates it still reads the
+        /// message (and treats it as an ordinary connection).
+        #[serde(default, skip_serializing_if = "is_false")]
+        probe: bool,
     },
     Ack { seq: u64 },
     Push { cmds: Vec<Command> },
@@ -401,6 +411,11 @@ pub fn from_json<'a, T: Deserialize<'a>>(text: &'a str) -> Result<T, serde_json:
     serde_json::from_str(text)
 }
 
+/// Serde helper for the boolean fields that are only interesting when true.
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// Serialised size of a value, for the size caps. A value that cannot be
 /// serialised counts as infinitely large, so it is rejected rather than sent.
 pub fn encoded_len<T: Serialize>(value: &T) -> usize {
@@ -458,12 +473,32 @@ mod tests {
                 app_version: "0.2.0".into(),
             },
             cursor: Some(7),
+            probe: false,
         })
         .unwrap();
         assert_eq!(
             hello,
             r#"{"type":"hello","v":1,"device":{"id":"d1","name":"pc","app_version":"0.2.0"},"cursor":7}"#
         );
+        // The probe flag is additive: it must not appear on an ordinary hello, or
+        // every server would see a field it did not ask for, and the frozen JSON
+        // above would silently change.
+        let probe = to_json(&ClientMessage::Hello {
+            v: 1,
+            device: DeviceInfo {
+                id: "probe".into(),
+                name: "probe".into(),
+                app_version: "0.2.0".into(),
+            },
+            cursor: None,
+            probe: true,
+        })
+        .unwrap();
+        assert!(
+            probe.ends_with(r#""probe":true}"#),
+            "a probe must be announced: {probe}"
+        );
+
 
         let ops = to_json(&ServerMessage::Ops {
             ops: vec![Op {
@@ -498,6 +533,7 @@ mod tests {
                 v: PROTOCOL_VERSION,
                 device: DeviceInfo::default_like("d1"),
                 cursor: None,
+                probe: false,
             },
             ClientMessage::Ack { seq: 9 },
             ClientMessage::Push {

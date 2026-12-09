@@ -103,11 +103,28 @@ pub fn live_sync_forget(state: tauri::State<'_, AppState>) -> Result<(), String>
 }
 
 /// Check an address and key without storing either.
+///
+/// A blank key means "use the stored one": the settings screen shows an empty
+/// password field once a key is saved ("已保存，留空则继续使用"), and `connect`
+/// already reads it that way. Requiring a retype here made the test button fail on
+/// a connection that was demonstrably working.
 #[tauri::command(async)]
-pub async fn live_sync_test_connection(url: String, key: Option<String>) -> Result<String, String> {
-    let key = key
-        .map(|k| k.trim().to_string())
-        .filter(|k| !k.is_empty())
-        .ok_or_else(|| "请填写访问密钥".to_string())?;
+pub async fn live_sync_test_connection(
+    state: tauri::State<'_, AppState>,
+    url: String,
+    key: Option<String>,
+) -> Result<String, String> {
+    let url = match url.trim() {
+        "" => live_sync::stored_url(&state.settings_repo),
+        typed => typed.to_string(),
+    };
+    if url.trim().is_empty() {
+        return Err("请填写同步服务器地址".into());
+    }
+    let key = match key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty()) {
+        Some(typed) => typed,
+        None => live_sync::stored_key(&state.settings_repo)
+            .ok_or_else(|| "请填写访问密钥".to_string())?,
+    };
     live_sync::test_connection(url.trim(), &key).await
 }
