@@ -37,63 +37,22 @@ export function useSnapMode({ windowPinned, setWindowPinned, dispatch }: UseSnap
   // pin, so exiting has to put both the window and this state back or the title bar
   // reports a pin that is no longer active.
   const pinnedBeforeSnap = useRef(false);
+  // An exit that arrived while another transition was in flight. Dropping it left
+  // the panel rendered over a window the backend had already restored, so the
+  // request is remembered and run by whichever transition is finishing.
+  const pendingExitRef = useRef(false);
 
-  // `snap_enter` leaves the window alpha-gated (shown but fully transparent) until
-  // the webview has painted a complete frame; see the comment on the Rust command.
-  // Revealing earlier is what put an empty translucent shell on screen ahead of the
-  // cards. The gate has to be lifted here rather than in `SnapPanel` because this
-  // hook is the only funnel for every enter, including a re-enter of a panel that is
-  // already mounted.
-  const revealAfterPaint = useCallback(() => {
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => { void api.snapReveal(); });
-    });
-  }, []);
-
-  const enterSnap = useCallback(async () => {
-    if (busyRef.current) return;
-    busyRef.current = true;
-    try {
-      pinnedBeforeSnap.current = windowPinned;
-      if (windowPinned) { setWindowPinned(false); await api.setWindowPinned(false); }
-      await api.snapEnter(edge);
-      dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
-      revealAfterPaint();
-    } catch (e) { console.error('enterSnap failed:', e); }
-    finally { busyRef.current = false; }
-  }, [dispatch, windowPinned, setWindowPinned, edge, revealAfterPaint]);
-
-  // The backend owns the mode, so it is only adopted once the call returns. It
-  // used to be dispatched first: a call that then failed left the UI claiming a
-  // state the window was not in, which is how a collapsed panel ended up on
-  // screen as an invisible strip.
-  const collapseToPill = useCallback(async () => {
-    if (busyRef.current || modeRef.current !== 'snap') return;
-    busyRef.current = true;
-    try {
-      await api.snapCollapse(edge);
-      dispatch({ type: 'SET_WINDOW_MODE', payload: 'pill' });
-    } catch (e) { console.error('collapseToPill failed:', e); }
-    finally { busyRef.current = false; }
-  }, [dispatch, edge]);
-
-  const expandFromPill = useCallback(async () => {
-    if (busyRef.current || modeRef.current !== 'pill') return;
-    busyRef.current = true;
-    try {
-      await api.snapEnter(edge);
-      dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
-      revealAfterPaint();
-    } catch (e) { console.error('expandFromPill failed:', e); }
-    finally { busyRef.current = false; }
-  }, [dispatch, edge, revealAfterPaint]);
-
+  // Defined before the other transitions so they can hand a pending exit to it
+  // directly: routing it through a ref existed only because `exitSnap` sits below
+  // them, and the ref plus its effect were another thing to keep in sync.
   const exitSnap = useCallback(async () => {
-    // Every other transition in this hook is gated this way. Without it the panel's
-    // close button, the Escape handler and the tray's `show-main-window` listener can
-    // all be in flight at once, and the edge watcher still considers itself armed
-    // while the restore runs.
-    if (busyRef.current) return;
+    // Every other transition in this hook is gated this way, but an exit that is
+    // merely dropped is worse than a dropped enter: the backend may already have
+    // restored, leaving the panel rendered over a normal window with no way out.
+    if (busyRef.current) {
+      pendingExitRef.current = true;
+      return;
+    }
     busyRef.current = true;
     // Recorded before the await: `snap_restore` always hands back an unpinned window
     // and the panel's controller (this hook) is the only side that knows whether the
@@ -114,8 +73,89 @@ export function useSnapMode({ windowPinned, setWindowPinned, dispatch }: UseSnap
       dispatch({ type: 'SET_WINDOW_MODE', payload: 'normal' });
       setWindowPinned(pinnedBeforeSnap.current);
       busyRef.current = false;
+      // An exit requested while this one was running is already satisfied by it, so
+      // the flag must not survive into the next transition and trigger a second,
+      // pointless restore.
+      pendingExitRef.current = false;
     }
   }, [dispatch, setWindowPinned]);
+
+  // Clears the in-flight gate and runs an exit that was refused during this
+  // transition. Only the non-exit transitions call it: an exit arriving during an
+  // exit is already being served by that exit.
+  const finishAndDrain = useCallback(() => {
+    busyRef.current = false;
+    if (!pendingExitRef.current) return;
+    pendingExitRef.current = false;
+    // `normal` means the enter never reached the backend, so there is nothing to
+    // leave. Every other mode means a panel (or a collapsed pill) is on screen.
+    if (modeRef.current === 'normal') return;
+    void exitSnap();
+  }, [exitSnap]);
+
+  // `snap_enter` leaves the window alpha-gated (shown but fully transparent) until
+  // the webview has painted a complete frame; see the comment on the Rust command.
+  // Revealing earlier is what put an empty translucent shell on screen ahead of the
+  // cards. The gate has to be lifted here rather than in `SnapPanel` because this
+  // hook is the only funnel for every enter, including a re-enter of a panel that is
+  // already mounted.
+  const revealAfterPaint = useCallback(() => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => { void api.snapReveal(); });
+    });
+  }, []);
+
+  const enterSnap = useCallback(async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    try {
+      pinnedBeforeSnap.current = windowPinned;
+      if (windowPinned) { setWindowPinned(false); await api.setWindowPinned(false); }
+      await api.snapEnter(edge);
+      // Recorded with the dispatch, not by the effect on `windowMode`: that effect
+      // runs a render later, and a `show-main-window` arriving in between read a
+      // stale 'normal' and skipped the exit.
+      modeRef.current = 'snap';
+      dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
+      revealAfterPaint();
+    } catch (e) {
+      console.error('enterSnap failed:', e);
+      // The pin was already cleared above and no exit runs for a failed enter, so
+      // put the user's preference back here or it is lost for the session.
+      if (pinnedBeforeSnap.current) {
+        setWindowPinned(true);
+        await api.setWindowPinned(true).catch(() => {});
+      }
+    }
+    finally { finishAndDrain(); }
+  }, [dispatch, windowPinned, setWindowPinned, edge, revealAfterPaint, finishAndDrain]);
+
+  // The backend owns the mode, so it is only adopted once the call returns. It
+  // used to be dispatched first: a call that then failed left the UI claiming a
+  // state the window was not in, which is how a collapsed panel ended up on
+  // screen as an invisible strip.
+  const collapseToPill = useCallback(async () => {
+    if (busyRef.current || modeRef.current !== 'snap') return;
+    busyRef.current = true;
+    try {
+      await api.snapCollapse(edge);
+      modeRef.current = 'pill';
+      dispatch({ type: 'SET_WINDOW_MODE', payload: 'pill' });
+    } catch (e) { console.error('collapseToPill failed:', e); }
+    finally { finishAndDrain(); }
+  }, [dispatch, edge, finishAndDrain]);
+
+  const expandFromPill = useCallback(async () => {
+    if (busyRef.current || modeRef.current !== 'pill') return;
+    busyRef.current = true;
+    try {
+      await api.snapEnter(edge);
+      modeRef.current = 'snap';
+      dispatch({ type: 'SET_WINDOW_MODE', payload: 'snap' });
+      revealAfterPaint();
+    } catch (e) { console.error('expandFromPill failed:', e); }
+    finally { finishAndDrain(); }
+  }, [dispatch, edge, revealAfterPaint, finishAndDrain]);
 
   useSnapShortcut(useCallback(() => {
     if (windowMode === 'normal') enterSnap();

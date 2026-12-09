@@ -101,6 +101,50 @@ pub fn force_standdown() -> bool {
     was_docked
 }
 
+/// Hand the window back the way the dock found it.
+///
+/// The dock makes the window always-on-top, non-focusable and invisible to
+/// activation (`WS_EX_NOACTIVATE`); leaving any of those set presents a window the
+/// user cannot use. Both stand-down paths need exactly this list, and one owner is
+/// what stops them drifting apart.
+fn release_window_styles(window: &tauri::WebviewWindow) {
+    let _ = window.set_always_on_top(false);
+    let _ = window.set_focusable(true);
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = window.hwnd() {
+        set_no_activate(HWND(hwnd.0), false);
+    }
+}
+
+/// Undock and put the window back where the user can reach it.
+///
+/// A docked window is slid almost entirely above the screen top (a 3 px sliver is
+/// all that shows) and made non-focusable, so simply showing it presents something
+/// that cannot be clicked or focused. There is no saved pre-dock geometry to return
+/// to, so the size and horizontal position are kept and only the vertical offset is
+/// corrected — enough to make the window usable while moving as little as possible.
+pub fn stand_down_and_reveal(app: &tauri::AppHandle) {
+    // Clears `IS_DOCKED` and `IS_HIDDEN` together. The poll loop notices on its next
+    // tick and exits, which is why `poll_docked` re-checks the flag before acting.
+    force_standdown();
+
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    release_window_styles(&window);
+
+    if let Ok(Some(monitor)) = window.current_monitor() {
+        let screen_top = monitor.position().y;
+        if let Ok(position) = window.outer_position() {
+            if position.y < screen_top {
+                let _ = window
+                    .set_position(tauri::PhysicalPosition::new(position.x, screen_top));
+            }
+        }
+    }
+    let _ = app.emit("top-snap-state", "restored");
+}
+
 #[cfg(target_os = "windows")]
 fn try_dock(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<crate::AppState>();
@@ -193,6 +237,14 @@ fn start_dock_poll(app: AppHandle) {
 
 #[cfg(target_os = "windows")]
 fn poll_docked(app: &AppHandle) -> Result<(), String> {
+    // The loop only reads `IS_DOCKED` between ticks, so a stand-down (the tray or the
+    // window hotkey calling `reveal_main_window`) can land after that read and before
+    // this call. Without the re-check the tick below re-hides a window that was just
+    // revealed — slid back off screen with no dock state left to recover it.
+    if !IS_DOCKED.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+
     // Setting toggled off while docked — fully undock.
     let state = app.state::<crate::AppState>();
     let settings = state.settings_repo.get_settings()?;
@@ -263,11 +315,7 @@ fn undock(app: &AppHandle) -> Result<(), String> {
     crate::domain::window_mode::force(WindowMode::Normal);
     IS_HIDDEN.store(false, Ordering::Relaxed);
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.set_always_on_top(false);
-        let _ = window.set_focusable(true);
-        if let Ok(h) = window.hwnd() {
-            set_no_activate(HWND(h.0), false);
-        }
+        release_window_styles(&window);
     }
     let _ = app.emit("top-snap-state", "restored");
     Ok(())
