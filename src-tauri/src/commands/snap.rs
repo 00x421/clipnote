@@ -212,18 +212,25 @@ pub fn force_opaque(app: &tauri::AppHandle) {
 /// the frontend to leave snap mode, and only then show it.
 pub fn reveal_main_window(app: &tauri::AppHandle) {
     // A panel owns the window: restore its geometry BEFORE showing it, or the user
-    // watches the panel shape snap to the real size a frame later. The frontend
-    // still leaves snap mode from the event below, and `snap_restore` is idempotent,
-    // so that second call finds nothing to do instead of resizing again.
-    //
-    // Only for the edge modes: `Docked` also owns the window, but its state lives in
-    // `top_snap` (IS_DOCKED / IS_HIDDEN and a running poll loop) and undocking is
-    // `top_snap::undock`'s job. Restoring here would force the mode to `Normal`
-    // while the dock still believed it owned the window and re-slid it off screen.
-    if window_mode::mode().edge().is_some() {
-        if let Err(e) = snap_restore(app.clone()) {
-            log::warn!("reveal_main_window: restoring the window failed: {e}");
+    // watches the panel shape snap to the real size a frame later. `show: false`
+    // keeps this function from showing the window itself, so the show at the bottom
+    // is the only one. It still runs before the frontend has processed the event, so
+    // the panel layout can be visible for a frame — at the correct size, which is the
+    // part that reads as a bug when it is wrong.
+    match window_mode::mode() {
+        mode if mode.edge().is_some() => {
+            if let Err(e) = restore(app, false) {
+                log::warn!("reveal_main_window: restoring the window failed: {e}");
+            }
         }
+        // `Docked` owns the window too, but its state lives in `top_snap`
+        // (IS_DOCKED / IS_HIDDEN and a running poll loop), so `restore` would force
+        // the mode to `Normal` behind the dock's back. Standing it down is the only
+        // path that clears both the flags and the off-screen position: a docked
+        // window sits ~99 % above the screen top and is non-focusable, so a plain
+        // `show()` presented an unreachable window.
+        WindowMode::Docked => crate::services::top_snap::stand_down_and_reveal(app),
+        _ => {}
     }
     force_opaque(app);
     let _ = app.emit("show-main-window", ());
@@ -423,8 +430,63 @@ pub fn snap_collapse(app: tauri::AppHandle, edge: String) -> Result<(), String> 
     window.hide().map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-pub fn snap_restore(app: tauri::AppHandle) -> Result<(), String> {
+/// Puts the snapshot back when a restore does not reach the point where the
+/// geometry has been applied.
+///
+/// Taking the snapshot was not enough on its own: every early return between
+/// taking it and applying it (a failing `set_resizable`, a failing `set_size`)
+/// used to leave the snapshot gone, so the window stayed at panel size with
+/// nothing left to restore it from for the rest of the session — exactly the
+/// failure this module exists to prevent.
+struct SnapshotGuard {
+    saved: Option<crate::global_state::PreSnapGeometry>,
+    committed: bool,
+}
+
+impl SnapshotGuard {
+    fn take() -> Self {
+        let saved = crate::global_state::PRE_SNAP_GEOMETRY
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        Self {
+            saved,
+            committed: false,
+        }
+    }
+
+    /// The geometry has been applied: the snapshot is spent.
+    fn commit(&mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for SnapshotGuard {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        let Some(saved) = self.saved else { return };
+        let mut geo = crate::global_state::PRE_SNAP_GEOMETRY
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        // Never clobber a snapshot a newer enter has already recorded.
+        if geo.is_none() {
+            *geo = Some(saved);
+            // The only feedback loop this feature has. A restore that drops the
+            // geometry on the floor is exactly the case worth a line in the log.
+            diag("restore: geometry not applied, snapshot kept for the next attempt");
+        }
+    }
+}
+
+/// Undo snap mode.
+///
+/// `show` is false when the caller reveals the window itself
+/// (`reveal_main_window`): showing it here would present the collapsed panel
+/// before the frontend has swapped back to the main layout, which is the
+/// invisible-strip-eats-clicks failure this module documents.
+fn restore(app: &tauri::AppHandle, show: bool) -> Result<(), String> {
     let window = app.get_webview_window("main").ok_or("No main window")?;
 
     // Restoring always ends on `Normal`. The guard forces that even when a window
@@ -432,24 +494,18 @@ pub fn snap_restore(app: tauri::AppHandle) -> Result<(), String> {
     // claimed and drag-to-top docking dead for the rest of the session.
     let _finish = RevertMode::new(WindowMode::Normal);
 
-    // Taken, not read: the snapshot describes one snap session and must not be
-    // applied twice. A failure while the geometry is being applied puts it back,
-    // so a retry still knows where the window belongs instead of falling through
-    // to the configured size.
-    let saved = {
-        let mut geo = crate::global_state::PRE_SNAP_GEOMETRY
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        geo.take()
-    };
+    let mut snapshot = SnapshotGuard::take();
     let before = window.outer_size().ok();
 
     // Geometry before styles. `set_resizable` and `set_skip_taskbar` repaint the
     // frame (SWP_FRAMECHANGED), and a frame repaint between the two calls can
-    // clamp or discard the size that was just set.
-    window.set_resizable(true).map_err(|e| e.to_string())?;
+    // clamp or discard the size that was just set. A failure here is logged rather
+    // than returned: the snapshot is still worth applying.
+    if let Err(e) = window.set_resizable(true) {
+        log::warn!("snap_restore: set_resizable: {e}");
+    }
 
-    match saved {
+    match snapshot.saved {
         Some(geometry) => {
             // Physical pixels, matching what `outer_size` / `outer_position`
             // return: no logical round trip, so no DPI rounding drift.
@@ -460,17 +516,13 @@ pub fn snap_restore(app: tauri::AppHandle) -> Result<(), String> {
                 });
             match applied {
                 Ok(()) => {
+                    snapshot.commit();
                     diag(format!(
                         "restore: applied {}x{} at ({}, {})",
                         geometry.width, geometry.height, geometry.x, geometry.y
                     ));
                 }
                 Err(e) => {
-                    // Nothing was applied: hand the snapshot back so the next attempt
-                    // still knows the geometry, then report the failure.
-                    if let Ok(mut geo) = crate::global_state::PRE_SNAP_GEOMETRY.lock() {
-                        *geo = Some(geometry);
-                    }
                     diag(format!("restore: applying the geometry failed: {e}"));
                     return Err(e.to_string());
                 }
@@ -495,17 +547,19 @@ pub fn snap_restore(app: tauri::AppHandle) -> Result<(), String> {
                     .find(|w| w.label == "main")
                     .map(|w| (w.width, w.height));
                 if let Some((w, h)) = default_size {
-                    window
-                        .set_size(tauri::LogicalSize::new(w, h))
-                        .map_err(|e| e.to_string())?;
+                    if let Err(e) = window.set_size(tauri::LogicalSize::new(w, h)) {
+                        log::warn!("snap_restore: set the configured size: {e}");
+                    }
                 }
-                window.center().map_err(|e| e.to_string())?;
+                if let Err(e) = window.center() {
+                    log::warn!("snap_restore: center: {e}");
+                }
                 diag("restore: no saved geometry and the window was still a panel, used the configured size and centered");
             } else {
                 diag("restore: no saved geometry, window already normal, left untouched");
             }
         }
-    };
+    }
 
     // The style calls below are deliberately non-fatal. The geometry is already
     // applied at this point, and returning early would hand back a window that is
@@ -521,8 +575,10 @@ pub fn snap_restore(app: tauri::AppHandle) -> Result<(), String> {
         set_click_through(HWND(hwnd.0), false);
     }
     // The panel may be hidden (collapsed), so restoring has to reveal it again.
-    if let Err(e) = window.show() {
-        log::warn!("snap_restore: show: {e}");
+    if show {
+        if let Err(e) = window.show() {
+            log::warn!("snap_restore: show: {e}");
+        }
     }
 
     // Always hand back an unpinned window: `snap_enter` set always-on-top for the
@@ -530,7 +586,9 @@ pub fn snap_restore(app: tauri::AppHandle) -> Result<(), String> {
     // `useSnapMode` re-applies the user's own pin preference afterwards, which is
     // the only side that knows it (it clears the pin before calling `snap_enter`).
     let _ = crate::commands::quick_panel::set_window_pinned(app.clone(), false);
-    let _ = window.set_focus();
+    if show {
+        let _ = window.set_focus();
+    }
 
     let after = window.outer_size().ok();
     diag(format!(
@@ -539,6 +597,11 @@ pub fn snap_restore(app: tauri::AppHandle) -> Result<(), String> {
         describe(after)
     ));
     Ok(())
+}
+
+#[tauri::command]
+pub fn snap_restore(app: tauri::AppHandle) -> Result<(), String> {
+    restore(&app, true)
 }
 
 fn describe(size: Option<tauri::PhysicalSize<u32>>) -> String {
