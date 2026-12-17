@@ -2,11 +2,11 @@
 
 > Windows 剪贴板管理器 · 本地历史 · 全文搜索 · 贴边快贴
 
-[下载 Windows x64 安装包（0.2.1）](https://00x421.github.io/clipnote-release/ClipNote_0.2.1_x64-setup.exe) · [快捷键](#快捷键) · [隐私与备份](SECURITY.md) · [更新记录](CHANGELOG.md)
+[下载 Windows x64 安装包（0.3.0）](https://00x421.github.io/clipnote-release/ClipNote_0.3.0_x64-setup.exe) · [快捷键](#快捷键) · [隐私与备份](SECURITY.md) · [更新记录](CHANGELOG.md)
 
 首次使用时，复制两段测试文字，按 **Alt + C** 打开历史，搜索第一段中的关键词。按 **Ctrl + 反引号** 体验快贴面板。默认快捷键被占用时请检查设置。
 
-> 以下加密失败处理描述针对当前源码。已发布的 0.2.1 在 DPAPI 失败时可能以明文保存。
+> 0.2.1 及更早版本在 DPAPI 失败时可能以明文保存；升级不会自动清除已有数据库、快照和备份中的历史副本。
 
 **ClipNote** is a local-first clipboard manager for Windows: history for text, images, files,
 rich text and code; full-text search; sensitive-content detection with DPAPI encryption;
@@ -28,11 +28,11 @@ Chinese-only for now.
 | 隐私保护 | 自动识别密码 / API Key / 私钥 / 身份证 / 银行卡等敏感内容并加密存储，UI 前后缀遮盖 |
 | Snap 快贴 | `Ctrl + `` ` 唤出贴边快贴面板，支持顶部 / 右侧贴边（底部因与任务栏冲突已移除） |
 | 云同步 | 基于 WebDAV 的多设备增量同步（独立协议，无需服务端逻辑） |
-| 备份恢复 | [本地自动备份、坚果云加密备份与恢复中心](docs/backup-recovery.md)（未发布） |
+| 备份恢复 | [本地自动备份、坚果云加密备份与恢复中心](docs/backup-recovery.md) |
 | OCR | 调用 Windows.Media.Ocr 提取图片文字 |
 | 自动更新 | Tauri Updater + GitHub Pages 签名发布管道 |
 
-## 搜索后直接使用（未发布）
+## 搜索后直接使用
 
 输入 `会议 预算` 可查找同时包含两词的记录，词序不限。输入 `"会议 预算"` 按连续短语查找。最多拆分 16 个词，更长的输入整体查询。图片需先识别文字才能按文字搜索。
 
