@@ -81,8 +81,16 @@ fn get_monitor_rects(hwnd: HWND) -> Option<MonitorRects> {
 #[cfg(target_os = "windows")]
 fn cursor_pinned_to_edge(cursor: POINT, rects: &MonitorRects, edge: &str) -> bool {
     match edge {
-        "right" => cursor.x >= rects.work.right - EDGE_PIN_PX && cursor.x <= rects.work.right,
-        "top" => cursor.y >= rects.monitor.top && cursor.y <= rects.monitor.top + EDGE_PIN_PX,
+        // Win32 RECT excludes right and bottom. Check the other axis too:
+        // adjacent displays can share the same top or right coordinate.
+        "right" => {
+            (rects.work.top..rects.work.bottom).contains(&cursor.y)
+                && (rects.work.right - EDGE_PIN_PX..rects.work.right).contains(&cursor.x)
+        }
+        "top" => {
+            (rects.monitor.left..rects.monitor.right).contains(&cursor.x)
+                && (rects.monitor.top..=rects.monitor.top + EDGE_PIN_PX).contains(&cursor.y)
+        }
         _ => false,
     }
 }
@@ -95,6 +103,7 @@ fn cursor_pinned_to_edge(cursor: POINT, rects: &MonitorRects, edge: &str) -> boo
 /// the trigger was rewritten to dwell semantics).
 #[cfg(target_os = "windows")]
 struct Trigger {
+    last_sample: Instant,
     pinned_since: Option<Instant>,
     last_emit: Instant,
     /// False until the cursor has left the band once since the watcher
@@ -106,6 +115,7 @@ struct Trigger {
 impl Trigger {
     fn new(now: Instant, starts_in_band: bool) -> Self {
         Trigger {
+            last_sample: now,
             pinned_since: None,
             // Start with the cooldown already spent. A watcher is created on every
             // collapse, so charging the first press 400 ms instead of the 140 ms
@@ -119,6 +129,11 @@ impl Trigger {
 
     /// Feed one poll; true when the panel should be revealed.
     fn poll(&mut self, now: Instant, in_band: bool) -> bool {
+        // Time spent asleep or on a locked desktop is not a continuous press.
+        if now.duration_since(self.last_sample) > REVEAL_DWELL {
+            *self = Self::new(now, in_band);
+        }
+        self.last_sample = now;
         if !in_band {
             // Leaving the edge disarms: the next reveal needs a fresh press.
             self.seen_leave = true;
@@ -184,16 +199,21 @@ pub fn start_edge_watcher(app: tauri::AppHandle, edge: String) {
 
         while WATCHER_GEN.load(Ordering::SeqCst) == my_gen {
             std::thread::sleep(POLL_INTERVAL);
+            if WATCHER_GEN.load(Ordering::SeqCst) != my_gen {
+                break;
+            }
 
             poll_count += 1;
-            if poll_count % REFRESH_INTERVAL == 0 {
+            let now = Instant::now();
+            if poll_count % REFRESH_INTERVAL == 0 || now.duration_since(trigger.last_sample) > REVEAL_DWELL {
                 if let Some(r) = get_monitor_rects(hwnd) {
                     rects = r;
+                } else {
+                    continue;
                 }
             }
 
             let mut cursor = POINT::default();
-            let now = Instant::now();
             if unsafe { GetCursorPos(&mut cursor) }.is_err() {
                 continue;
             }
@@ -230,12 +250,44 @@ mod tests {
     }
 
     #[test]
+    fn a_sampling_gap_requires_a_fresh_edge_press() {
+        let mut t = Instant::now();
+        let mut trigger = Trigger::new(t, false);
+        assert!(!trigger.poll(t, true));
+        t += Duration::from_secs(60);
+        for _ in 0..10 {
+            assert!(!trigger.poll(t, true));
+            t += POLL_INTERVAL;
+        }
+        assert!(!trigger.poll(t, false));
+        assert!((0..10).any(|_| {
+            t += POLL_INTERVAL;
+            trigger.poll(t, true)
+        }));
+    }
+
+    #[test]
     fn right_edge_requires_the_last_few_pixels() {
         let r = rects(1040);
-        assert!(cursor_pinned_to_edge(POINT { x: 1920, y: 500 }, &r, "right"));
+        assert!(cursor_pinned_to_edge(POINT { x: 1919, y: 500 }, &r, "right"));
+        assert!(!cursor_pinned_to_edge(POINT { x: 1920, y: 500 }, &r, "right"));
         assert!(cursor_pinned_to_edge(POINT { x: 1920 - EDGE_PIN_PX, y: 500 }, &r, "right"));
         // One pixel further in is "near the edge", not "pressed against it".
         assert!(!cursor_pinned_to_edge(POINT { x: 1920 - EDGE_PIN_PX - 1, y: 500 }, &r, "right"));
+    }
+
+    #[test]
+    fn adjacent_displays_and_taskbars_do_not_trigger_a_hidden_panel() {
+        let r = MonitorRects {
+            monitor: RECT { left: -2560, top: -200, right: 0, bottom: 1240 },
+            work: RECT { left: -2560, top: -200, right: -60, bottom: 1240 },
+        };
+        assert!(cursor_pinned_to_edge(POINT { x: -1, y: -200 }, &r, "top"));
+        assert!(!cursor_pinned_to_edge(POINT { x: 0, y: -200 }, &r, "top"));
+        assert!(cursor_pinned_to_edge(POINT { x: -61, y: -200 }, &r, "right"));
+        assert!(!cursor_pinned_to_edge(POINT { x: -60, y: 100 }, &r, "right"));
+        assert!(!cursor_pinned_to_edge(POINT { x: -61, y: 1240 }, &r, "right"));
+        assert!(!cursor_pinned_to_edge(POINT { x: -61, y: -201 }, &r, "right"));
     }
 
     #[test]

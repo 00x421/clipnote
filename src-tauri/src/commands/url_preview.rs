@@ -93,25 +93,37 @@ fn build_favicon_url(domain: &str) -> String {
     format!("https://favicon.yandex.net/favicon/v2/{}/?size=32", domain)
 }
 
-/// Background task: fetch title + favicon and update DB
+#[derive(Clone, Serialize)]
+pub struct SavedLinkMetadata {
+    id: i64,
+    link_title: String,
+    favicon_url: String,
+}
+
+/// Only notify the frontend about rows that were actually updated.
 pub async fn fetch_and_store_metadata(
     entry_id: i64,
     url: String,
     db: std::sync::Arc<std::sync::Mutex<rusqlite::Connection>>,
-) {
+) -> Option<SavedLinkMetadata> {
     let result = fetch_title(&url).await;
     let title = result.unwrap_or_default();
     let domain = extract_domain(&url);
     let favicon = build_favicon_url(&domain);
 
-    let entry_id = entry_id;
-    let db = db;
     tokio::task::spawn_blocking(move || {
-        if let Ok(conn) = db.lock() {
-            let _ = conn.execute(
-                "UPDATE clipboard_history SET link_title = ?1, favicon_url = ?2 WHERE id = ?3",
-                rusqlite::params![title, favicon, entry_id],
-            );
-        }
-    }).await.ok();
+        let conn = db.lock().ok()?;
+        let changed = conn.execute(
+            "UPDATE clipboard_history SET link_title = ?1, favicon_url = ?2 WHERE id = ?3",
+            rusqlite::params![title, favicon, entry_id],
+        ).ok()?;
+        (changed == 1).then_some(SavedLinkMetadata {
+            id: entry_id,
+            link_title: title,
+            favicon_url: favicon,
+        })
+    })
+    .await
+    .ok()
+    .flatten()
 }

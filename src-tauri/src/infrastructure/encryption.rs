@@ -158,3 +158,19 @@ pub fn maybe_decrypt(value: &str) -> String {
         value.to_string()
     }
 }
+
+pub const PROTECTION_ERROR: &str = "Windows 加密失败，未保存敏感数据";
+
+#[cfg(test)]
+thread_local! {
+    pub static FAIL_VALUE: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+// Incoming text is plaintext even when it happens to begin with "dpapi:".
+pub fn protect(plain: &str) -> Result<String, String> {
+    #[cfg(test)]
+    if FAIL_VALUE.get() == Some(plain) {
+        return Err(PROTECTION_ERROR.into());
+    }
+    encrypt_value(plain).ok_or_else(|| PROTECTION_ERROR.to_owned())
+}

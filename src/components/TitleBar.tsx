@@ -54,7 +54,7 @@ export default function TitleBar({
         <button className="tb-btn" title="最大化" onClick={() => getAppWindow().toggleMaximize()}>
           <Maximize2 size={10} />
         </button>
-        <button className="tb-btn close" title="关闭" onClick={() => getAppWindow().hide()}>
+        <button className="tb-btn close" title="关闭" onClick={() => getAppWindow().close()}>
           <X size={10} />
         </button>
       </div>

@@ -1,5 +1,6 @@
+import LibraryDialog from './LibraryDialog';
 import { useState, useEffect, useRef } from 'react';
-import { Plus, Trash2, Folder, File, ExternalLink, FolderOpen, Pencil, X, FolderClosed, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Plus, Trash2, Folder, File, ExternalLink, FolderOpen, Pencil, FolderClosed, ChevronLeft, ChevronRight } from 'lucide-react';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, rectSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -10,7 +11,7 @@ import type { FileGroup, FileFavorite } from '../types';
 interface FileListProps {
   groups: FileGroup[];
   files: FileFavorite[];
-  onCreateGroup: (name: string) => void;
+  onCreateGroup: (name: string) => Promise<void>;
   onDeleteGroup?: (id: number) => void;
   onRenameGroup?: (id: number, name: string) => void;
   onReorderGroups?: (ids: number[]) => void;
@@ -56,7 +57,7 @@ function SortableGroupItem({
       role="button"
       tabIndex={0}
       onClick={() => { if (!isDragging) onSelect(); }}
-      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(); } }}
+      onKeyDown={e => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(); } }}
       onDoubleClick={onRenameStart}
       onContextMenu={e => { e.preventDefault(); onRenameStart(); }}
     >
@@ -76,7 +77,7 @@ function SortableGroupItem({
           <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 4 }}>
             <FolderClosed size={14} /> {group.name}
           </span>
-          <div className="group-actions">
+          <div className="group-actions" onPointerDown={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
             <button className="clip-act-btn" title="重命名" onClick={e => { e.stopPropagation(); onRenameStart(); }}>
               <Pencil size={12} />
             </button>
@@ -114,15 +115,20 @@ function SortableFileCard({
         gap: 8,
       }}
       onClick={onOpen}
-      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(); } }}
       {...attributes}
       {...listeners}
+      onKeyDown={e => {
+        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          onOpen();
+        }
+      }}
     >
-      {file.is_folder ? <Folder size={16} style={{ color: 'var(--type-file-fg)', flexShrink: 0, alignSelf: 'flex-start', marginTop: 2 }} /> : <File size={16} style={{ color: 'var(--mica-text-tertiary)', flexShrink: 0, alignSelf: 'flex-start', marginTop: 2 }} />}
+      {file.is_folder ? <Folder size={16} style={{ color: 'var(--type-file-fg)', flexShrink: 0, alignSelf: 'flex-start', marginTop: 2 }} /> : <File size={16} style={{ color: 'var(--text-2)', flexShrink: 0, alignSelf: 'flex-start', marginTop: 2 }} />}
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 13, lineHeight: 1.4, overflowWrap: 'anywhere' }}>{file.name}</div>
+        <div className="favorite-name" title={file.name}>{file.name}</div>
         <div className="clip-card-footer" style={{ marginTop: 2, overflowWrap: 'break-word' }}>
-          <span style={{ display: 'block', wordBreak: 'break-all' }}>{file.path}</span>
+          <span className="favorite-path" title={file.path}>{file.path}</span>
         </div>
       </div>
       <div className="clip-card-actions" style={{ position: 'relative', right: 'auto', bottom: 'auto', flexShrink: 0 }} onClick={e => e.stopPropagation()}>
@@ -140,7 +146,6 @@ function SortableFileCard({
 export default function FileList({ groups, files, onCreateGroup, onDeleteGroup, onRenameGroup, onReorderGroups, onAddFile, onRemoveFile, onReorderFiles, onError }: FileListProps) {
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
   const [showAddGroup, setShowAddGroup] = useState(false);
-  const [newGroupName, setNewGroupName] = useState('');
   const [renamingGroupId, setRenamingGroupId] = useState<number | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const { state, dispatch } = useAppState();
@@ -151,11 +156,12 @@ export default function FileList({ groups, files, onCreateGroup, onDeleteGroup, 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
   useEffect(() => {
-    if (groups.length > 0 && !selectedGroupId) {
+    if (groups.length > 0 && !groups.some(group => group.id === selectedGroupId)) {
       setSelectedGroupId(groups[0].id);
     }
     if (groups.length === 0) {
-      onCreateGroup('默认分组');
+      setSelectedGroupId(null);
+      void onCreateGroup('默认分组').catch(() => { /* useApi reports errors */ });
     }
   }, [groups]);
 
@@ -167,14 +173,6 @@ export default function FileList({ groups, files, onCreateGroup, onDeleteGroup, 
   }, [renamingGroupId]);
 
   const filteredFiles = selectedGroupId ? files.filter(f => f.group_id === selectedGroupId) : [];
-
-  const handleAddGroup = () => {
-    if (newGroupName.trim()) {
-      onCreateGroup(newGroupName.trim());
-      setNewGroupName('');
-      setShowAddGroup(false);
-    }
-  };
 
   const handleAddFile = async (isFolder: boolean) => {
     if (!selectedGroupId) return;
@@ -240,7 +238,7 @@ export default function FileList({ groups, files, onCreateGroup, onDeleteGroup, 
   return (
     <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
       {/* Group list */}
-      <div style={{ width: sidebarCollapsed ? 28 : 160, borderRight: '1px solid var(--mica-border)', background: 'var(--mica-layer)', display: 'flex', flexDirection: 'column', transition: 'width 0.15s ease', overflow: 'hidden' }}>
+      <div className="collection-nav" style={{ width: sidebarCollapsed ? 36 : 'var(--collection-width, 160px)' }}>
         {sidebarCollapsed ? (
           <button className="win-btn icon-only" style={{ margin: '8px auto', width: 28, height: 28 }} onClick={() => setSidebarCollapsed(false)} title="展开侧栏">
             <ChevronRight size={14} />
@@ -283,7 +281,7 @@ export default function FileList({ groups, files, onCreateGroup, onDeleteGroup, 
 
       {/* File list */}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        <div style={{ padding: '8px 16px', borderBottom: '1px solid var(--mica-border)', display: 'flex', gap: 6 }}>
+        <div className="collection-toolbar">
           <button className="win-btn accent" style={{ flex: 1, justifyContent: 'center' }} onClick={() => handleAddFile(false)} disabled={!selectedGroupId}>
             <Plus size={14} /> 添加文件
           </button>
@@ -291,12 +289,14 @@ export default function FileList({ groups, files, onCreateGroup, onDeleteGroup, 
             <Plus size={14} /> 添加文件夹
           </button>
         </div>
-        <div style={{ flex: 1, overflowY: 'auto', padding: '8px 16px' }}>
+        <div style={{ flex: 1, overflowY: 'auto', padding: '8px var(--collection-gap, 16px)' }}>
           {filteredFiles.length === 0 ? (
             <div className="empty-state">
               <FolderOpen size={36} strokeWidth={1.2} />
               <p>暂无收藏文件</p>
-              <span className="empty-sub">点击「添加文件」收藏常用路径</span>
+              {groups.length ? <span className="empty-sub">点击「添加文件」收藏常用路径</span> : (
+                <button className="win-btn" onClick={() => setShowAddGroup(true)}>先新建分组</button>
+              )}
             </div>
           ) : (
             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleFileDragEnd}>
@@ -317,26 +317,8 @@ export default function FileList({ groups, files, onCreateGroup, onDeleteGroup, 
         </div>
       </div>
 
-      {/* Add Group Modal */}
       {showAddGroup && (
-        <div className="overlay" onClick={() => setShowAddGroup(false)}>
-          <div className="modal" style={{ minWidth: 320 }} onClick={e => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2>新建分组</h2>
-              <button className="win-btn icon-only" style={{ width: 28, height: 28 }} onClick={() => setShowAddGroup(false)}>
-                <X size={14} />
-              </button>
-            </div>
-            <div className="modal-body">
-              <input className="win-input" style={{ width: '100%' }} placeholder="分组名称" value={newGroupName}
-                onChange={e => setNewGroupName(e.target.value)} autoFocus onKeyDown={e => e.key === 'Enter' && handleAddGroup()} />
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
-                <button className="win-btn" onClick={() => setShowAddGroup(false)}>取消</button>
-                <button className="win-btn accent" onClick={handleAddGroup}>确定</button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <LibraryDialog kind="group" onSave={onCreateGroup} onClose={() => setShowAddGroup(false)} />
       )}
     </div>
   );

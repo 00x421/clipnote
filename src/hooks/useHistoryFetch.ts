@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, useEffect, useState } from 'react';
 import * as api from './useApi';
 import type { ClipboardEntry } from '../types';
 
@@ -6,48 +6,81 @@ interface UseHistoryFetchOptions {
   setHistory: (items: ClipboardEntry[]) => void;
   appendHistory: (items: ClipboardEntry[]) => void;
   pageSize: number;
+  loadedCount: number;
+  type?: string;
+  app?: string;
 }
 
-export function useHistoryFetch({ setHistory, appendHistory, pageSize }: UseHistoryFetchOptions) {
-  const offsetRef = useRef(0);
+export function useHistoryFetch({ setHistory, appendHistory, pageSize, loadedCount, type, app }: UseHistoryFetchOptions) {
+  const count = useRef(loadedCount);
+  count.current = loadedCount;
   const hasMoreRef = useRef(true);
   const loadingRef = useRef(false);
   const fetchSeqRef = useRef(0);
 
-  const fetchHistory = useCallback(async (reset = false) => {
+  const fetchHistory = useCallback(async (reset = false, limit = pageSize) => {
     const seq = ++fetchSeqRef.current;
-    if (reset) {
-      offsetRef.current = 0;
-      hasMoreRef.current = true;
+    const offset = reset ? 0 : count.current;
+    loadingRef.current = true;
+    try {
+      const data = await api.getHistory(limit + 1, offset,
+        type && type !== 'pinned' ? type : undefined, app || undefined, type === 'pinned');
+      if (seq !== fetchSeqRef.current) return;
+      hasMoreRef.current = data.length > limit;
+      const items = data.slice(0, limit);
+      if (reset) setHistory(items);
+      else appendHistory(items);
+    } finally {
+      if (seq === fetchSeqRef.current) loadingRef.current = false;
     }
-
-    const currentOffset = reset ? 0 : offsetRef.current;
-    const data = await api.getHistory(pageSize + 1, currentOffset);
-
-    if (seq !== fetchSeqRef.current) return;
-
-    const hasMore = data.length > pageSize;
-    const items = hasMore ? data.slice(0, pageSize) : data;
-
-    if (reset) {
-      setHistory(items);
-    } else {
-      appendHistory(items);
-    }
-
-    offsetRef.current = currentOffset + items.length;
-    hasMoreRef.current = hasMore;
-  }, [setHistory, appendHistory, pageSize]);
+  }, [setHistory, appendHistory, pageSize, type, app]);
 
   const loadMore = useCallback(async () => {
     if (loadingRef.current || !hasMoreRef.current) return;
-    loadingRef.current = true;
-    try {
-      await fetchHistory(false);
-    } finally {
-      loadingRef.current = false;
-    }
+    await fetchHistory(false).catch(() => { /* useApi reports errors */ });
   }, [fetchHistory]);
 
-  return { fetchHistory, loadMore, hasMoreRef };
+  const invalidate = useCallback(() => {
+    ++fetchSeqRef.current;
+    loadingRef.current = false;
+  }, []);
+  return { fetchHistory, loadMore, hasMoreRef, invalidate };
+}
+
+// Filtered pages have their own cursor so switching back to All or opening
+// the snap panel cannot expose a partial, filtered copy of the main history.
+export function useFilteredHistory(type: string, app: string, enabled: boolean, revision: number) {
+  const key = enabled ? JSON.stringify([type, app]) : '';
+  const [page, setPage] = useState({ key: '', rows: [] as ClipboardEntry[] });
+  const [failed, setFailed] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const replace = useCallback((rows: ClipboardEntry[]) => setPage({ key, rows }), [key]);
+  const append = useCallback((items: ClipboardEntry[]) => setPage(prev => {
+    if (prev.key !== key) return prev;
+    const ids = new Set(prev.rows.map(r => r.id));
+    return { key, rows: [...prev.rows, ...items.filter(r => !ids.has(r.id))] };
+  }), [key]);
+  const { fetchHistory, loadMore, invalidate } = useHistoryFetch({
+    setHistory: replace, appendHistory: append, pageSize: 50, loadedCount: page.rows.length, type, app,
+  });
+  const current = useRef(page);
+  current.current = page;
+  useEffect(() => {
+    if (!key) {
+      setPage(prev => prev.key ? { key: '', rows: [] } : prev);
+      return;
+    }
+    let cancelled = false;
+    setFailed('');
+    const old = current.current;
+    const limit = old.key === key ? Math.max(50, old.rows.length) : 50;
+    void fetchHistory(true, limit).catch(() => { if (!cancelled) setFailed(key); });
+    return () => { cancelled = true; invalidate(); };
+  }, [key, revision, attempt, fetchHistory, invalidate]);
+  return {
+    rows: page.key === key ? page.rows : [],
+    loadMore,
+    loading: page.key !== key && failed !== key,
+    retry: failed === key ? () => setAttempt(n => n + 1) : undefined,
+  };
 }

@@ -26,9 +26,15 @@ function tagStyle(tag: string): React.CSSProperties | undefined {
   return { background: color, color: '#fff' };
 }
 
-export function TagRow({ item, onUpdateTags }: { item: ClipboardEntry; onUpdateTags?: (id: number, tags: string[]) => void }) {
+interface TagRowProps {
+  item: ClipboardEntry;
+  adding: boolean;
+  onClose: () => void;
+  onUpdateTags?: (id: number, tags: string[]) => void;
+}
+
+export function TagRow({ item, adding, onClose, onUpdateTags }: TagRowProps) {
   const [, setTick] = useState(0);
-  const [adding, setAdding] = useState(false);
   const [input, setInput] = useState('');
 
   useEffect(() => {
@@ -38,12 +44,13 @@ export function TagRow({ item, onUpdateTags }: { item: ClipboardEntry; onUpdateT
     return () => { subscribers.delete(fn); };
   }, []);
 
-  const handleAdd = () => {
+  const finish = (save: boolean) => {
     const tag = input.trim();
-    if (!tag || item.tags.includes(tag)) return;
-    onUpdateTags?.(item.id, [...item.tags, tag]);
+    if (save && tag && !item.tags.includes(tag)) {
+      onUpdateTags?.(item.id, [...item.tags, tag]);
+    }
     setInput('');
-    setAdding(false);
+    onClose();
   };
 
   const handleRemove = (tag: string) => {
@@ -54,11 +61,11 @@ export function TagRow({ item, onUpdateTags }: { item: ClipboardEntry; onUpdateT
   if (item.tags.length === 0 && readOnly) return null;
 
   return (
-    <div className="tag-row" onClick={e => e.stopPropagation()}>
+    <div className="tag-row" onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
       {item.tags.map(tag => (
         <span key={tag} className="inline-tag" style={tagStyle(tag)}>
           {tag}
-          {onUpdateTags && <span className="inline-tag-x" onClick={() => handleRemove(tag)}>×</span>}
+          {onUpdateTags && <button className="inline-tag-x" aria-label={`移除标签 ${tag}`} onClick={() => handleRemove(tag)}>×</button>}
         </span>
       ))}
       {adding ? (
@@ -66,13 +73,18 @@ export function TagRow({ item, onUpdateTags }: { item: ClipboardEntry; onUpdateT
           className="inline-tag-input"
           value={input}
           onChange={e => setInput(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter') handleAdd(); if (e.key === 'Escape') { setAdding(false); setInput(''); } }}
-          onBlur={() => { if (input.trim()) handleAdd(); else setAdding(false); }}
+          onKeyDown={e => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'Enter' || e.key === 'Escape') {
+              e.preventDefault();
+              finish(e.key === 'Enter');
+            }
+          }}
+          onBlur={() => finish(true)}
+          aria-label="标签名称"
           autoFocus
-          placeholder="标签"
+          placeholder="输入标签，回车添加"
         />
-      ) : onUpdateTags ? (
-        <span className="inline-tag-add" onClick={() => setAdding(true)}>+ 标签</span>
       ) : null}
     </div>
   );

@@ -5,6 +5,24 @@ const SYSTEM_ICON = '/system-icon.png';
 import { getAppIconPath } from '../hooks/useApi';
 
 const cache = new Map<string, string | null>();
+const pending = new Map<string, Promise<string | null>>();
+
+function remember(app: string, src: string | null) {
+  cache.set(app, src);
+  if (cache.size > 128) cache.delete(cache.keys().next().value!);
+}
+
+function loadIcon(app: string) {
+  const existing = pending.get(app);
+  if (existing) return existing;
+  const request = getAppIconPath(app).then(path => {
+    const src = path ? convertFileSrc(path) : null;
+    remember(app, src);
+    return src;
+  }).finally(() => pending.delete(app));
+  pending.set(app, request);
+  return request;
+}
 
 function getAppColor(app: string): string {
   const colors: Record<string, string> = {
@@ -22,22 +40,19 @@ function getAppColor(app: string): string {
 }
 
 export default function AppIcon({ app, size = 20 }: { app: string; size?: number }) {
-  const [iconSrc, setIconSrc] = useState<string | null>(() => cache.get(app) ?? null);
-  const [failed, setFailed] = useState(false);
+  const [result, setResult] = useState(() => ({ app, url: cache.get(app) }));
+  const iconSrc = result.app === app ? result.url : cache.get(app);
 
   useEffect(() => {
-    if (cache.has(app)) {
-      setIconSrc(cache.get(app)!);
-      return;
-    }
-    getAppIconPath(app).then(path => {
-      const url = path ? convertFileSrc(path) : null;
-      cache.set(app, url);
-      setIconSrc(url);
-    });
-  }, [app]);
+    if (iconSrc !== undefined) return;
+    let active = true;
+    loadIcon(app).then(url => {
+      if (active) setResult({ app, url });
+    }).catch(() => { /* useApi reports failures; keep the fallback icon */ });
+    return () => { active = false; };
+  }, [app, iconSrc]);
 
-  if (failed || !iconSrc) {
+  if (!iconSrc) {
     if (app === 'System') {
       return <img src={SYSTEM_ICON} alt="System" width={size} height={size} style={{ borderRadius: 2, flexShrink: 0, objectFit: 'contain' }} />;
     }
@@ -63,7 +78,7 @@ export default function AppIcon({ app, size = 20 }: { app: string; size?: number
       width={size}
       height={size}
       style={{ borderRadius: 3, flexShrink: 0, objectFit: 'contain' }}
-      onError={() => { cache.set(app, null); setFailed(true); }}
+      onError={() => { remember(app, null); setResult({ app, url: null }); }}
     />
   );
 }

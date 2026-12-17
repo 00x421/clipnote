@@ -192,7 +192,9 @@ export function useSnapMode({ windowPinned, setWindowPinned, dispatch }: UseSnap
   // path that restores the saved geometry.
   useEffect(() => {
     const unlisten = listen('show-main-window', () => {
-      if (modeRef.current !== 'normal') exitSnap();
+      // During snapEnter the frontend still says normal. Queue the tray request
+      // until that call settles, or the new panel can cover the restored window.
+      if (busyRef.current || modeRef.current !== 'normal') void exitSnap();
     });
     return () => { unlisten.then(fn => fn()); };
   }, [exitSnap]);

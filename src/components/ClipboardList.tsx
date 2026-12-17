@@ -6,8 +6,13 @@ import { Inbox } from 'lucide-react';
 import type { ClipboardEntry } from '../types';
 import { isSensitiveEntry, type MaskOptions } from '../utils/privacyMask';
 import { groupEntries, type SectionItem } from '../utils/groupEntries';
+import { createDetailLoader } from './clipboard/detailLoader';
 import { SortableClipItem } from './clipboard/SortableClipItem';
 import * as api from '../hooks/useApi';
+
+function rowKey(_index: number, row: SectionItem) {
+  return row.type === 'header' ? row.label : row.data.id;
+}
 
 // Custom sensor that skips activation when pointer starts on .drag-anchor
 class AnchorSkipPointerSensor extends PointerSensor {
@@ -23,6 +28,9 @@ class AnchorSkipPointerSensor extends PointerSensor {
 
 interface ClipboardListProps {
   items: ClipboardEntry[];
+  isSearching: boolean;
+  retrySearch?: () => void;
+  hasActiveFilter: boolean;
   selectedIds: Set<number>;
   focusedIndex?: number;
   virtuosoRef?: RefObject<VirtuosoHandle | null>;
@@ -40,7 +48,7 @@ interface ClipboardListProps {
   onUpdateEntry?: (entry: ClipboardEntry) => void;
 }
 
-export default function ClipboardList({ items, selectedIds, focusedIndex, virtuosoRef, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onOpen, onPastePlain, onDoubleClick, endReached, maskOptions, onUpdateEntry }: ClipboardListProps) {
+export default function ClipboardList({ items, isSearching, retrySearch, hasActiveFilter, selectedIds, focusedIndex, virtuosoRef, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onOpen, onPastePlain, onDoubleClick, endReached, maskOptions, onUpdateEntry }: ClipboardListProps) {
   const [revealedIds, setRevealedIds] = useState<Set<number>>(new Set());
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [expandedDetail, setExpandedDetail] = useState<ClipboardEntry | null>(null);
@@ -48,7 +56,7 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
   const [formatted, setFormatted] = useState(false);
   const [customSortOrder, setCustomSortOrder] = useState<Map<number, number>>(new Map());
 
-  const detailCache = useRef(new Map<number, ClipboardEntry>());
+  const loadDetail = useMemo(() => createDetailLoader(api.getClipboardDetail), []);
 
   const sensors = useSensors(
     useSensor(AnchorSkipPointerSensor, {
@@ -57,33 +65,20 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
   );
 
   const prefetchDetail = useCallback((id: number) => {
-    if (detailCache.current.has(id)) return;
-    api.getClipboardDetail(id).then(d => {
-      if (detailCache.current.size > 10) {
-        const firstKey = detailCache.current.keys().next().value;
-        if (firstKey !== undefined) detailCache.current.delete(firstKey);
-      }
-      detailCache.current.set(id, d);
-    }).catch(e => console.warn('prefetch detail:', e));
-  }, []);
+    void loadDetail(id, false);
+  }, [loadDetail]);
 
   useEffect(() => {
     if (expandedId === null) { setExpandedDetail(null); setImageDims(null); setFormatted(false); return; }
     setExpandedDetail(null);
     setImageDims(null);
     setFormatted(false);
-    const cached = detailCache.current.get(expandedId);
-    if (cached) {
-      setExpandedDetail(cached);
-      detailCache.current.delete(expandedId);
-      return;
-    }
     let cancelled = false;
-    api.getClipboardDetail(expandedId).then(d => {
+    loadDetail(expandedId).then(d => {
       if (!cancelled) setExpandedDetail(d);
     }).catch(e => console.error('加载详情失败:', e));
     return () => { cancelled = true; };
-  }, [expandedId]);
+  }, [expandedId, loadDetail]);
 
   useEffect(() => {
     if (expandedId !== null && !items.some(i => i.id === expandedId)) {
@@ -141,17 +136,7 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
     [listItems],
   );
 
-  const focusedItemId = useMemo(() => {
-    if (focusedIndex === undefined || focusedIndex < 0) return null;
-    let pos = 0;
-    for (const li of listItems) {
-      if (li.type === 'item') {
-        if (pos === focusedIndex) return li.data.id;
-        pos++;
-      }
-    }
-    return null;
-  }, [listItems, focusedIndex]);
+  const focusedItemId = sortableIds[focusedIndex ?? -1];
 
   function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event;
@@ -187,16 +172,6 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
     });
   }
 
-  if (items.length === 0) {
-    return (
-      <div className="empty-state">
-        <Inbox size={36} strokeWidth={1.2} />
-        <p>没有匹配的记录</p>
-        <span className="empty-sub">试试其他筛选条件</span>
-      </div>
-    );
-  }
-
   const showActions = selectedIds.size <= 1;
 
   // Stable itemContent: an inline arrow here would be a new reference on every
@@ -219,9 +194,9 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
         isMasked={isSensitive}
         isRevealed={revealedIds.has(entry.id)}
         showActions={showActions}
-        expandedDetail={expandedId === entry.id ? expandedDetail : null}
-        formatted={formatted}
-        imageDims={imageDims}
+        expandedDetail={expandedId === entry.id && expandedDetail?.id === entry.id ? expandedDetail : null}
+        formatted={expandedId === entry.id && formatted}
+        imageDims={expandedId === entry.id ? imageDims : null}
         maskOptions={maskOptions}
         onSelect={onSelect}
         onContextMenu={onContextMenu}
@@ -248,6 +223,24 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
     toggleExpand, toggleReveal, handleImageLoad, toggleFormat, prefetchDetail, handleUpdateEntry,
   ]);
 
+  if (isSearching) return <div className="empty-state" role="status">正在搜索…</div>;
+
+  if (items.length === 0) {
+    return (
+      <div className="empty-state">
+        <Inbox size={36} strokeWidth={1.2} />
+        {retrySearch ? (
+          <button className="search-retry" onClick={retrySearch}>搜索失败，点击重试</button>
+        ) : (
+          <>
+            <p>{hasActiveFilter ? '没有匹配的记录' : '还没有剪贴板记录'}</p>
+            <span className="empty-sub">{hasActiveFilter ? '试试其他关键词或筛选条件' : '复制文字或图片后，在这里查看历史'}</span>
+          </>
+        )}
+      </div>
+    );
+  }
+
   return (
     <DndContext
       sensors={sensors}
@@ -258,6 +251,7 @@ export default function ClipboardList({ items, selectedIds, focusedIndex, virtuo
         <Virtuoso
           ref={virtuosoRef}
           data={listItems}
+          computeItemKey={rowKey}
           endReached={endReached}
           itemContent={renderItem}
         />

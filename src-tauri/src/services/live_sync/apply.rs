@@ -140,6 +140,9 @@ fn apply_entry(
 ) -> Result<bool, String> {
     // A sensitive entry must not arrive at all; if one does (an older peer, or a
     // rule that changed since), it is dropped rather than stored in the clear.
+    if entry.content_hash == 0 {
+        return Ok(false);
+    }
     let local_sensitive = privacy.is_sensitive(&entry.content);
     if entry.is_sensitive || local_sensitive {
         debug!("dropping remote entry {}: it is sensitive here", entry.content_hash);
@@ -158,7 +161,9 @@ fn apply_entry(
         let name = format!("sync_{}.png", entry.content_hash);
         let path = attachments.join(&name);
         if !path.is_file() {
-            std::fs::copy(blob, &path).map_err(|e| format!("copy blob: {e}"))?;
+            let source = std::fs::File::open(blob).map_err(|e| e.to_string())?;
+            crate::infrastructure::atomic_file::replace(&path, source)
+                .map_err(|e| format!("copy blob: {e}"))?;
         }
         format!("attachments/{name}")
     } else {
@@ -256,6 +261,9 @@ fn replace_tags(conn: &Connection, id: i64, tags: &[String]) -> Result<(), Strin
 /// Remove an entry by hash, dropping any pending local change for it too: a
 /// deletion on the server outranks an intent made while this device was offline.
 fn remove_entry(conn: &Connection, hash: i64) -> Result<usize, String> {
+    if hash == 0 {
+        return Ok(0);
+    }
     let row: Option<(i64, String)> = conn
         .query_row(
             "SELECT id, content FROM clipboard_history WHERE content_hash = ?1",
@@ -506,6 +514,9 @@ pub fn queue_missing(state: &AppState, hashes: &[i64]) -> Result<usize, String> 
     let conn = state.db.lock().map_err(|e| e.to_string())?;
     let mut queued = 0;
     for hash in hashes {
+        if *hash == 0 {
+            continue;
+        }
         // Skip sensitive entries: they are not eligible for upload.
         let sensitive: Option<i64> = conn
             .query_row(
@@ -557,6 +568,12 @@ pub fn remove_deleted(state: &AppState, hashes: &[i64]) -> Result<usize, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_delete_cannot_match_the_local_only_sentinel() {
+        let conn = Connection::open_in_memory().unwrap();
+        assert_eq!(remove_entry(&conn, 0).unwrap(), 0);
+    }
 
     #[test]
     fn the_setting_allowlist_covers_what_webdav_syncs() {

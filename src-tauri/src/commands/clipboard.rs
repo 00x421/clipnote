@@ -2,6 +2,11 @@ use crate::AppState;
 use crate::domain::models::ClipboardEntry;
 
 #[tauri::command]
+pub async fn history_counts(state: tauri::State<'_, AppState>) -> Result<Vec<(String, String, i64, i64)>, String> {
+    state.clipboard_repo.history_counts()
+}
+
+#[tauri::command]
 pub fn get_history(
     state: tauri::State<AppState>,
     limit: i32,
@@ -69,7 +74,7 @@ pub fn get_clipboard_detail(
     state.clipboard_repo.get_clipboard_detail(id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn cleanup_expired(
     state: tauri::State<AppState>,
     retention_days: i64,

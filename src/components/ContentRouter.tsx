@@ -1,18 +1,22 @@
-import { useCallback } from 'react';
-import { Search, Trash2 } from 'lucide-react';
+import { resultHint } from '../utils/resultAction';
+import { lazy, Suspense, useCallback } from 'react';
+import { Search, Trash2, X } from 'lucide-react';
 import type { TabType, ClipboardEntry, SnippetGroup, Snippet, FileGroup, FileFavorite, Settings } from '../types';
 import type { AppAction } from '../store/AppContext';
 import type { MaskOptions } from '../utils/privacyMask';
 import ClipboardList from './ClipboardList';
-import SnippetList from './SnippetList';
-import FileList from './FileList';
-import TagManager from './TagManager';
-import SettingsPanel from './SettingsPanel';
 import { MarqueeInput } from './MarqueeInput';
 import * as api from '../hooks/useApi';
 
+const SnippetList = lazy(() => import('./SnippetList'));
+const FileList = lazy(() => import('./FileList'));
+const TagManager = lazy(() => import('./TagManager'));
+const SettingsPanel = lazy(() => import('./SettingsPanel'));
+
 interface HistoryTabProps {
   filteredHistory: ClipboardEntry[];
+  isSearching: boolean;
+  retrySearch?: () => void;
   selectedIds: Set<number>;
   focusedIndex: number;
   virtuosoRef: React.RefObject<any>;
@@ -46,6 +50,7 @@ interface ContentRouterProps {
   clipboardHistory: ClipboardEntry[];
   settings: Settings;
   dispatch: React.Dispatch<AppAction>;
+  showError: (msg: string) => void;
   showToast: (msg: string) => void;
   onUpdateSetting: (key: string, value: string) => void;
   onEnterSnap: () => void;
@@ -54,9 +59,12 @@ interface ContentRouterProps {
 export default function ContentRouter({
   activeTab, historyProps,
   snippetGroups, snippets, fileGroups, fileFavorites,
-  clipboardHistory, settings, dispatch, showToast,
+  clipboardHistory, settings, dispatch, showToast, showError,
   onUpdateSetting, onEnterSnap,
 }: ContentRouterProps) {
+  const updateEntry = useCallback((entry: ClipboardEntry) => {
+    dispatch({ type: 'UPDATE_CLIPBOARD_ENTRY', payload: entry });
+  }, [dispatch]);
   const refreshSnippetGroups = useCallback(
     () => api.getSnippetGroups().then(d => dispatch({ type: 'SET_SNIPPET_GROUPS', payload: d })),
     [dispatch],
@@ -82,18 +90,35 @@ export default function ContentRouter({
           <MarqueeInput
             type="text"
             ref={historyProps.searchInputRef}
-            placeholder="搜索剪贴板..."
+            aria-label="搜索剪贴板"
+            className="history-search-input"
+            title={resultHint}
+            placeholder="搜索剪贴板 · 空格分词"
+            onKeyDown={e => {
+              if (e.key === 'Escape' && !e.nativeEvent.isComposing && historyProps.searchQuery) {
+                e.stopPropagation();
+                historyProps.onSearchChange('');
+              }
+            }}
             value={historyProps.searchQuery}
             onChange={e => historyProps.onSearchChange(e.target.value)}
           />
+          {historyProps.searchQuery && (
+            <button className="search-clear" aria-label="清空搜索" title="清空搜索（Esc）" onClick={() => {
+              historyProps.onSearchChange('');
+              historyProps.searchInputRef.current?.focus();
+            }}><X size={14} /></button>
+          )}
         </div>
-        <button className="del-btn" title="删除选中" onClick={historyProps.onDeleteSelected} style={{ position: 'relative' }}>
+        <button disabled={!historyProps.selectedCount} className="del-btn" title="删除选中" onClick={historyProps.onDeleteSelected} style={{ position: 'relative' }}>
           <Trash2 size={14} />
           {historyProps.selectedCount > 1 && <span className="del-count">{historyProps.selectedCount}</span>}
         </button>
       </div>}
       <div className="tab-content" key={activeTab}>
-        {renderTab()}
+        <Suspense fallback={<div className="empty-state" role="status">正在加载…</div>}>
+          {renderTab()}
+        </Suspense>
       </div>
     </>
   );
@@ -104,6 +129,9 @@ export default function ContentRouter({
         return (
           <ClipboardList
             items={historyProps.filteredHistory}
+            isSearching={historyProps.isSearching}
+            retrySearch={historyProps.retrySearch}
+            hasActiveFilter={historyProps.hasActiveFilter}
             selectedIds={historyProps.selectedIds}
             focusedIndex={historyProps.focusedIndex}
             virtuosoRef={historyProps.virtuosoRef}
@@ -117,8 +145,8 @@ export default function ContentRouter({
             onOpen={historyProps.onOpen}
             onPastePlain={historyProps.onPastePlain}
             onDoubleClick={historyProps.onDoubleClick}
-            endReached={historyProps.hasActiveFilter ? undefined : historyProps.loadMore}
-            onUpdateEntry={(entry) => dispatch({ type: 'UPDATE_CLIPBOARD_ENTRY', payload: entry })}
+            endReached={historyProps.loadMore}
+            onUpdateEntry={updateEntry}
           />
         );
       case 'snippets':
@@ -126,13 +154,25 @@ export default function ContentRouter({
           <SnippetList
             groups={snippetGroups}
             snippets={snippets}
-            onCreateGroup={async (name) => { await api.createSnippetGroup(name); await refreshSnippetGroups(); }}
-            onDeleteGroup={async (id) => { await api.deleteSnippetGroup(id); await refreshSnippetGroups(); await refreshSnippets(); }}
+            onCreateGroup={async (name) => { await api.createSnippetGroup(name); await refreshSnippetGroups().catch(ignoreRefreshError); }}
+            onDeleteGroup={async id => {
+              const group = snippetGroups.find(g => g.id === id);
+              const count = snippets.filter(item => item.group_id === id).length;
+              if (!group || !window.confirm(`删除分组「${group.name}」及其中的 ${count} 条短语？此操作无法撤销。`)) return;
+              await api.deleteSnippetGroup(id);
+              await Promise.all([refreshSnippetGroups(), refreshSnippets()]);
+              showToast('已删除短语分组');
+            }}
             onRenameGroup={async (id, name) => { await api.renameSnippetGroup(id, name); await refreshSnippetGroups(); }}
             onReorderGroups={async (ids) => { await api.reorderSnippetGroups(ids); await refreshSnippetGroups(); }}
-            onCreateSnippet={async (groupId, content, title) => { await api.createSnippet(groupId, content, title); await refreshSnippets(); }}
-            onUpdateSnippet={async (id, content, title) => { await api.updateSnippet(id, content, title); await refreshSnippets(); }}
-            onDeleteSnippet={async (id) => { await api.deleteSnippet(id); await refreshSnippets(); }}
+            onCreateSnippet={async (groupId, content, title) => { await api.createSnippet(groupId, content, title); await refreshSnippets().catch(ignoreRefreshError); }}
+            onUpdateSnippet={async (id, content, title) => { await api.updateSnippet(id, content, title); await refreshSnippets().catch(ignoreRefreshError); }}
+            onDeleteSnippet={async id => {
+              if (!window.confirm('删除这条短语？此操作无法撤销。')) return;
+              await api.deleteSnippet(id);
+              await refreshSnippets();
+              showToast('已删除短语');
+            }}
             onCopy={() => showToast('已复制到剪贴板')}
           />
         );
@@ -141,18 +181,25 @@ export default function ContentRouter({
           <FileList
             groups={fileGroups}
             files={fileFavorites}
-            onCreateGroup={async (name) => { await api.createFileGroup(name); await refreshFileGroups(); }}
-            onDeleteGroup={async (id) => { await api.deleteFileGroup(id); await refreshFileGroups(); await refreshFileFavorites(); }}
+            onCreateGroup={async (name) => { await api.createFileGroup(name); await refreshFileGroups().catch(ignoreRefreshError); }}
+            onDeleteGroup={async id => {
+              const group = fileGroups.find(g => g.id === id);
+              const count = fileFavorites.filter(item => item.group_id === id).length;
+              if (!group || !window.confirm(`移除分组「${group.name}」及其中的 ${count} 项收藏？磁盘上的文件和文件夹会保留。`)) return;
+              await api.deleteFileGroup(id);
+              await Promise.all([refreshFileGroups(), refreshFileFavorites()]);
+              showToast('已移除收藏分组');
+            }}
             onRenameGroup={async (id, name) => { await api.renameFileGroup(id, name); await refreshFileGroups(); }}
             onReorderGroups={async (ids) => { await api.reorderFileGroups(ids); await refreshFileGroups(); }}
             onAddFile={async (groupId, path, n, isFolder) => { await api.addFileFavorite(groupId, path, n, isFolder); await refreshFileFavorites(); }}
-            onRemoveFile={async (id) => { await api.removeFileFavorite(id); await refreshFileFavorites(); }}
+            onRemoveFile={async (id) => { await api.removeFileFavorite(id); await refreshFileFavorites(); showToast('已移除收藏，原文件保留'); }}
             onReorderFiles={async (ids) => { await api.reorderFileFavorites(ids); await refreshFileFavorites(); }}
-            onError={showToast}
+            onError={showError}
           />
         );
       case 'tags':
-        return <TagManager entries={clipboardHistory} onCopy={() => showToast('已复制到剪贴板')} onError={showToast} />;
+        return <TagManager entries={clipboardHistory} onCopy={() => showToast('已复制到剪贴板')} onError={showError} onToast={showToast} />;
       case 'settings':
         return <SettingsPanel settings={settings} onUpdateSetting={onUpdateSetting} onEnterSnap={onEnterSnap} />;
       default:
@@ -160,3 +207,6 @@ export default function ContentRouter({
     }
   }
 }
+
+// useApi already reports read failures. Retrying a successful write can create duplicates.
+function ignoreRefreshError() {}

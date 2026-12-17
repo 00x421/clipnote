@@ -21,6 +21,15 @@ const makeEntry = (overrides: Partial<ClipboardEntry> = {}): ClipboardEntry => (
 });
 
 describe('appReducer', () => {
+  it('patches link metadata without replacing local edits or restoring removed records', () => {
+    const state = { ...freshState(), clipboardHistory: [makeEntry({ is_pinned: true }), makeEntry({ id: 2 })] };
+    const payload = { id: 1, link_title: 'Title', favicon_url: 'icon' };
+    const next = appReducer(state, { type: 'UPDATE_LINK_METADATA', payload });
+    expect(next.clipboardHistory[0]).toMatchObject({ ...payload, is_pinned: true });
+    expect(next.clipboardHistory[1]).toBe(state.clipboardHistory[1]);
+    expect(appReducer(freshState(), { type: 'UPDATE_LINK_METADATA', payload }).clipboardHistory).toEqual([]);
+  });
+
   it('SET_TAB', () => {
     const next = appReducer(freshState(), { type: 'SET_TAB', payload: 'settings' });
     expect(next.activeTab).toBe('settings');

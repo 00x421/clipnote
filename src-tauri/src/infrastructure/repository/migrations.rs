@@ -232,9 +232,9 @@ const IDENTITY_SCHEMA_SQL: &str = r#"
 
     -- ── Indexes ──────────────────────────────────────────────
     CREATE INDEX IF NOT EXISTS idx_clipboard_timestamp ON clipboard_history(timestamp DESC);
-    -- Backs the list/search ordering `is_pinned DESC, timestamp DESC`; without
+    -- Backs the list/search ordering `is_pinned DESC, timestamp DESC, id DESC`; without
     -- it every page falls back to a full scan plus a temp B-tree sort.
-    CREATE INDEX IF NOT EXISTS idx_clipboard_pin_ts ON clipboard_history(is_pinned DESC, timestamp DESC);
+    CREATE INDEX IF NOT EXISTS idx_clipboard_pin_ts ON clipboard_history(is_pinned DESC, timestamp DESC, id DESC);
     CREATE INDEX IF NOT EXISTS idx_clipboard_hash ON clipboard_history(content_hash);
     CREATE INDEX IF NOT EXISTS idx_clipboard_type ON clipboard_history(content_type);
     CREATE INDEX IF NOT EXISTS idx_clipboard_app ON clipboard_history(source_app);
@@ -258,7 +258,7 @@ const IDENTITY_SCHEMA_SQL: &str = r#"
 /// Only the test suite reads it, hence the allow: the release build would
 /// otherwise warn about an unused constant.
 #[cfg_attr(not(test), allow(dead_code))]
-pub const LATEST_SCHEMA_VERSION: i32 = 19;
+pub const LATEST_SCHEMA_VERSION: i32 = 20;
 
 /// Apply the full idempotent schema. Creates every table, FTS virtual table,
 /// trigger, index, and singleton row that the application expects, using
@@ -283,20 +283,42 @@ pub fn apply_idempotent_schema(conn: &rusqlite::Connection) -> Result<()> {
 ///   4. FTS rebuild — keeps the search index in sync with clipboard_history
 ///      rows. Logs on failure instead of swallowing, so a missing clip_fts
 ///      (shouldn't happen after step 2, but defensive) surfaces visibly.
-pub fn initialize_db_after_open(conn: &rusqlite::Connection) -> Result<()> {
+pub fn initialize_db_after_open(conn: &rusqlite::Connection) -> Result<bool> {
     run_migrations(conn)?;
     apply_idempotent_schema(conn)?;
     seed_default_settings(conn)?;
     seed_default_snippets(conn)?;
 
     if let Err(e) = conn.execute("INSERT INTO clip_fts(clip_fts) VALUES('rebuild')", []) {
-        log::warn!(
-            "FTS rebuild after open failed (search may be incomplete): {}",
-            e
-        );
+        log::warn!("FTS rebuild failed, retaining LIKE fallback: {}", e);
+        return Ok(false);
     }
+    // Older word tokenizers can miss substrings even after a successful rebuild.
+    conn.query_row(
+        "SELECT instr(lower(sql), 'trigram') > 0 FROM sqlite_master WHERE name = 'clip_fts'",
+        [], |row| row.get(0),
+    )
+}
 
-    Ok(())
+/// A restored or relocated database must not inherit the old reader's state.
+pub fn open_history_reader(
+    writer: &rusqlite::Connection,
+    path: &std::path::Path,
+) -> Result<rusqlite::Connection> {
+    let ready = initialize_db_after_open(writer)?;
+    let reader = rusqlite::Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    reader.execute_batch("PRAGMA journal_mode = WAL;")?;
+    if ready {
+        mark_trigram_ready(&reader)?;
+    }
+    Ok(reader)
+}
+
+pub(super) fn mark_trigram_ready(reader: &rusqlite::Connection) -> Result<()> {
+    reader.execute_batch("CREATE TEMP TABLE clip_trigram_ready (ready INTEGER)")
 }
 
 pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
@@ -665,7 +687,7 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
                      VALUES (new.id, new.content, new.preview, new.tags, COALESCE(new.rich_content, ''));
              END;
              CREATE INDEX IF NOT EXISTS idx_clipboard_pin_ts
-                 ON clipboard_history(is_pinned DESC, timestamp DESC);",
+                 ON clipboard_history(is_pinned DESC, timestamp DESC, id DESC);",
         )?;
         conn.execute("INSERT INTO schema_migrations (version) VALUES (17)", [])?;
     }
@@ -706,6 +728,26 @@ pub fn run_migrations(conn: &rusqlite::Connection) -> Result<()> {
     if starting_version < 19 {
         apply_idempotent_schema(conn)?;
         conn.execute("INSERT INTO schema_migrations (version) VALUES (19)", [])?;
+    }
+
+    if starting_version < 20 {
+        // Older indexes implicitly use ascending rowid for tied timestamps.
+        let tx = conn.unchecked_transaction()?;
+        let has_id: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_index_xinfo('idx_clipboard_pin_ts')
+             WHERE seqno = 2 AND name = 'id' AND [desc] = 1)",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_id {
+            tx.execute_batch(
+                "DROP INDEX IF EXISTS idx_clipboard_pin_ts;
+                 CREATE INDEX idx_clipboard_pin_ts
+                 ON clipboard_history(is_pinned DESC, timestamp DESC, id DESC);",
+            )?;
+        }
+        tx.execute("INSERT INTO schema_migrations (version) VALUES (20)", [])?;
+        tx.commit()?;
     }
 
     // Log if this run upgraded the schema (useful for diagnosing cross-version
@@ -1084,7 +1126,7 @@ mod tests {
         let plan: String = conn
             .query_row(
                 "EXPLAIN QUERY PLAN SELECT id FROM clipboard_history \
-                 ORDER BY is_pinned DESC, timestamp DESC LIMIT 50",
+                 ORDER BY is_pinned DESC, timestamp DESC, id DESC LIMIT 50",
                 [],
                 |r| r.get::<_, String>(3),
             )
@@ -1094,6 +1136,27 @@ mod tests {
             "list ordering still sorts in a temp B-tree: {}",
             plan
         );
+    }
+
+    #[test]
+    fn migration_20_upgrades_legacy_ordering_once() {
+        let conn = fresh_db();
+        run_migrations(&conn).unwrap();
+        conn.execute_batch(
+            "DELETE FROM schema_migrations WHERE version = 20;
+             DROP INDEX idx_clipboard_pin_ts;
+             CREATE INDEX idx_clipboard_pin_ts ON clipboard_history(is_pinned DESC, timestamp DESC);",
+        ).unwrap();
+        run_migrations(&conn).unwrap();
+        run_migrations(&conn).unwrap();
+        let mut plan = conn.prepare(
+            "EXPLAIN QUERY PLAN SELECT id FROM clipboard_history
+             ORDER BY is_pinned DESC, timestamp DESC, id DESC LIMIT 50 OFFSET 50000",
+        ).unwrap();
+        let steps = plan.query_map([], |r| r.get::<_, String>(3)).unwrap()
+            .collect::<Result<Vec<_>>>().unwrap();
+        assert!(steps.iter().any(|s| s.contains("idx_clipboard_pin_ts")));
+        assert!(steps.iter().all(|s| !s.contains("TEMP B-TREE")));
     }
 
     #[test]

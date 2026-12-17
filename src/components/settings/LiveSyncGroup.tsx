@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useVisiblePolling } from '../../hooks/useVisiblePolling';
+import { useState, useCallback, useRef } from 'react';
 import { Radio, Link, KeyRound, RefreshCw } from 'lucide-react';
 import * as api from '../../hooks/useApi';
 
@@ -14,7 +15,7 @@ const inputStyle: React.CSSProperties = {
  * the key itself. Leaving the field blank keeps the stored key, so changing only
  * the address does not force retyping it.
  */
-export function LiveSyncGroup() {
+export function LiveSyncGroup({ open }: { open: boolean }) {
   const [config, setConfig] = useState<api.LiveSyncConfig | null>(null);
   const [status, setStatus] = useState<api.LiveSyncStatus | null>(null);
   const [url, setUrl] = useState('');
@@ -22,9 +23,11 @@ export function LiveSyncGroup() {
   const [busy, setBusy] = useState<'test' | 'connect' | 'disconnect' | null>(null);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
+  const initialized = useRef(false);
   const load = useCallback(async () => {
     try {
       const [cfg, st] = await Promise.all([api.liveSyncGetConfig(), api.liveSyncGetStatus()]);
+      initialized.current = true;
       setConfig(cfg);
       setStatus(st);
       setUrl(prev => prev || cfg.url);
@@ -33,14 +36,16 @@ export function LiveSyncGroup() {
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
-
-  // Poll while the group is open: the loop runs in the background, so nothing
-  // pushes its state to us except an occasional event.
-  useEffect(() => {
-    const iv = setInterval(load, 3000);
-    return () => clearInterval(iv);
+  const refresh = useCallback(async () => {
+    if (!initialized.current) return load();
+    try {
+      setStatus(await api.liveSyncGetStatus());
+    } catch (e) {
+      setNotice({ kind: 'error', text: e instanceof Error ? e.message : String(e) });
+    }
   }, [load]);
+
+  useVisiblePolling(open, refresh, 3000);
 
   const handleTest = useCallback(async () => {
     if (!url.trim()) { setNotice({ kind: 'error', text: '请填写服务器地址' }); return; }

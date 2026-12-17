@@ -1,0 +1,63 @@
+:root {
+  --lift-shadow: 0 2px 5px rgba(31, 44, 66, .07), 0 5px 12px -5px rgba(31, 44, 66, .16);
+  --focus-tint: rgba(var(--accent-rgb), .085);
+}
+.dark {
+  --lift-shadow: 0 2px 5px rgba(0, 0, 0, .2), 0 6px 14px -5px rgba(0, 0, 0, .32);
+  --focus-tint: rgba(var(--accent-rgb), .17);
+}
+
+/* Keep the measured height of virtual rows unchanged. */
+:root :is(.clip-item, .clip-card, .snap-card) {
+  transition: translate .15s ease, box-shadow .15s ease, background-color .15s ease;
+}
+:root :is(.clip-item, .clip-card, .snap-card):is(:hover, .selected, .keyboard-focused, :focus-visible) {
+  box-shadow: var(--lift-shadow);
+  border-color: transparent;
+}
+:root :is(.clip-item, .clip-card, .snap-card):is(.selected, .keyboard-focused) {
+  background-color: var(--focus-tint);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root :is(.clip-item, .clip-card, .snap-card):is(:hover, .selected, .keyboard-focused, :focus-visible) {
+    translate: 0 -1px;
+  }
+}
+
+:root :is(button, [role="button"], [tabindex]):focus-visible {
+  outline: none;
+  box-shadow: var(--lift-shadow), inset 0 0 0 100vmax var(--focus-tint);
+}
+.ctx-item:hover, .group-item:hover {
+  box-shadow: var(--shadow-xs);
+}
+@media (forced-colors: active) {
+  :root :is(button, [role="button"], [tabindex]):focus-visible,
+  :root :is(.clip-item, .clip-card, .snap-card):is(.selected, .keyboard-focused) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
+/* Keep virtual rows and the native snap window at their final size from frame one. */
+@media (prefers-reduced-motion: no-preference) {
+  .tab-content, .expanded-section, .snap-panel:not(.snap-collapsed) {
+    animation: surface-in var(--motion-fast) ease-out;
+  }
+  .ctx-menu, .overlay > .modal, dialog.library-dialog[open] {
+    animation: popup-in var(--motion-fast) var(--ease-out);
+  }
+  .overlay, dialog.library-dialog::backdrop {
+    animation: backdrop-in var(--motion-fast) ease-out;
+  }
+}
+@keyframes surface-in { from { opacity: .65; } to { opacity: 1; } }
+@keyframes popup-in { from { opacity: .6; translate: 0 2px; } to { opacity: 1; translate: 0 0; } }
+@keyframes backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .win-btn:enabled:hover, .win-btn:enabled:active, .icon-btn:hover, .icon-btn:active,
+  .nav-item:hover, .sb-item:hover, .sb-item:active, .snap-card-btn:hover {
+    transform: none;
+  }
+}

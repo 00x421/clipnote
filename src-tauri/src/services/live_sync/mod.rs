@@ -124,12 +124,10 @@ fn stored_secret(repo: &SettingsRepo, key: &str) -> Option<String> {
     }
 }
 
-/// Store the access key, ciphered. Same trade-off as every other sensitive
-/// field: plaintext only if DPAPI itself fails.
-pub fn store_secret(repo: &SettingsRepo, key: &str, value: &str) -> Result<(), String> {
-    let stored = crate::infrastructure::encryption::encrypt_value(value)
-        .unwrap_or_else(|| value.to_string());
-    repo.set_internal(key, &stored)
+/// Leave the previous key intact if protection fails.
+pub fn store_connection(repo: &SettingsRepo, url: &str, value: &str) -> Result<(), String> {
+    let stored = crate::infrastructure::encryption::protect(value)?;
+    repo.set_internal_batch(&[(KEY_URL, url), (KEY_SECRET, &stored), (KEY_ENABLED, "true")])
 }
 
 pub fn stored_key(repo: &SettingsRepo) -> Option<String> {

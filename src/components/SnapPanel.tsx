@@ -1,5 +1,7 @@
+import { focusSearch, resultAction, resultHint } from '../utils/resultAction';
+import { HorizontalStrip, centerCard } from './snap/HorizontalStrip';
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
-import * as api from '../hooks/useApi';
+import { useSearch } from '../hooks/useSearch';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { Pin, X, Search, Inbox, ChevronsDown, ChevronsUp } from 'lucide-react';
 import type { ClipboardEntry } from '../types';
@@ -10,9 +12,9 @@ import { MarqueeInput } from './MarqueeInput';
 interface SnapPanelProps {
   items: ClipboardEntry[];
   onCopy: (id: number) => void;
-  onPaste: (id: number, panelPinned: boolean) => void;
-  onTogglePin: (id: number, pinned: boolean) => void;
-  onDelete: (id: number) => void;
+  onPaste: (id: number, panelPinned: boolean, plain?: boolean) => void;
+  onTogglePin: (id: number, pinned: boolean) => Promise<void>;
+  onDelete: (id: number) => Promise<void>;
   onCollapse: () => void;
   onExitSnap: () => void;
   collapsed: boolean;
@@ -30,52 +32,21 @@ export default function SnapPanel({
   const [activeFilter, setActiveFilter] = useState('all');
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [snapPinned, setSnapPinned] = useState(false);
-  const [searchResults, setSearchResults] = useState<ClipboardEntry[] | null>(null);
-  const [isSearching, setIsSearching] = useState(false);
-  const searchSeqRef = useRef(0);
-  const [focusedIndex, setFocusedIndex] = useState(-1);
   const [showMore, setShowMore] = useState(false);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const horizontalListRef = useRef<HTMLDivElement>(null);
-  const panelRef = useRef<HTMLDivElement | null>(null);
 
-  // Full-history search: the panel only holds the first page of history, so a
-  // client-side filter could never find older entries. Debounce + sequence
-  // guard mirror useSearch; results are never paginated further (cap 200).
-  useEffect(() => {
-    const q = searchQuery.trim();
-    if (!q) {
-      searchSeqRef.current++;
-      setSearchResults(null);
-      setIsSearching(false);
-      return;
-    }
-    const seq = ++searchSeqRef.current;
-    const timer = setTimeout(async () => {
-      setIsSearching(true);
-      try {
-        // 'text' also covers 'other', but the backend filter is an exact
-        // content_type match: passing 'text' here dropped every 'other' row from
-        // the results, so a search emptied the chip that showed them a moment
-        // before. Leave the type off and let the local filter below extend it.
-        const type = activeFilter === 'all' || activeFilter === 'text' ? undefined : activeFilter;
-        const data = await api.searchHistory(q, 200, type);
-        if (seq === searchSeqRef.current) setSearchResults(data);
-      } catch (e) {
-        console.error('Snap search failed', e);
-        // Do not leave the previous query's rows on screen: they look like the
-        // result of what the user just typed.
-        if (seq === searchSeqRef.current) setSearchResults([]);
-      } finally {
-        if (seq === searchSeqRef.current) setIsSearching(false);
-      }
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [searchQuery, activeFilter]);
+  // The text chip also includes 'other', so apply it locally.
+  const { results: searchResults, isSearching, retrySearch, updateResults } = useSearch({
+    searchQuery,
+    enabled: true,
+    contentType: activeFilter === 'all' || activeFilter === 'text' ? '' : activeFilter,
+    sourceApp: '',
+  });
   const filteredItems = useMemo(() => {
     // Server-side results are already filtered by query and content type; only
     // the 'text' chip needs its local extension ('other' counts as text here).
-    if (searchResults) {
+    if (searchQuery.trim()) {
       return activeFilter === 'text'
         ? searchResults.filter(i => i.content_type === 'text' || i.content_type === 'other')
         : searchResults;
@@ -87,16 +58,12 @@ export default function SnapPanel({
         return i.content_type === activeFilter;
       });
     }
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      result = result.filter(i =>
-        i.content.toLowerCase().includes(q) ||
-        i.preview.toLowerCase().includes(q) ||
-        i.source_app.toLowerCase().includes(q)
-      );
-    }
     return result;
   }, [items, activeFilter, searchQuery, searchResults]);
+
+  const emptyMessage = isSearching ? '正在搜索…' : retrySearch
+    ? <button className="search-retry" onClick={retrySearch}>搜索失败，点击重试</button>
+    : searchQuery.trim() || activeFilter !== 'all' ? '没有匹配的记录' : '还没有剪贴板记录';
 
   const pinnedItems = useMemo(() => filteredItems.filter(i => i.is_pinned), [filteredItems]);
   const recentItems = useMemo(() => filteredItems.filter(i => !i.is_pinned), [filteredItems]);
@@ -105,15 +72,25 @@ export default function SnapPanel({
   // `items`. Without patching it here, a deleted card stayed on screen and a
   // pinned one kept its old icon and group — pressing Delete again then targeted
   // an id the backend no longer had and raised an error toast.
-  const handleDelete = useCallback((id: number) => {
-    onDelete(id);
-    setSearchResults(prev => prev && prev.filter(i => i.id !== id));
-  }, [onDelete]);
+  const handleDelete = useCallback(async (id: number) => {
+    if (pinnedItems.some(item => item.id === id) && !window.confirm('删除这条置顶记录？此操作无法撤销。')) return false;
+    try {
+      await onDelete(id);
+    } catch {
+      return false;
+    }
+    updateResults(prev => prev.filter(i => i.id !== id));
+    return true;
+  }, [onDelete, updateResults, pinnedItems]);
 
-  const handleTogglePin = useCallback((id: number, pinned: boolean) => {
-    onTogglePin(id, pinned);
-    setSearchResults(prev => prev && prev.map(i => (i.id === id ? { ...i, is_pinned: pinned } : i)));
-  }, [onTogglePin]);
+  const handleTogglePin = useCallback(async (id: number, pinned: boolean) => {
+    try {
+      await onTogglePin(id, pinned);
+    } catch {
+      return;
+    }
+    updateResults(prev => prev.map(i => (i.id === id ? { ...i, is_pinned: pinned } : i)));
+  }, [onTogglePin, updateResults]);
 
   const handleMouseLeave = useCallback(() => {
     if (snapPinned) return;
@@ -122,6 +99,7 @@ export default function SnapPanel({
 
   const allItems = useMemo(() => {
     const result: (ClipboardEntry | 'section-pinned' | 'section-recent')[] = [];
+    if (isHorizontal) return result;
     if (pinnedItems.length > 0) {
       result.push('section-pinned');
       result.push(...pinnedItems);
@@ -131,23 +109,12 @@ export default function SnapPanel({
       result.push(...recentItems);
     }
     return result;
-  }, [pinnedItems, recentItems]);
+  }, [isHorizontal, pinnedItems, recentItems]);
 
-  const itemToVirtuosoIndex = useMemo(() => {
-    const map: number[] = [];
-    let vi = 0;
-    for (const item of allItems) {
-      if (typeof item === 'string') { vi++; continue; }
-      map.push(vi);
-      vi++;
-    }
-    return map;
-  }, [allItems]);
-
-  const focusedItemId = useMemo(() => {
-    if (focusedIndex < 0 || focusedIndex >= filteredItems.length) return null;
-    return filteredItems[focusedIndex].id;
-  }, [filteredItems, focusedIndex]);
+  // Keyboard order must match both rendered sections, even when a search
+  // returns interleaved pins. Keep the target by id across inserts and re-pins.
+  const ordered = useMemo(() => [...pinnedItems, ...recentItems], [pinnedItems, recentItems]);
+  const focusedIndex = selectedId === null ? -1 : ordered.findIndex(item => item.id === selectedId);
 
   useEffect(() => {
     if (collapsed) return;
@@ -155,77 +122,85 @@ export default function SnapPanel({
     const nextKey = isHorizontal ? 'ArrowRight' : 'ArrowDown';
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return;
       const tag = (e.target as HTMLElement).tagName;
 
-      // Escape is the only way out of the panel, so it has to work even while the
-      // search box holds focus. It is handled here and nowhere else: this is the
-      // only place that knows whether the panel is pinned.
+      // Clear an active search before leaving the panel.
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (snapPinned) onExitSnap();
+        if (tag === 'INPUT' && searchQuery) setSearchQuery('');
+        else if (snapPinned) onExitSnap();
         else onCollapse();
         return;
       }
 
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      const inSearch = (e.target as HTMLElement).matches?.('input.snap-search-input');
+      if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.key.toLowerCase() === 'f'
+        && tag !== 'TEXTAREA' && (tag !== 'INPUT' || inSearch)) {
+        e.preventDefault();
+        focusSearch(document.querySelector<HTMLInputElement>('.snap-search-input'));
+        return;
+      }
+      const searching = inSearch && !!searchQuery.trim();
+      if (tag === 'TEXTAREA' || (tag === 'INPUT' && (!searching ||
+        !['ArrowUp', 'ArrowDown', 'Enter'].includes(e.key)))) return;
+      if (searching && e.key !== 'Enter' && (e.altKey || e.shiftKey || e.ctrlKey || e.metaKey)) return;
+      if (tag === 'BUTTON' && ['Enter', ' ', 'Delete'].includes(e.key)) return;
       // Alt+1~9: paste the Nth pinned entry of the current view — the same
       // contract as the main window, so the panel is usable without the mouse.
       if (e.altKey && !e.ctrlKey && !e.shiftKey) {
         const num = parseInt(e.key, 10);
         if (num >= 1 && num <= 9) {
           e.preventDefault();
-          const target = filteredItems.filter(i => i.is_pinned)[num - 1];
+          const target = pinnedItems[num - 1];
           if (target) onPaste(target.id, snapPinned);
           return;
         }
       }
 
 
-      switch (e.key) {
-        case nextKey: {
-          e.preventDefault();
-          const next = Math.min(focusedIndex + 1, filteredItems.length - 1);
-          if (next !== focusedIndex) {
-            setFocusedIndex(next);
-            setSelectedId(filteredItems[next].id);
-            if (isHorizontal) {
-              document.querySelector<HTMLElement>(`[data-snap-card-id="${filteredItems[next].id}"]`)?.scrollIntoView({ inline: 'center', behavior: 'auto', block: 'nearest' });
-            } else {
-              const vi = itemToVirtuosoIndex[next];
-              if (vi !== undefined) virtuosoRef.current?.scrollIntoView({ index: vi, align: 'center', behavior: 'auto' });
-            }
-          }
-          break;
-        }
+      const key = searching && isHorizontal
+        ? (e.key === 'ArrowUp' ? prevKey : e.key === 'ArrowDown' ? nextKey : e.key)
+        : e.key;
+      switch (key) {
+        case nextKey:
         case prevKey: {
+          if (!ordered.length) return;
           e.preventDefault();
-          const prev = Math.max(focusedIndex - 1, 0);
-          if (prev !== focusedIndex) {
-            setFocusedIndex(prev);
-            setSelectedId(filteredItems[prev].id);
-            if (isHorizontal) {
-              document.querySelector<HTMLElement>(`[data-snap-card-id="${filteredItems[prev].id}"]`)?.scrollIntoView({ inline: 'center', behavior: 'auto', block: 'nearest' });
-            } else {
-              const vi = itemToVirtuosoIndex[prev];
-              if (vi !== undefined) virtuosoRef.current?.scrollIntoView({ index: vi, align: 'center', behavior: 'auto' });
-            }
+          const delta = key === nextKey ? 1 : -1;
+          const next = searching && focusedIndex < 0 && delta < 0 ? ordered.length - 1 : Math.max(0, Math.min(focusedIndex + delta, ordered.length - 1));
+          if (next === focusedIndex) break;
+          const id = ordered[next].id;
+          if (tag === 'BUTTON') (e.target as HTMLElement).blur();
+          setSelectedId(id);
+          if (isHorizontal) {
+            if (horizontalListRef.current) centerCard(horizontalListRef.current, next, pinnedItems.length);
+          } else {
+            const headers = pinnedItems.length > 0 && next >= pinnedItems.length ? 2 : 1;
+            virtuosoRef.current?.scrollIntoView({ index: next + headers, align: 'center' });
           }
           break;
         }
+        case ' ':
         case 'Enter': {
+          if (e.key === ' ' && !(e.target instanceof HTMLElement && e.target.hasAttribute('data-snap-card-id'))) return;
+          const item = ordered[focusedIndex < 0 && searching ? 0 : focusedIndex];
+          if (!item || e.repeat) return;
           e.preventDefault();
-          if (focusedIndex >= 0 && focusedIndex < filteredItems.length) {
-            onPaste(filteredItems[focusedIndex].id, snapPinned);
-          }
+          const action = resultAction(e, item.content_type);
+          if (action === 'copy') onCopy(item.id);
+          if (action === 'plain') onPaste(item.id, snapPinned, true);
+          if (action === 'paste') onPaste(item.id, snapPinned);
           break;
         }
         case 'Delete': {
+          if (focusedIndex < 0 || e.repeat) return;
           e.preventDefault();
-          if (focusedIndex >= 0 && focusedIndex < filteredItems.length) {
-            handleDelete(filteredItems[focusedIndex].id);
-            const nextIdx = Math.min(focusedIndex, filteredItems.length - 2);
-            setFocusedIndex(nextIdx >= 0 ? nextIdx : -1);
-          }
+          const id = ordered[focusedIndex].id;
+          const next = ordered[focusedIndex + 1]?.id ?? ordered[focusedIndex - 1]?.id ?? null;
+          void handleDelete(id).then(deleted => {
+            if (deleted) setSelectedId(current => current === id ? next : current);
+          });
           break;
         }
         case '/': {
@@ -239,41 +214,11 @@ export default function SnapPanel({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [collapsed, focusedIndex, filteredItems, itemToVirtuosoIndex, snapPinned, onPaste, onDelete, onCollapse, onExitSnap, isHorizontal]);
+  }, [collapsed, searchQuery, focusedIndex, ordered, pinnedItems, snapPinned, onPaste, onCopy, handleDelete, onCollapse, onExitSnap, isHorizontal]);
 
-  useEffect(() => { setFocusedIndex(-1); }, [activeFilter, searchQuery]);
+  useEffect(() => { setSelectedId(null); }, [activeFilter, searchQuery]);
 
-  // Fade, never slide. The panel fills the window exactly, so moving it inside the
-  // window exposes a strip of unpainted window on the trailing side — that strip is
-  // see-through and still hit-tests. Opacity keeps the geometry fixed, so the surface
-  // and the cards appear as one object and no empty frame is ever on screen.
-  useEffect(() => {
-    if (collapsed) return;
-    const el = panelRef.current;
-    if (!el) return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    // `backwards` holds the first keyframe until the animation starts, so even the
-    // very first frame is not opaque.
-    const anim = el.animate(
-      [{ opacity: 0 }, { opacity: 1 }],
-      { duration: 120, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'backwards' },
-    );
-    return () => anim.cancel();
-  }, [collapsed]);
 
-  useEffect(() => {
-    if (!isHorizontal) return;
-    const el = horizontalListRef.current;
-    if (!el) return;
-    const handler = (e: WheelEvent) => {
-      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-        el.scrollLeft += e.deltaY;
-        e.preventDefault();
-      }
-    };
-    el.addEventListener('wheel', handler, { passive: false });
-    return () => el.removeEventListener('wheel', handler);
-  }, [isHorizontal]);
 
   const renderFilters = (compact = false) => (
     <>
@@ -305,7 +250,7 @@ export default function SnapPanel({
       key={item.id}
       item={item}
       selected={selectedId === item.id}
-      focused={focusedItemId === item.id}
+      focused={selectedId === item.id}
       panelPinned={snapPinned}
       onSelect={setSelectedId}
       onCopy={onCopy}
@@ -319,7 +264,6 @@ export default function SnapPanel({
   if (isHorizontal) {
     return (
       <div
-        ref={panelRef}
         className={`snap-panel snap-panel-h${collapsed ? ' snap-collapsed' : ''}`}
         data-edge={edge}
         onMouseLeave={handleMouseLeave}
@@ -334,7 +278,7 @@ export default function SnapPanel({
             <MarqueeInput
               className="snap-search-input snap-h-search-input"
               type="text"
-              placeholder="搜索…"
+              title={resultHint} aria-label="搜索剪贴板" placeholder="搜索…"
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
             />
@@ -360,16 +304,11 @@ export default function SnapPanel({
           {filteredItems.length === 0 ? (
             <div className="snap-empty">
               <div className="snap-empty-icon"><Inbox size={32} strokeWidth={1.2} /></div>
-              <div className="snap-empty-text">没有匹配的记录</div>
+              <div className="snap-empty-text">{emptyMessage}</div>
             </div>
           ) : (
-            <div className="snap-h-list" ref={horizontalListRef}>
-              {pinnedItems.map(renderHorizontalCard)}
-              {pinnedItems.length > 0 && recentItems.length > 0 && (
-                <div className="snap-h-divider" aria-hidden />
-              )}
-              {recentItems.map(renderHorizontalCard)}
-            </div>
+            <HorizontalStrip listRef={horizontalListRef} items={ordered}
+              pinned={pinnedItems.length} renderCard={renderHorizontalCard} />
           )}
         </div>
       </div>
@@ -378,7 +317,6 @@ export default function SnapPanel({
 
   return (
     <div
-      ref={panelRef}
       className={`snap-panel${collapsed ? ' snap-collapsed' : ''}`}
       data-edge={edge}
       onMouseLeave={handleMouseLeave}
@@ -407,7 +345,7 @@ export default function SnapPanel({
         <MarqueeInput
           className="snap-search-input"
           type="text"
-          placeholder="搜索剪贴板内容…"
+          title={resultHint} aria-label="搜索剪贴板" placeholder="搜索剪贴板内容…"
           value={searchQuery}
           onChange={e => setSearchQuery(e.target.value)}
         />
@@ -434,15 +372,16 @@ export default function SnapPanel({
         {filteredItems.length === 0 ? (
           <div className="snap-empty">
             <div className="snap-empty-icon"><Inbox size={48} strokeWidth={1.2} /></div>
-            <div className="snap-empty-text">没有匹配的记录</div>
+            <div className="snap-empty-text">{emptyMessage}</div>
           </div>
         ) : (
           <Virtuoso
             ref={virtuosoRef}
             data={allItems}
+            computeItemKey={(_, item) => typeof item === 'string' ? item : item.id}
             itemContent={(_, item) => {
               if (item === 'section-pinned') {
-                return <div className="snap-section-label">置顶 已固定</div>;
+                return <div className="snap-section-label">置顶</div>;
               }
               if (item === 'section-recent') {
                 return <div className="snap-section-label">最近</div>;
@@ -452,7 +391,7 @@ export default function SnapPanel({
                   key={item.id}
                   item={item}
                   selected={selectedId === item.id}
-                  focused={focusedItemId === item.id}
+                  focused={selectedId === item.id}
                   panelPinned={snapPinned}
                   onSelect={setSelectedId}
                   onCopy={onCopy}

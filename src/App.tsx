@@ -1,4 +1,5 @@
-import { useCallback } from 'react';
+import { usePreviewLifecycle } from './hooks/useImageCache';
+import { useCallback, useMemo } from 'react';
 import { AppProvider, useAppState } from './store/AppContext';
 import Sidebar from './components/Sidebar';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -9,7 +10,7 @@ import ContextMenu from './components/ContextOverlay';
 import ToastMessage from './components/ToastMessage';
 import { useDataLayer } from './hooks/useDataLayer';
 import { useHistoryView } from './hooks/useHistoryView';
-import { useClipboardActions } from './hooks/useClipboardActions';
+import { useClipboardActions, fireAndForget } from './hooks/useClipboardActions';
 import { useWindowManager } from './hooks/useWindowManager';
 import { useSnapMode } from './hooks/useSnapMode';
 import { useSettingsManager } from './hooks/useSettingsManager';
@@ -21,11 +22,16 @@ function AppContent() {
   const { state, dispatch } = useAppState();
   const { sidebarCollapsed, setSidebarCollapsed, sidebarManualRef,
     titleCompact, windowPinned, setWindowPinned, togglePinWindow } = useWindowManager();
-  const { text: toastText, visible: toastVisible, show: showToast } = useToast();
+  const { text: toastText, visible: toastVisible, show: showToast, error, showError } = useToast();
 
-  useGlobalError(showToast);
-  useSnapHotkeyStatus(showToast);
-  const { loadMore } = useDataLayer();
+  useGlobalError(showError);
+  useSnapHotkeyStatus(showError);
+  const { loadMore, libraryStatus, retryLibrary } = useDataLayer();
+  const { privacy_prefix_visible, privacy_suffix_visible } = state.settings;
+  const maskOptions = useMemo(() => ({
+    prefixVisible: privacy_prefix_visible,
+    suffixVisible: privacy_suffix_visible,
+  }), [privacy_prefix_visible, privacy_suffix_visible]);
 
   const { bgImageUrl, updateSetting: handleUpdateSetting } = useSettingsManager({
     settings: state.settings,
@@ -40,30 +46,34 @@ function AppContent() {
     windowPinned, setWindowPinned, dispatch,
   });
 
-  const handleSnapPaste = useCallback(async (id: number, panelPinned: boolean) => {
-    await actions.snapPaste(id, panelPinned);
-    if (!panelPinned) collapseToPill();
+  const handleSnapPaste = useCallback(async (id: number, panelPinned: boolean, plain = false) => {
+    // snapPaste resolves to whether the paste landed; leave the panel open when it did not.
+    if (await actions.snapPaste(id, panelPinned, plain) && !panelPinned) collapseToPill();
   }, [actions, collapseToPill]);
 
   // Sync clipboard history ref for actions
   // (useCallback wrapper to avoid adding history as dependency of actions)
   const syncRef = useCallback((h: typeof state.clipboardHistory) => actions.syncHistory(h), [actions]);
+  // Search excerpts belong only to the results view.
   syncRef(state.clipboardHistory);
+
+  usePreviewLifecycle(windowMode);
 
   if (windowMode === 'pill' || windowMode === 'snap') {
     return (
       <div className="snap-root">
         <SnapPanel
           items={state.clipboardHistory}
-          onCopy={actions.copyItem}
+          onCopy={fireAndForget(actions.copyItem)}
           onPaste={handleSnapPaste}
           onTogglePin={actions.togglePin}
-          onDelete={history.handleDeleteClipboard}
+          onDelete={actions.deleteItem}
           onCollapse={collapseToPill}
           onExitSnap={exitSnap}
           collapsed={windowMode === 'pill'}
           edge={state.settings.snap_edge as 'right' | 'top'}
         />
+        <ToastMessage text={toastText} visible={toastVisible} error={error} />
       </div>
     );
   }
@@ -93,7 +103,11 @@ function AppContent() {
           if ((e.target as HTMLElement).closest('.clip-item, .content-header, .search-box, button')) return;
           history.clearSelection();
         }} onScroll={() => { if (history.ctxMenu) history.closeContextMenu(); }}>
-          {state.isLoading ? (
+          {libraryStatus === 'error' ? (
+            <div className="empty-state">
+              <button className="search-retry" onClick={retryLibrary}>加载失败，点击重试</button>
+            </div>
+          ) : state.isLoading || libraryStatus === 'loading' ? (
             <div className="loading-skeleton">
               {Array.from({ length: 6 }).map((_, i) => (
                 <div key={i} className="skeleton-item skeleton-pulse" style={{ animationDelay: `${i * 0.08}s` }}>
@@ -111,20 +125,22 @@ function AppContent() {
               activeTab={state.activeTab}
               historyProps={{
                 filteredHistory: history.filteredHistory,
+                isSearching: history.isSearching,
+                retrySearch: history.retrySearch,
                 selectedIds: history.selectedIds,
                 focusedIndex: history.focusedIndex,
                 virtuosoRef: history.virtuosoRef,
                 onSelect: history.handleSelect,
                 onContextMenu: history.handleContextMenu,
-                maskOptions: { prefixVisible: state.settings.privacy_prefix_visible, suffixVisible: state.settings.privacy_suffix_visible },
-                onUpdateTags: actions.updateTags,
-                onCopy: actions.copyItem,
-                onTogglePin: actions.togglePin,
+                maskOptions,
+                onUpdateTags: fireAndForget(actions.updateTags),
+                onCopy: fireAndForget(actions.copyItem),
+                onTogglePin: history.handleTogglePin,
                 onDelete: history.handleDeleteClipboard,
-                onOpen: actions.openItem,
-                onPastePlain: actions.pasteItemPlain,
-                onDoubleClick: actions.pasteItem,
-                loadMore,
+                onOpen: fireAndForget(actions.openItem),
+                onPastePlain: fireAndForget(actions.pasteItemPlain),
+                onDoubleClick: fireAndForget(actions.pasteItem),
+                loadMore: history.hasActiveFilter ? history.filteredLoadMore : loadMore,
                 hasActiveFilter: history.hasActiveFilter,
                 searchQuery: state.searchQuery,
                 onSearchChange: (q) => dispatch({ type: 'SET_SEARCH_QUERY', payload: q }),
@@ -139,7 +155,7 @@ function AppContent() {
               clipboardHistory={state.clipboardHistory}
               settings={state.settings}
               dispatch={dispatch}
-              showToast={showToast}
+              showToast={showToast} showError={showError}
               onUpdateSetting={handleUpdateSetting}
               onEnterSnap={enterSnap}
             />
@@ -153,11 +169,13 @@ function AppContent() {
           y={history.ctxMenu.y}
           selectedCount={history.selectedIds.size}
           isPinned={history.isPinned}
-          onCopy={async () => { await actions.copyItem(history.ctxMenu!.itemId); history.closeContextMenu(); }}
-          onTogglePin={() => {
-            actions.togglePin(history.ctxMenu!.itemId, !history.isPinned);
-            showToast(history.isPinned ? '已取消置顶' : '已置顶');
+          onCopy={() => {
             history.closeContextMenu();
+            void actions.copyItem(history.ctxMenu!.itemId).catch(() => { /* useApi reports errors */ });
+          }}
+          onTogglePin={() => {
+            history.closeContextMenu();
+            void history.handleTogglePin(history.ctxMenu!.itemId, !history.isPinned);
           }}
           onDelete={() => {
             if (history.selectedIds.size > 1) history.handleDeleteSelected();
@@ -168,7 +186,7 @@ function AppContent() {
         />
       )}
 
-      <ToastMessage text={toastText} visible={toastVisible} />
+      <ToastMessage text={toastText} visible={toastVisible} error={error} />
     </div>
   );
 }

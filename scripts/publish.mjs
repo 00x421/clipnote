@@ -9,6 +9,7 @@
 //   - .env contains TAURI_SIGNING_PRIVATE_KEY + TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 //   - GitHub Pages enabled on https://github.com/00x421/clipnote-release (one-time setup)
 
+import { createHash, verify } from 'node:crypto';
 import { execSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync, readdirSync, rmSync, copyFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -25,11 +26,28 @@ const notes = process.argv[2] || 'ClipNote release';
 // 1. Read version from package.json
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 const version = pkg.version;
-console.log(`==> Publishing ClipNote v${version}`);
+const checkOnly = process.argv[2] === '--check';
+if (process.argv[2]?.startsWith('--') && !checkOnly) throw new Error('未知发布参数');
+const config = JSON.parse(readFileSync(join(ROOT, 'src-tauri/tauri.conf.json'), 'utf8'));
+const cargo = readFileSync(join(ROOT, 'src-tauri/Cargo.toml'), 'utf8');
+const cargoVersion = cargo.split('[package]')[1]?.split(/^\[/m)[0].match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+if (!version || config.version !== version || cargoVersion !== version) {
+  throw new Error('版本不一致，请核对 package.json、tauri.conf.json、Cargo.toml');
+}
+if (!config.plugins.updater.endpoints.includes(PAGES_URL + 'latest.json')) {
+  throw new Error('更新地址与发布地址不匹配');
+}
+if (execSync('git status --porcelain', { cwd: ROOT, encoding: 'utf8' }).trim()) {
+  console.warn('工作区有未提交改动，已有安装包不能证明包含当前改动。');
+}
+console.log(checkOnly ? '检查现有安装包' : '构建并发布', version);
 
 // 2. Build signed artifacts (loads .env via dotenv-cli)
-console.log('==> Building signed artifacts (this may take a minute)...');
-execSync('npm run build:signed', { cwd: ROOT, stdio: 'inherit' });
+if (!checkOnly) {
+  for (const command of ['npm test', 'cargo test --lib --manifest-path src-tauri/Cargo.toml', 'npm run build:signed']) {
+    execSync(command, { cwd: ROOT, stdio: 'inherit' });
+  }
+}
 
 // 3. Locate the artifacts tauri produces.
 // Tauri 2 with `createUpdaterArtifacts: true` + NSIS target emits:
@@ -58,6 +76,32 @@ if (!existsSync(join(bundleDir, setupSigName))) {
 
 // 4. Read signature (trim trailing newline/whitespace — Tauri writes a trailing \n)
 const sig = readFileSync(join(bundleDir, setupSigName), 'utf8').trim();
+
+// Tauri wraps minisign text in base64. ED signs a BLAKE2b-512 digest.
+const packet = text => Buffer.from(Buffer.from(text, 'base64').toString().split(/\r?\n/)[1], 'base64');
+const key = packet(config.plugins.updater.pubkey);
+const signature = packet(sig);
+if (key.length !== 42 || signature.length !== 74 ||
+    signature.subarray(0, 2).toString() !== 'ED' ||
+    !signature.subarray(2, 10).equals(key.subarray(2, 10))) {
+  throw new Error('签名格式或密钥 ID 不匹配');
+}
+const installer = readFileSync(join(bundleDir, setupExeName));
+const publicKey = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), key.subarray(10)]);
+if (!verify(null, createHash('blake2b512').update(installer).digest(),
+    { key: publicKey, format: 'der', type: 'spki' }, signature.subarray(10))) {
+  throw new Error('安装包签名验证失败');
+}
+const [, , comment, globalSignature] = Buffer.from(sig, 'base64').toString().split(/\r?\n/);
+const prefix = 'trusted comment: ';
+if (!comment?.startsWith(prefix) || !comment.endsWith('\tfile:' + setupExeName) ||
+    !verify(null, Buffer.concat([signature.subarray(10), Buffer.from(comment.slice(prefix.length))]),
+      { key: publicKey, format: 'der', type: 'spki' }, Buffer.from(globalSignature, 'base64'))) {
+  throw new Error('安装包签名中的文件名或附加签名无效');
+}
+const checksum = createHash('sha256').update(installer).digest('hex') + '  ' + setupExeName + '\n';
+console.log('签名验证通过，SHA256', checksum.trim());
+if (checkOnly) process.exit(0);
 
 // 5. Clone or update the release repo locally
 if (!existsSync(join(RELEASE_CLONE, '.git'))) {
@@ -99,6 +143,8 @@ for (const f of oldFiles) rmSync(join(RELEASE_CLONE, f));
 // updater payload; the .sig is what the updater uses to verify it)
 copyFileSync(join(bundleDir, setupExeName), join(RELEASE_CLONE, setupExeName));
 copyFileSync(join(bundleDir, setupSigName), join(RELEASE_CLONE, setupSigName));
+
+writeFileSync(join(RELEASE_CLONE, 'SHA256SUMS'), checksum);
 
 // 8. Generate latest.json. Tauri updater does NOT resolve relative URLs
 // (the `url` crate rejects them with "relative URL without a base"), so we

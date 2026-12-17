@@ -5,9 +5,9 @@ use serde::Serialize;
 use tauri::Emitter;
 use tauri_plugin_dialog::DialogExt;
 
-use crate::AppState;
-use crate::services::backup;
 use crate::services::webdav;
+use crate::services::{backup, backup_center as center};
+use crate::AppState;
 
 #[derive(Serialize)]
 pub struct SnapshotInfo {
@@ -48,12 +48,14 @@ pub fn create_backup(
     state: tauri::State<'_, AppState>,
     to_path: String,
 ) -> Result<(), String> {
+    let _job = exclusive()?;
+    let _lock = center::lock_dir(&center::root(&state)?)?;
     let data_dir = state.data_dir.lock().map_err(|e| e.to_string())?.clone();
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let _ = app.emit("backup-progress", 50u32);
-    let result = backup::create_backup(&data_dir, &db, Path::new(&to_path));
+    backup::create_backup(&data_dir, &db, Path::new(&to_path))?;
     let _ = app.emit("backup-progress", 100u32);
-    result
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -62,7 +64,16 @@ pub fn restore_backup(
     state: tauri::State<'_, AppState>,
     from_path: String,
 ) -> Result<(), String> {
+    let _job = exclusive()?;
+    let _lock = center::lock_dir(&center::root(&state)?)?;
     let data_dir = state.data_dir.lock().map_err(|e| e.to_string())?.clone();
+
+    // The user may pick the oldest managed checkpoint directly in the file
+    // dialog. Freeze it before creating (and rotating) the rollback backup.
+    let source_dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let selected = source_dir.path().join("selected.zip");
+    std::fs::copy(&from_path, &selected).map_err(|e| e.to_string())?;
+    backup::verify_archive(&selected)?;
 
     // Held from here until both connections are live again: background sweeps and
     // snapshots must not observe the in-memory placeholders below.
@@ -75,7 +86,7 @@ pub fn restore_backup(
     let _ = app.emit("backup-progress", 10u32);
 
     swap_and_reopen(&data_dir, &mut db_guard, &mut read_guard, || {
-        backup::restore_backup(&data_dir, Path::new(&from_path))
+        backup::restore_backup(&data_dir, &selected)
     })?;
     let _ = app.emit("backup-progress", 80u32);
 
@@ -86,9 +97,7 @@ pub fn restore_backup(
 // ── WebDAV cloud backup ──────────────────────────────────
 
 #[tauri::command(async)]
-pub fn webdav_test_connection(
-    state: tauri::State<'_, AppState>,
-) -> Result<(), String> {
+pub fn webdav_test_connection(state: tauri::State<'_, AppState>) -> Result<(), String> {
     let settings = state.settings_repo.get_settings()?;
     if settings.webdav_url.is_empty() {
         return Err("请先配置 WebDAV 地址".to_string());
@@ -101,66 +110,74 @@ pub fn webdav_test_connection(
     webdav::test_connection(&info)
 }
 
-#[tauri::command(async)]
-pub fn webdav_upload_backup(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
-) -> Result<(), String> {
-    let settings = state.settings_repo.get_settings()?;
-    if settings.webdav_url.is_empty() {
-        return Err("请先配置 WebDAV 地址".to_string());
-    }
-    let data_dir = state.data_dir.lock().map_err(|e| e.to_string())?.clone();
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    let info = webdav::WebDavInfo {
-        url: settings.webdav_url,
-        username: settings.webdav_username,
-        password: settings.webdav_password,
-    };
-    let _ = app.emit("backup-progress", 20u32);
-    let result = webdav::upload_backup(&data_dir, &db, &info);
-    let _ = app.emit("backup-progress", 100u32);
-    result
+fn exclusive() -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    center::JOB
+        .try_lock()
+        .map_err(|_| "备份或恢复正在运行，请稍后重试".into())
 }
 
 #[tauri::command(async)]
-pub fn webdav_download_restore(
-    app: tauri::AppHandle,
+pub fn backup_status(state: tauri::State<'_, AppState>) -> Result<serde_json::Value, String> {
+    center::status(&center::root(&state)?)
+}
+
+#[tauri::command(async)]
+pub fn backup_configure(
     state: tauri::State<'_, AppState>,
+    local: bool,
+    cloud: bool,
+    password: Option<String>,
 ) -> Result<(), String> {
-    let settings = state.settings_repo.get_settings()?;
-    if settings.webdav_url.is_empty() {
-        return Err("请先配置 WebDAV 地址".to_string());
-    }
-    let data_dir = state.data_dir.lock().map_err(|e| e.to_string())?.clone();
-    let tmp_path = std::env::temp_dir().join("clipnote_cloud_restore.zip");
+    let _job = exclusive()?;
+    let _lock = center::lock_dir(&center::root(&state)?)?;
+    center::configure(&state, local, cloud, password)
+}
 
-    let info = webdav::WebDavInfo {
-        url: settings.webdav_url,
-        username: settings.webdav_username,
-        password: settings.webdav_password,
+#[tauri::command(async)]
+pub fn backup_now(
+    state: tauri::State<'_, AppState>,
+    kind: String,
+    password: String,
+) -> Result<(), String> {
+    let _job = exclusive()?;
+    let _lock = center::lock_dir(&center::root(&state)?)?;
+    center::manual(&state, &kind, password)
+}
+
+#[tauri::command(async)]
+pub fn backup_cloud_points(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<center::Point>, String> {
+    center::cloud_points(&state)
+}
+
+#[tauri::command(async)]
+pub fn backup_restore_point(
+    state: tauri::State<'_, AppState>,
+    name: String,
+    cloud: bool,
+    password: String,
+) -> Result<(), String> {
+    let _job = exclusive()?;
+    let _lock = center::lock_dir(&center::root(&state)?)?;
+    let dir = center::root(&state)?;
+    let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let archive = if cloud {
+        center::fetch(&state, temp.path(), &name, &password)?
+    } else {
+        let source = center::local_path(&dir, &name)?;
+        // Pruning the oldest pre-restore checkpoint must not remove our input.
+        let path = temp.path().join("selected.zip");
+        std::fs::copy(source, &path).map_err(|e| e.to_string())?;
+        path
     };
-    let _ = app.emit("backup-progress", 10u32);
-    webdav::download_backup(&info, &tmp_path)?;
-    let _ = app.emit("backup-progress", 50u32);
-
-    // Acquire both DB locks before file restore to prevent race condition
-    // Held from here until both connections are live again: background sweeps and
-    // snapshots must not observe the in-memory placeholders below.
-    let _restore_guard = crate::global_state::RestoreGuard::new();
-
-    let mut db_guard = state.db.lock().map_err(|e| e.to_string())?;
-    let mut read_guard = state.read_db.lock().map_err(|e| e.to_string())?;
-
-    swap_and_reopen(&data_dir, &mut db_guard, &mut read_guard, || {
-        let result = backup::restore_backup(&data_dir, &tmp_path);
-        let _ = std::fs::remove_file(&tmp_path);
-        result
-    })?;
-    let _ = app.emit("backup-progress", 80u32);
-
-    let _ = app.emit("backup-progress", 100u32);
-    Ok(())
+    backup::verify_archive(&archive)?;
+    let _guard = crate::global_state::RestoreGuard::new();
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    let mut reader = state.read_db.lock().map_err(|e| e.to_string())?;
+    swap_and_reopen(&dir, &mut db, &mut reader, || {
+        backup::restore_backup(&dir, &archive)
+    })
 }
 
 #[tauri::command]
@@ -218,10 +235,9 @@ pub fn list_local_snapshots() -> Result<Vec<SnapshotInfo>, String> {
 
         // Count entries by attaching the snapshot DB
         let entry_count = match rusqlite::Connection::open(&path) {
-            Ok(conn) => {
-                conn.query_row("SELECT COUNT(*) FROM clipboard_history", [], |r| r.get(0))
-                    .unwrap_or(0)
-            }
+            Ok(conn) => conn
+                .query_row("SELECT COUNT(*) FROM clipboard_history", [], |r| r.get(0))
+                .unwrap_or(0),
             Err(_) => 0,
         };
 
@@ -244,6 +260,8 @@ pub fn restore_from_snapshot(
     state: tauri::State<'_, AppState>,
     path: String,
 ) -> Result<(), String> {
+    let _job = exclusive()?;
+    let _lock = center::lock_dir(&center::root(&state)?)?;
     // Background sweeps and snapshots must stand down while the connections are
     // in-memory placeholders (see `global_state::RestoreGuard`).
     let _restore_guard = crate::global_state::RestoreGuard::new();
@@ -256,8 +274,7 @@ pub fn restore_from_snapshot(
 
     // Verify it looks like a SQLite DB (magic bytes) — stream the header
     // instead of slurping the whole file into memory.
-    let mut f = std::fs::File::open(snapshot_path)
-        .map_err(|e| format!("读取快照失败: {}", e))?;
+    let mut f = std::fs::File::open(snapshot_path).map_err(|e| format!("读取快照失败: {}", e))?;
     let mut header = [0u8; 16];
     f.read_exact(&mut header)
         .map_err(|e| format!("读取快照失败: {}", e))?;
@@ -272,36 +289,7 @@ pub fn restore_from_snapshot(
     let mut read_guard = state.read_db.lock().map_err(|e| e.to_string())?;
 
     swap_and_reopen(&data_dir, &mut db_guard, &mut read_guard, || {
-        let current_db = data_dir.join("clipnote.db");
-        let ts = crate::domain::models::now_timestamp();
-        let backup = data_dir.join(format!("clipnote.db.before-restore-{}", ts));
-
-        // Move the live database aside first: on Windows an open handle would
-        // block the rename, and the old connections are dropped by now.
-        // `services::backup::recover_missing_database` puts it back if the process
-        // dies between the two steps.
-        std::fs::rename(&current_db, &backup)
-            .map_err(|e| format!("备份当前数据库失败: {}", e))?;
-
-        // Copy the snapshot into place; on failure roll the rename back so the
-        // user is never left without a clipnote.db at all.
-        if let Err(copy_err) = std::fs::copy(&snapshot_path, &current_db) {
-            let original = format!("恢复快照失败: {}", copy_err);
-            return match std::fs::rename(&backup, &current_db) {
-                Ok(()) => Err(original),
-                Err(rollback_err) => Err(format!(
-                    "{}; 回滚也失败: {}。原数据库备份在: {}",
-                    original,
-                    rollback_err,
-                    backup.to_string_lossy()
-                )),
-            };
-        }
-
-        // A stale -wal/-shm from the replaced database must not be replayed into
-        // the copy we just installed.
-        backup::remove_wal_sidecars(&data_dir);
-        Ok(())
+        backup::restore_snapshot(&data_dir, snapshot_path)
     })?;
 
     Ok(())
@@ -316,8 +304,11 @@ fn reopen_connections(
     data_dir: &Path,
 ) -> Result<(rusqlite::Connection, rusqlite::Connection), String> {
     let db_path = data_dir.join("clipnote.db");
-    let conn = rusqlite::Connection::open(&db_path)
-        .map_err(|e| format!("打开恢复的数据库失败: {}", e))?;
+    let conn = rusqlite::Connection::open_with_flags(
+        &db_path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )
+    .map_err(|e| format!("打开恢复的数据库失败: {}", e))?;
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
@@ -328,17 +319,9 @@ fn reopen_connections(
     // Full init sequence: migrations (handles version upgrades from older
     // backups) + self-heal (recreates any missing schema object) + seeders + FTS
     // rebuild.
-    crate::infrastructure::repository::migrations::initialize_db_after_open(&conn)
-        .map_err(|e| format!("初始化恢复的数据库失败: {}", e))?;
-
-    let read_conn = rusqlite::Connection::open_with_flags(
-        &db_path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|e| format!("打开读取连接失败: {}", e))?;
-    read_conn
-        .execute_batch("PRAGMA journal_mode = WAL;")
-        .map_err(|e| e.to_string())?;
+    let read_conn =
+        crate::infrastructure::repository::migrations::open_history_reader(&conn, &db_path)
+            .map_err(|e| format!("初始化恢复的数据库失败: {}", e))?;
 
     Ok((conn, read_conn))
 }
@@ -356,24 +339,127 @@ fn swap_and_reopen(
     read_guard: &mut rusqlite::Connection,
     work: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
-    // Dropping the old connections here triggers their WAL checkpoint + close,
-    // which is what frees the file on Windows.
-    *db_guard = rusqlite::Connection::open_in_memory()
-        .map_err(|e| format!("关闭旧连接失败: {}", e))?;
-    *read_guard = rusqlite::Connection::open_in_memory()
-        .map_err(|e| format!("关闭旧读取连接失败: {}", e))?;
+    if data_dir
+        .join(".restore-pending")
+        .try_exists()
+        .map_err(|e| e.to_string())?
+    {
+        return Err("上次恢复尚未完成，请重启剪记".into());
+    }
+    center::checkpoint(data_dir, db_guard, "restore")
+        .map_err(|e| format!("恢复前保护备份失败，未替换数据：{e}"))?;
+    let write_placeholder = rusqlite::Connection::open_in_memory().map_err(|e| e.to_string())?;
+    let read_placeholder = rusqlite::Connection::open_in_memory().map_err(|e| e.to_string())?;
+    let busy: i32 = db_guard
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
+        .map_err(|e| format!("恢复前写回数据库失败: {}", e))?;
+    if busy != 0 {
+        return Err("数据库正忙，请稍后重试恢复".into());
+    }
+    *db_guard = write_placeholder;
+    *read_guard = read_placeholder;
 
-    let outcome = work();
-
-    match reopen_connections(data_dir) {
-        Ok((conn, read_conn)) => {
-            *db_guard = conn;
-            *read_guard = read_conn;
-            outcome
+    let attempt = work().and_then(|()| {
+        let pair = reopen_connections(data_dir)?;
+        backup::finish_restore(data_dir).map_err(|e| format!("确认恢复失败: {}", e))?;
+        Ok(pair)
+    });
+    match attempt {
+        Ok((writer, reader)) => {
+            *db_guard = writer;
+            *read_guard = reader;
+            Ok(())
         }
-        Err(reopen_err) => Err(match outcome {
-            Err(work_err) => format!("{}；重开数据库也失败: {}", work_err, reopen_err),
-            Ok(()) => reopen_err,
-        }),
+        Err(reason) => {
+            backup::rollback_pending(data_dir)
+                .map_err(|e| format!("{}；回滚未完成，请重启剪记: {}", reason, e))?;
+            let (writer, reader) = reopen_connections(data_dir)
+                .map_err(|e| format!("{}；重开原数据库失败: {}", reason, e))?;
+            *db_guard = writer;
+            *read_guard = reader;
+            Err(reason)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::Connection;
+
+    #[test]
+    fn committed_snapshot_survives_restart_and_keeps_attachments() {
+        let dir = std::env::temp_dir().join(format!("clipnote-snapshot-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("attachments")).unwrap();
+        std::fs::write(dir.join("attachments/a"), b"image").unwrap();
+        drop(Connection::open(dir.join("clipnote.db")).unwrap());
+        let (mut writer, mut reader) = reopen_connections(&dir).unwrap();
+        let snapshot = dir.join("snapshot.db");
+        writer
+            .execute_batch("CREATE TABLE marker(n INTEGER); INSERT INTO marker VALUES (1)")
+            .unwrap();
+        writer
+            .execute("VACUUM INTO ?1", [snapshot.to_str().unwrap()])
+            .unwrap();
+        writer.execute("INSERT INTO marker VALUES (2)", []).unwrap();
+        swap_and_reopen(&dir, &mut writer, &mut reader, || {
+            backup::restore_snapshot(&dir, &snapshot)
+        })
+        .unwrap();
+        drop((writer, reader));
+        backup::recover_missing_database(&dir).unwrap();
+        let (writer, reader) = reopen_connections(&dir).unwrap();
+        let count: i64 = reader
+            .query_row("SELECT count(*) FROM marker", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(std::fs::read(dir.join("attachments/a")).unwrap(), b"image");
+        drop((writer, reader));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_migration_restores_the_original_connections_and_files() {
+        let dir = std::env::temp_dir().join(format!("clipnote-reopen-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("attachments")).unwrap();
+        std::fs::write(dir.join("attachments/old.png"), b"old image").unwrap();
+        let initial = Connection::open(dir.join("clipnote.db")).unwrap();
+        initial
+            .execute_batch("CREATE TABLE marker(n INTEGER); INSERT INTO marker VALUES (1)")
+            .unwrap();
+        drop(initial);
+        let (mut writer, mut reader) = reopen_connections(&dir).unwrap();
+
+        // Structurally sound SQLite, but the migrations cannot read its version.
+        let source = dir.join("source");
+        std::fs::create_dir_all(source.join("attachments")).unwrap();
+        std::fs::write(source.join("attachments/new.png"), b"new image").unwrap();
+        let bad = Connection::open(source.join("clipnote.db")).unwrap();
+        bad.execute_batch(
+            "CREATE TABLE clipboard_history(id INTEGER);
+                           CREATE TABLE schema_migrations(incompatible TEXT)",
+        )
+        .unwrap();
+        let archive = dir.join("bad.zip");
+        backup::create_backup(&source, &bad, &archive).unwrap();
+        drop(bad);
+        let err = swap_and_reopen(&dir, &mut writer, &mut reader, || {
+            backup::restore_backup(&dir, &archive)
+        })
+        .unwrap_err();
+        assert!(err.contains("初始化恢复的数据库失败"), "{}", err);
+        writer.execute("INSERT INTO marker VALUES (2)", []).unwrap();
+        let sum: i64 = reader
+            .query_row("SELECT sum(n) FROM marker", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(sum, 3);
+        assert!(reader.execute("DELETE FROM marker", []).is_err());
+        assert_eq!(
+            std::fs::read(dir.join("attachments/old.png")).unwrap(),
+            b"old image"
+        );
+        assert!(!dir.join("attachments/new.png").exists());
+        drop((writer, reader));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

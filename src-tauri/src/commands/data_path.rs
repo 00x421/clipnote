@@ -59,6 +59,11 @@ pub async fn change_data_path(
         return Err("新路径与当前路径相同".to_string());
     }
 
+    let _job = crate::services::backup_center::JOB.try_lock()
+        .map_err(|_| "备份或恢复正在运行，请稍后再迁移数据")?;
+    let _lock = crate::services::backup_center::lock_dir(&old_dir)?;
+    crate::services::backup_center::copy_to(&old_dir, &new_dir)?;
+
     // 1. Pause clipboard listener
     clipboard_listener::set_listener_paused(true);
 
@@ -113,14 +118,8 @@ fn do_migration(
     // Run the full init sequence: the new path may contain a stale or partial
     // db (e.g. user pointed the data folder at a manual backup copy). This
     // ensures schema is current and self-heals any missing objects.
-    crate::infrastructure::repository::migrations::initialize_db_after_open(&conn)
-        .map_err(|e| format!("初始化新位置的数据库失败: {}", e))?;
-
-    let read_conn = rusqlite::Connection::open_with_flags(
-        &db_path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    ).map_err(|e| format!("打开读取连接失败: {}", e))?;
-    read_conn.execute_batch("PRAGMA journal_mode = WAL;").map_err(|e| e.to_string())?;
+    let read_conn = crate::infrastructure::repository::migrations::open_history_reader(&conn, &db_path)
+        .map_err(|e| format!("初始化数据库或打开读取连接失败: {}", e))?;
 
     {
         let mut db_guard = state.db.lock().map_err(|e| e.to_string())?;

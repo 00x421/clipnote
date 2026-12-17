@@ -1,3 +1,4 @@
+import { backupNow } from '../../hooks/useApi';
 import { useState, useEffect } from 'react';
 import { Download, RefreshCw, CheckCircle2, AlertCircle, Info } from 'lucide-react';
 import { check, Update } from '@tauri-apps/plugin-updater';
@@ -40,7 +41,11 @@ export function AboutGroup() {
   async function handleDownload() {
     if (!update) return;
     setState('downloading');
+    setProgress(0);
+    setMessage('正在创建升级前保护备份…');
     try {
+      await backupNow('upgrade');
+      setMessage('备份已校验，正在下载更新…');
       let total = 0;
       let downloaded = 0;
       await update.downloadAndInstall((event) => {
@@ -113,7 +118,7 @@ export function AboutGroup() {
           )}
           {state === 'ready' && (
             <button className="win-btn accent" onClick={handleDownload}>
-              立即下载并安装
+              备份并安装更新
             </button>
           )}
         </div>

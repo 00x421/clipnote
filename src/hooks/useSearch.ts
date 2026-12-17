@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import * as api from './useApi';
 import type { ClipboardEntry } from '../types';
 
@@ -10,42 +10,55 @@ interface UseSearchOptions {
 }
 
 export function useSearch({ searchQuery, contentType, sourceApp, enabled }: UseSearchOptions) {
-  const [results, setResults] = useState<ClipboardEntry[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
-  const seqRef = useRef(0);
+  // A request identity also distinguishes A → B → A while the first A is in flight.
+  const query = searchQuery.trim();
+  const [attempt, setAttempt] = useState(0);
+  const request = useMemo(() => enabled && query ? { query, contentType, sourceApp } : null,
+    [enabled, query, contentType, sourceApp, attempt]);
+  const [completed, setCompleted] = useState<{
+    request: NonNullable<typeof request>;
+    rows: ClipboardEntry[];
+    failed?: boolean;
+  } | null>(null);
 
   useEffect(() => {
-    if (!enabled) {
-      setResults([]);
+    if (!request) {
+      setCompleted(null);
       return;
     }
-
-    const q = searchQuery.trim();
-    if (!q && !contentType && !sourceApp) {
-      setResults([]);
-      return;
-    }
-
-    const seq = ++seqRef.current;
+    let cancelled = false;
     const timer = setTimeout(async () => {
-      setIsSearching(true);
       try {
-        if (q) {
-          const data = await api.searchHistory(q, 200, contentType || undefined, sourceApp || undefined);
-          if (seq === seqRef.current) setResults(data);
-        } else {
-          const data = await api.getHistory(200, 0, contentType || undefined, sourceApp || undefined, contentType === 'pinned' ? true : undefined);
-          if (seq === seqRef.current) setResults(data);
-        }
-      } catch (e) {
-        console.error('Search failed', e);
-      } finally {
-        if (seq === seqRef.current) setIsSearching(false);
+        const rows = await api.searchHistory(request.query, 200,
+          request.contentType || undefined, request.sourceApp || undefined);
+        if (cancelled) return;
+        const phrase = /^"(.+)"$/s.exec(request.query);
+        const words = request.query.split(/\s+/);
+        const terms = phrase ? [phrase[1]] : words.length > 16 ? [request.query] : words;
+        const escaped = terms.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        const searchPattern = request.query.length <= 1024 ? new RegExp('(' + escaped.join('|') + ')', 'iu') : undefined;
+        setCompleted({ request, rows: rows.map(row => row.is_sensitive ? row : { ...row, searchPattern }) });
+      } catch {
+        // safeInvoke already reports the failure.
+        if (!cancelled) setCompleted({ request, rows: [], failed: true });
       }
     }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [request]);
 
-    return () => clearTimeout(timer);
-  }, [searchQuery, contentType, sourceApp, enabled]);
+  const updateResults = useCallback((update: (rows: ClipboardEntry[]) => ClipboardEntry[]) => {
+    setCompleted(prev => prev && prev.request === request ? { ...prev, rows: update(prev.rows) } : prev);
+  }, [request]);
 
-  return { results, isSearching };
+  return {
+    results: completed?.request === request ? completed.rows : EMPTY,
+    isSearching: !!request && completed?.request !== request,
+    retrySearch: completed?.request === request && completed.failed ? () => setAttempt(n => n + 1) : undefined,
+    updateResults,
+  };
 }
+
+const EMPTY: ClipboardEntry[] = [];

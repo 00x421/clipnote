@@ -1,5 +1,6 @@
+import LibraryDialog from './LibraryDialog';
 import { useState, useEffect, useRef } from 'react';
-import { Plus, Copy, Trash2, Pencil, FileText, X, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Plus, Copy, Trash2, Pencil, FileText, ChevronLeft, ChevronRight } from 'lucide-react';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -10,12 +11,12 @@ import type { SnippetGroup, Snippet } from '../types';
 interface SnippetListProps {
   groups: SnippetGroup[];
   snippets: Snippet[];
-  onCreateGroup: (name: string) => void;
+  onCreateGroup: (name: string) => Promise<void>;
   onDeleteGroup?: (id: number) => void;
   onRenameGroup?: (id: number, name: string) => void;
   onReorderGroups?: (ids: number[]) => void;
-  onCreateSnippet: (groupId: number, content: string, title: string) => void;
-  onUpdateSnippet?: (id: number, content: string, title: string) => void;
+  onCreateSnippet: (groupId: number, content: string, title: string) => Promise<void>;
+  onUpdateSnippet?: (id: number, content: string, title: string) => Promise<void>;
   onDeleteSnippet: (id: number) => void;
   onCopy?: () => void;
 }
@@ -56,7 +57,7 @@ function SortableGroupItem({
       role="button"
       tabIndex={0}
       onClick={() => { if (!isDragging) onSelect(); }}
-      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(); } }}
+      onKeyDown={e => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(); } }}
       onDoubleClick={onRenameStart}
       onContextMenu={e => { e.preventDefault(); onRenameStart(); }}
     >
@@ -76,7 +77,7 @@ function SortableGroupItem({
           <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 4 }}>
             <FileText size={14} style={{ flexShrink: 0 }} /> {group.name}
           </span>
-          <div className="group-actions">
+          <div className="group-actions" onPointerDown={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
             <button className="clip-act-btn" title="重命名" onClick={e => { e.stopPropagation(); onRenameStart(); }}>
               <Pencil size={12} />
             </button>
@@ -96,15 +97,10 @@ export default function SnippetList({ groups, snippets, onCreateGroup, onDeleteG
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
   const [showAddGroup, setShowAddGroup] = useState(false);
   const [showAddSnippet, setShowAddSnippet] = useState(false);
-  const [newGroupName, setNewGroupName] = useState('');
-  const [newSnippetTitle, setNewSnippetTitle] = useState('');
-  const [newSnippetContent, setNewSnippetContent] = useState('');
   const [renamingGroupId, setRenamingGroupId] = useState<number | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const renameRef = useRef<HTMLInputElement>(null);
   const [editingSnippet, setEditingSnippet] = useState<Snippet | null>(null);
-  const [editTitle, setEditTitle] = useState('');
-  const [editContent, setEditContent] = useState('');
   const { state, dispatch } = useAppState();
   const sidebarCollapsed = state.sidebarCollapsed.snippets;
   const setSidebarCollapsed = (v: boolean) => dispatch({ type: 'SET_SIDEBAR_COLLAPSED', payload: { key: 'snippets', value: v } });
@@ -114,11 +110,12 @@ export default function SnippetList({ groups, snippets, onCreateGroup, onDeleteG
   );
 
   useEffect(() => {
-    if (groups.length > 0 && !selectedGroupId) {
+    if (groups.length > 0 && !groups.some(group => group.id === selectedGroupId)) {
       setSelectedGroupId(groups[0].id);
     }
     if (groups.length === 0) {
-      onCreateGroup('默认分组');
+      setSelectedGroupId(null);
+      void onCreateGroup('默认分组').catch(() => { /* useApi reports errors */ });
     }
   }, [groups]);
 
@@ -136,23 +133,6 @@ export default function SnippetList({ groups, snippets, onCreateGroup, onDeleteG
     onCopy?.();
   };
 
-  const handleAddGroup = () => {
-    if (newGroupName.trim()) {
-      onCreateGroup(newGroupName.trim());
-      setNewGroupName('');
-      setShowAddGroup(false);
-    }
-  };
-
-  const handleAddSnippet = () => {
-    if (selectedGroupId && newSnippetContent.trim()) {
-      onCreateSnippet(selectedGroupId, newSnippetContent.trim(), newSnippetTitle.trim());
-      setNewSnippetContent('');
-      setNewSnippetTitle('');
-      setShowAddSnippet(false);
-    }
-  };
-
   const handleRenameConfirm = () => {
     if (renamingGroupId && renameValue.trim() && onRenameGroup) {
       onRenameGroup(renamingGroupId, renameValue.trim());
@@ -163,19 +143,6 @@ export default function SnippetList({ groups, snippets, onCreateGroup, onDeleteG
   const handleRenameStart = (group: SnippetGroup) => {
     setRenamingGroupId(group.id);
     setRenameValue(group.name);
-  };
-
-  const handleEditStart = (snippet: Snippet) => {
-    setEditingSnippet(snippet);
-    setEditTitle(snippet.title || '');
-    setEditContent(snippet.content);
-  };
-
-  const handleEditConfirm = () => {
-    if (editingSnippet && editContent.trim() && onUpdateSnippet) {
-      onUpdateSnippet(editingSnippet.id, editContent.trim(), editTitle.trim());
-    }
-    setEditingSnippet(null);
   };
 
   const handleGroupDragEnd = (event: DragEndEvent) => {
@@ -194,7 +161,7 @@ export default function SnippetList({ groups, snippets, onCreateGroup, onDeleteG
   return (
     <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
       {/* Group list */}
-      <div style={{ width: sidebarCollapsed ? 28 : 160, borderRight: '1px solid var(--mica-border)', background: 'var(--mica-layer)', display: 'flex', flexDirection: 'column', transition: 'width 0.15s ease', overflow: 'hidden' }}>
+      <div className="collection-nav" style={{ width: sidebarCollapsed ? 36 : 'var(--collection-width, 160px)' }}>
         {sidebarCollapsed ? (
           <button className="win-btn icon-only" style={{ margin: '8px auto', width: 28, height: 28 }} onClick={() => setSidebarCollapsed(false)} title="展开侧栏">
             <ChevronRight size={14} />
@@ -237,31 +204,33 @@ export default function SnippetList({ groups, snippets, onCreateGroup, onDeleteG
 
       {/* Snippet list */}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        <div style={{ padding: '8px 16px', borderBottom: '1px solid var(--mica-border)' }}>
+        <div className="collection-toolbar">
           <button className="win-btn accent" style={{ width: '100%', justifyContent: 'center' }} onClick={() => setShowAddSnippet(true)} disabled={!selectedGroupId}>
             <Plus size={14} /> 新建短语
           </button>
         </div>
-        <div style={{ flex: 1, overflowY: 'auto', padding: '8px 16px' }}>
+        <div style={{ flex: 1, overflowY: 'auto', padding: '8px var(--collection-gap, 16px)' }}>
           {filteredSnippets.length === 0 ? (
             <div className="empty-state">
               <FileText size={36} strokeWidth={1.2} />
               <p>暂无短语</p>
-              <span className="empty-sub">点击「新建短语」添加常用文本</span>
+              {groups.length ? <span className="empty-sub">点击「新建短语」添加常用文本</span> : (
+                <button className="win-btn" onClick={() => setShowAddGroup(true)}>先新建分组</button>
+              )}
             </div>
           ) : (
             filteredSnippets.map(snippet => (
-              <div key={snippet.id} className="clip-card" style={{ marginBottom: 6 }}>
+              <div key={snippet.id} className="clip-card snippet-card">
                 {snippet.title && (
                   <div style={{ fontSize: 13, color: 'var(--text)', marginBottom: 4 }}>{snippet.title}</div>
                 )}
-                <div className="clip-card-preview" style={{ marginTop: snippet.title ? 0 : 0 }}>{snippet.content}</div>
+                <div className="clip-card-preview">{snippet.content}</div>
                 <div className="clip-card-actions">
                   <button className="clip-act-btn" title="复制" onClick={() => handleCopy(snippet.content)}>
                     <Copy size={14} />
                   </button>
                   {onUpdateSnippet && (
-                    <button className="clip-act-btn" title="编辑" onClick={() => handleEditStart(snippet)}>
+                    <button className="clip-act-btn" title="编辑" onClick={() => setEditingSnippet(snippet)}>
                       <Pencil size={14} />
                     </button>
                   )}
@@ -275,74 +244,16 @@ export default function SnippetList({ groups, snippets, onCreateGroup, onDeleteG
         </div>
       </div>
 
-      {/* Add Group Modal */}
       {showAddGroup && (
-        <div className="overlay" onClick={() => setShowAddGroup(false)}>
-          <div className="modal" style={{ minWidth: 320 }} onClick={e => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2>新建分组</h2>
-              <button className="win-btn icon-only" style={{ width: 28, height: 28 }} onClick={() => setShowAddGroup(false)}>
-                <X size={14} />
-              </button>
-            </div>
-            <div className="modal-body">
-              <input className="win-input" style={{ width: '100%' }} placeholder="分组名称" value={newGroupName}
-                onChange={e => setNewGroupName(e.target.value)} autoFocus onKeyDown={e => e.key === 'Enter' && handleAddGroup()} />
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
-                <button className="win-btn" onClick={() => setShowAddGroup(false)}>取消</button>
-                <button className="win-btn accent" onClick={handleAddGroup}>确定</button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <LibraryDialog kind="group" onSave={onCreateGroup} onClose={() => setShowAddGroup(false)} />
       )}
-
-      {/* Add Snippet Modal */}
-      {showAddSnippet && (
-        <div className="overlay" onClick={() => setShowAddSnippet(false)}>
-          <div className="modal" style={{ minWidth: 400 }} onClick={e => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2>新建短语</h2>
-              <button className="win-btn icon-only" style={{ width: 28, height: 28 }} onClick={() => setShowAddSnippet(false)}>
-                <X size={14} />
-              </button>
-            </div>
-            <div className="modal-body">
-              <input className="win-input" style={{ width: '100%', marginBottom: 8 }} placeholder="标题（可选）" value={newSnippetTitle}
-                onChange={e => setNewSnippetTitle(e.target.value)} />
-              <textarea className="win-input" style={{ width: '100%', minHeight: 100, resize: 'vertical' }} placeholder="内容" value={newSnippetContent}
-                onChange={e => setNewSnippetContent(e.target.value)} autoFocus />
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
-                <button className="win-btn" onClick={() => setShowAddSnippet(false)}>取消</button>
-                <button className="win-btn accent" onClick={handleAddSnippet}>确定</button>
-              </div>
-            </div>
-          </div>
-        </div>
+      {showAddSnippet && selectedGroupId !== null && (
+        <LibraryDialog kind="snippet" onClose={() => setShowAddSnippet(false)}
+          onSave={(content, title) => onCreateSnippet(selectedGroupId, content, title)} />
       )}
-
-      {/* Edit Snippet Modal */}
-      {editingSnippet && (
-        <div className="overlay" onClick={() => setEditingSnippet(null)}>
-          <div className="modal" style={{ minWidth: 400 }} onClick={e => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2>编辑短语</h2>
-              <button className="win-btn icon-only" style={{ width: 28, height: 28 }} onClick={() => setEditingSnippet(null)}>
-                <X size={14} />
-              </button>
-            </div>
-            <div className="modal-body">
-              <input className="win-input" style={{ width: '100%', marginBottom: 8 }} placeholder="标题（可选）" value={editTitle}
-                onChange={e => setEditTitle(e.target.value)} />
-              <textarea className="win-input" style={{ width: '100%', minHeight: 100, resize: 'vertical' }} placeholder="内容" value={editContent}
-                onChange={e => setEditContent(e.target.value)} autoFocus />
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
-                <button className="win-btn" onClick={() => setEditingSnippet(null)}>取消</button>
-                <button className="win-btn accent" onClick={handleEditConfirm} disabled={!editContent.trim()}>保存</button>
-              </div>
-            </div>
-          </div>
-        </div>
+      {editingSnippet && onUpdateSnippet && (
+        <LibraryDialog kind="snippet" initial={editingSnippet} onClose={() => setEditingSnippet(null)}
+          onSave={(content, title) => onUpdateSnippet(editingSnippet.id, content, title)} />
       )}
     </div>
   );

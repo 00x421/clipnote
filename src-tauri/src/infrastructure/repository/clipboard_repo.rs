@@ -26,6 +26,22 @@ struct RowData {
 
 const ENCRYPT_PREFIX: &str = crate::infrastructure::encryption::ENCRYPT_PREFIX;
 
+// Both capacity and age limits are per-device. Gate the outbox triggers
+// inside the same transaction as the deletes so rollback also restores the gate.
+fn local_cleanup<T>(
+    conn: &Connection,
+    run: impl FnOnce(&Connection) -> Result<T, String>,
+) -> Result<T, String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    tx.execute("UPDATE sync_live_state SET apply_depth = apply_depth + 1 WHERE id = 1", [])
+        .map_err(|e| e.to_string())?;
+    let result = run(&tx)?;
+    tx.execute("UPDATE sync_live_state SET apply_depth = apply_depth - 1 WHERE id = 1", [])
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(result)
+}
+
 pub struct ClipboardRepo {
     db: Arc<Mutex<Connection>>,
     read_db: Arc<Mutex<Connection>>,
@@ -35,13 +51,6 @@ pub struct ClipboardRepo {
 impl ClipboardRepo {
     pub fn new(db: Arc<Mutex<Connection>>, read_db: Arc<Mutex<Connection>>, tag_repo: TagRepo) -> Self {
         Self { db, read_db, tag_repo }
-    }
-
-    fn maybe_encrypt_text(&self, value: &str) -> String {
-        if value.starts_with(ENCRYPT_PREFIX) {
-            return value.to_string();
-        }
-        encryption::encrypt_value(value).unwrap_or_else(|| value.to_string())
     }
 
     fn maybe_decrypt_text(&self, value: &str) -> String {
@@ -110,6 +119,18 @@ impl ClipboardRepo {
         })
     }
 
+    // Count the entire library without reading the (potentially encrypted) payloads.
+    pub fn history_counts(&self) -> Result<Vec<(String, String, i64, i64)>, String> {
+        let conn = self.read_db.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn.prepare(
+            "SELECT content_type, COALESCE(NULLIF(source_app, ''), '未知'), COUNT(*), SUM(is_pinned)
+             FROM clipboard_history GROUP BY 1, 2"
+        ).map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
     pub fn get_history(
         &self,
         limit: i32,
@@ -125,12 +146,20 @@ impl ClipboardRepo {
         let mut idx = 1;
 
         if let Some(ct) = content_type {
-            conditions.push(format!("content_type = ?{}", idx));
+            conditions.push(if ct == "text" {
+                format!("content_type IN (?{}, 'rich_text')", idx)
+            } else {
+                format!("content_type = ?{}", idx)
+            });
             param_values.push(Box::new(ct.to_string()));
             idx += 1;
         }
         if let Some(app) = source_app {
-            conditions.push(format!("source_app = ?{}", idx));
+            conditions.push(if app == "未知" {
+                format!("COALESCE(NULLIF(source_app, ''), '未知') = ?{}", idx)
+            } else {
+                format!("source_app = ?{}", idx)
+            });
             param_values.push(Box::new(app.to_string()));
             idx += 1;
         }
@@ -147,7 +176,7 @@ impl ClipboardRepo {
         let query = format!(
             "SELECT id, content, content_type, source_app, timestamp, preview, content_hash, tags, is_pinned, use_count, rich_content, is_sensitive, html_content, link_title, favicon_url, created_at
              FROM clipboard_history
-             {} ORDER BY is_pinned DESC, timestamp DESC
+             {} ORDER BY is_pinned DESC, timestamp DESC, id DESC
              LIMIT ?{} OFFSET ?{}",
             where_clause, idx, idx + 1
         );
@@ -180,10 +209,10 @@ impl ClipboardRepo {
         let mut final_rich = request.rich_content.clone();
 
         if should_encrypt {
-            final_content = self.maybe_encrypt_text(&final_content);
-            final_preview = self.maybe_encrypt_text(&final_preview);
-            final_html = final_html.map(|h| self.maybe_encrypt_text(&h));
-            final_rich = final_rich.map(|r| self.maybe_encrypt_text(&r));
+            final_content = encryption::protect(&final_content)?;
+            final_preview = encryption::protect(&final_preview)?;
+            final_html = final_html.map(|h| encryption::protect(&h)).transpose()?;
+            final_rich = final_rich.map(|r| encryption::protect(&r)).transpose()?;
         }
 
         // Prefer the hash the pipeline already computed — for image entries it
@@ -208,6 +237,10 @@ impl ClipboardRepo {
             .ok();
 
         if let Some((id, kept_content)) = existing {
+            // A new privacy rule can classify an existing plain entry as sensitive.
+            if should_encrypt {
+                self.encrypt_entry_with_conn(&conn, id)?;
+            }
             conn.execute(
                 "UPDATE clipboard_history SET timestamp = ?1, source_app = ?2, use_count = use_count + 1 WHERE id = ?3",
                 params![now_timestamp(), request.source_app, id],
@@ -355,17 +388,12 @@ impl ClipboardRepo {
         content_type: Option<&str>,
         source_app: Option<&str>,
     ) -> Result<Vec<ClipboardEntry>, String> {
-        let use_fts = query.chars().count() >= 3;
+        let use_fts = search_terms(query).iter().any(|t| t.chars().count() >= 3);
 
         let entries = if use_fts {
-            if let Ok(e) = self.search_with_fts(query, limit, content_type, source_app) {
-                if !e.is_empty() {
-                    e
-                } else {
-                    self.search_with_like(query, limit, content_type, source_app)?
-                }
-            } else {
-                self.search_with_like(query, limit, content_type, source_app)?
+            match self.search_with_fts(query, limit, content_type, source_app) {
+                Ok(Some(rows)) => rows,
+                _ => self.search_with_like(query, limit, content_type, source_app)?,
             }
         } else {
             self.search_with_like(query, limit, content_type, source_app)?
@@ -380,52 +408,18 @@ impl ClipboardRepo {
         limit: i32,
         content_type: Option<&str>,
         source_app: Option<&str>,
-    ) -> Result<Vec<ClipboardEntry>, String> {
+    ) -> Result<Option<Vec<ClipboardEntry>>, String> {
         let conn = self.read_db.lock().map_err(|e| e.to_string())?;
 
-        let mut conditions = Vec::new();
-        let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-        let mut idx = 1;
-
-        let escaped = query.replace('"', "\"\"");
-        conditions.push(format!(
-            "cl.id IN (SELECT rowid FROM clip_fts WHERE clip_fts MATCH ?{})",
-            idx
-        ));
-        param_values.push(Box::new(format!("\"{}\"", escaped)));
-        idx += 1;
-
-        if let Some(ct) = content_type {
-            conditions.push(format!("cl.content_type = ?{}", idx));
-            param_values.push(Box::new(ct.to_string()));
-            idx += 1;
+        let entries = self.search_terms_sql(&conn, query, limit, content_type, source_app, true)?;
+        // Fall back for unverified indexes.
+        if entries.is_empty() && (!conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name='clip_trigram_ready')",
+            [], |r| r.get::<_, bool>(0),
+        ).unwrap_or(false)) {
+            return Ok(None);
         }
-        if let Some(app) = source_app {
-            conditions.push(format!("cl.source_app = ?{}", idx));
-            param_values.push(Box::new(app.to_string()));
-            idx += 1;
-        }
-
-        let sql = format!(
-            "SELECT cl.id, cl.content, cl.content_type, cl.source_app, cl.timestamp, cl.preview, cl.content_hash, cl.tags, cl.is_pinned, cl.use_count, cl.rich_content, cl.is_sensitive, cl.html_content, cl.link_title, cl.favicon_url
-             FROM clipboard_history cl
-             WHERE {} ORDER BY cl.is_pinned DESC, cl.timestamp DESC LIMIT ?{}",
-            conditions.join(" AND "),
-            idx
-        );
-
-        param_values.push(Box::new(limit));
-        let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-            param_values.iter().map(|p| p.as_ref()).collect();
-
-        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-        let entries: Vec<ClipboardEntry> = stmt
-            .query_map(param_refs.as_slice(), |row| self.row_to_entry(row, true))
-            .map_err(|e| e.to_string())?
-            .filter_map(|r| { if r.is_err() { log::warn!("Failed to parse FTS search row: {:?}", r); } r.ok() })
-            .collect();
-
-        Ok(entries)
+        Ok(Some(entries))
     }
 
     fn search_with_like(
@@ -436,21 +430,61 @@ impl ClipboardRepo {
         source_app: Option<&str>,
     ) -> Result<Vec<ClipboardEntry>, String> {
         let conn = self.read_db.lock().map_err(|e| e.to_string())?;
-        let pattern = format!("%{}%", query);
+        self.search_terms_sql(&conn, query, limit, content_type, source_app, false)
+    }
 
-        let mut conditions = vec![
-            "(cl.content LIKE ?1 OR cl.preview LIKE ?1 OR cl.tags LIKE ?1 OR COALESCE(cl.rich_content, '') LIKE ?1)".to_string(),
-        ];
-        let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(pattern)];
-        let mut idx = 2;
+    fn search_terms_sql(
+        &self,
+        conn: &rusqlite::Connection,
+        query: &str,
+        limit: i32,
+        content_type: Option<&str>,
+        source_app: Option<&str>,
+        indexed: bool,
+    ) -> Result<Vec<ClipboardEntry>, String> {
+        let terms = search_terms(query);
+        let mut conditions = Vec::new();
+        let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+        let mut indexed_terms = Vec::new();
+        for term in &terms {
+            if indexed && term.chars().count() >= 3 {
+                indexed_terms.push(format!("\"{}\"", term.replace('"', "\"\"")));
+            } else {
+                let literal = term.replace('!', "!!").replace('%', "!%").replace('_', "!_");
+                param_values.push(Box::new(format!("%{literal}%")));
+                let i = param_values.len();
+                conditions.push(format!(
+                    "(cl.content LIKE ?{i} ESCAPE '!' OR cl.preview LIKE ?{i} ESCAPE '!' OR cl.tags LIKE ?{i} ESCAPE '!' OR cl.rich_content LIKE ?{i} ESCAPE '!')"
+                ));
+            }
+        }
+        if !indexed_terms.is_empty() {
+            param_values.push(Box::new(indexed_terms.join(" AND ")));
+            conditions.push(format!(
+                "cl.id IN (SELECT rowid FROM clip_fts WHERE clip_fts MATCH ?{})", param_values.len()
+            ));
+        }
+        let mut idx = param_values.len() + 1;
+        let patterns: Vec<_> = terms.iter().filter_map(|term| {
+            regex::RegexBuilder::new(&regex::escape(term))
+                .case_insensitive(true).build().ok()
+        }).collect();
 
         if let Some(ct) = content_type {
-            conditions.push(format!("cl.content_type = ?{}", idx));
+            conditions.push(if ct == "text" {
+                format!("cl.content_type IN (?{}, 'rich_text')", idx)
+            } else {
+                format!("cl.content_type = ?{}", idx)
+            });
             param_values.push(Box::new(ct.to_string()));
             idx += 1;
         }
         if let Some(app) = source_app {
-            conditions.push(format!("cl.source_app = ?{}", idx));
+            conditions.push(if app == "未知" {
+                format!("COALESCE(NULLIF(cl.source_app, ''), '未知') = ?{}", idx)
+            } else {
+                format!("cl.source_app = ?{}", idx)
+            });
             param_values.push(Box::new(app.to_string()));
             idx += 1;
         }
@@ -458,7 +492,7 @@ impl ClipboardRepo {
         let sql = format!(
             "SELECT cl.id, cl.content, cl.content_type, cl.source_app, cl.timestamp, cl.preview, cl.content_hash, cl.tags, cl.is_pinned, cl.use_count, cl.rich_content, cl.is_sensitive, cl.html_content, cl.link_title, cl.favicon_url
              FROM clipboard_history cl
-             WHERE {} ORDER BY cl.is_pinned DESC, cl.timestamp DESC LIMIT ?{}",
+             WHERE {} ORDER BY cl.is_pinned DESC, cl.timestamp DESC, cl.id DESC LIMIT ?{}",
             conditions.join(" AND "),
             idx
         );
@@ -469,10 +503,17 @@ impl ClipboardRepo {
 
         let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
         let entries = stmt
-            .query_map(param_refs.as_slice(), |row| self.row_to_entry(row, true))
-            .map_err(|e| e.to_string())?
-            .filter_map(|r| { if r.is_err() { log::warn!("Failed to parse LIKE search row: {:?}", r); } r.ok() })
-            .collect();
+            .query_map(param_refs.as_slice(), |row| {
+                let mut entry = self.row_to_entry(row, false)?;
+                if !entry.is_sensitive {
+                    if let Some(excerpt) = search_excerpt(&entry, &patterns) {
+                        entry.preview = excerpt;
+                    }
+                }
+                entry.content = truncate_content(&entry.content, &entry.content_type);
+                Ok(entry)
+            }).map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>().map_err(|e| e.to_string())?;
 
         Ok(entries)
     }
@@ -573,7 +614,7 @@ impl ClipboardRepo {
             )
             .map_err(|e| format!("entry {} not found: {}", id, e))?;
         let stored = if is_sensitive == 1 {
-            self.maybe_encrypt_text(text)
+            encryption::protect(text)?
         } else {
             text.to_string()
         };
@@ -640,66 +681,29 @@ impl ClipboardRepo {
         let cutoff = now_timestamp() - (retention_days * 86400000);
         let conn = self.db.lock().map_err(|e| e.to_string())?;
 
-        // Collect image paths to clean up
-        let image_paths: Vec<String> = conn
-            .prepare(
-                "SELECT content FROM clipboard_history
-                 WHERE is_pinned = 0 AND tags = '[]'
-                   AND timestamp < ?1 AND content_type = 'image'",
-            )
-            .map_err(|e| e.to_string())?
-            .query_map(params![cutoff], |row| row.get(0))
-            .map_err(|e| e.to_string())?
-            .filter_map(|r| r.ok())
-            .collect();
-
-        // Batch delete expired entries (100 per batch)
-        let mut total_deleted: u64 = 0;
-        const BATCH_SIZE: usize = 100;
-
-        loop {
-            let expired_ids: Vec<i64> = conn
-                .prepare(
-                    "SELECT id FROM clipboard_history
-                     WHERE is_pinned = 0 AND tags = '[]' AND timestamp < ?1
-                     LIMIT ?2",
-                )
-                .map_err(|e| e.to_string())?
-                .query_map(params![cutoff, BATCH_SIZE as i64], |row| row.get(0))
-                .map_err(|e| e.to_string())?
-                .filter_map(|r| r.ok())
-                .collect();
-
-            if expired_ids.is_empty() { break; }
-
-            for id in &expired_ids {
-                let _ = conn.execute("DELETE FROM entry_tags WHERE entry_id = ?", params![id]);
+        // Only the attachment sweep may unlink files after a successful commit.
+        let total_deleted = local_cleanup(&conn, |tx| {
+            tx.execute(
+                "DELETE FROM entry_tags WHERE entry_id IN (
+                    SELECT id FROM clipboard_history
+                    WHERE is_pinned = 0 AND tags = '[]' AND timestamp < ?1
+                )",
+                [cutoff],
+            ).map_err(|e| e.to_string())?;
+            let mut total = 0;
+            loop {
+                let deleted = tx.execute(
+                    "DELETE FROM clipboard_history WHERE id IN (
+                        SELECT id FROM clipboard_history
+                        WHERE is_pinned = 0 AND tags = '[]' AND timestamp < ?1 LIMIT 100
+                    )",
+                    [cutoff],
+                ).map_err(|e| e.to_string())?;
+                if deleted == 0 { break; }
+                total += deleted as u64;
             }
-
-            let placeholders: Vec<String> = expired_ids.iter().enumerate()
-                .map(|(i, _)| format!("?{}", i + 1))
-                .collect();
-            let sql = format!(
-                "DELETE FROM clipboard_history WHERE id IN ({})",
-                placeholders.join(",")
-            );
-            let params: Vec<Box<dyn rusqlite::types::ToSql>> = expired_ids.iter()
-                .map(|id| Box::new(*id) as Box<dyn rusqlite::types::ToSql>)
-                .collect();
-            let refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
-
-            let deleted = conn.execute(&sql, refs.as_slice()).map_err(|e| e.to_string())?;
-            total_deleted += deleted as u64;
-        }
-
-        // Clean up image files
-        for path in &image_paths {
-            let decrypted = self.maybe_decrypt_text(path);
-            let p = std::path::Path::new(&decrypted);
-            if p.exists() {
-                let _ = std::fs::remove_file(p);
-            }
-        }
+            Ok(total)
+        })?;
 
         // Sweep orphaned attachment files. The sweep takes its own DB lock, so
         // the write guard has to be released first (std Mutex is not reentrant).
@@ -723,29 +727,32 @@ impl ClipboardRepo {
             return Ok(0);
         }
 
-        let overflow: Vec<i64> = {
-            let conn = self.read_db.lock().map_err(|e| e.to_string())?;
-            let mut stmt = conn
-                .prepare(
-                    "SELECT id FROM clipboard_history
-                     WHERE is_pinned = 0 AND tags = '[]'
-                     ORDER BY timestamp DESC
-                     LIMIT -1 OFFSET ?1",
-                )
-                .map_err(|e| e.to_string())?;
-            let rows = stmt
-                .query_map(params![max_history as i64], |row| row.get(0))
-                .map_err(|e| e.to_string())?;
-            rows.filter_map(|r| r.ok()).take(limit).collect()
-        };
-
-        let mut removed = 0;
-        for id in overflow {
-            if self.delete_local_entry(id).is_ok() {
-                removed += 1;
+        let conn = self.db.lock().map_err(|e| e.to_string())?;
+        let overflow = local_cleanup(&conn, |tx| {
+            let mut stmt = tx.prepare(
+                "SELECT id, CASE WHEN content_type = 'image' THEN content END
+                 FROM clipboard_history WHERE is_pinned = 0 AND tags = '[]'
+                 ORDER BY timestamp DESC, id DESC LIMIT ?1 OFFSET ?2",
+            ).map_err(|e| e.to_string())?;
+            let rows = stmt.query_map(params![limit, max_history], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?))
+            }).map_err(|e| e.to_string())?;
+            let overflow = rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+            for (id, _) in &overflow {
+                tx.execute("DELETE FROM entry_tags WHERE entry_id = ?", [id])
+                    .map_err(|e| e.to_string())?;
+                tx.execute("DELETE FROM clipboard_history WHERE id = ?", [id])
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(overflow)
+        })?;
+        drop(conn);
+        for (_, path) in &overflow {
+            if let Some(raw) = path {
+                remove_orphan_attachment(&self.maybe_decrypt_text(raw), "");
             }
         }
-        Ok(removed)
+        Ok(overflow.len())
     }
 
     /// Total row count, so a caller can tell whether a trim pass is due.
@@ -753,32 +760,6 @@ impl ClipboardRepo {
         let conn = self.read_db.lock().map_err(|e| e.to_string())?;
         conn.query_row("SELECT COUNT(*) FROM clipboard_history", [], |row| row.get(0))
             .map_err(|e| e.to_string())
-    }
-
-    /// Local-only delete: row, tags and the attachment file — but no tombstone,
-    /// so capacity eviction is not broadcast as a cross-device deletion.
-    fn delete_local_entry(&self, id: i64) -> Result<(), String> {
-        let conn = self.db.lock().map_err(|e| e.to_string())?;
-
-        let content: Option<String> = conn
-            .query_row(
-                "SELECT content FROM clipboard_history WHERE id = ?1",
-                params![id],
-                |row| row.get(0),
-            )
-            .ok();
-        if let Some(content) = content {
-            let decrypted = self.maybe_decrypt_text(&content);
-            let path = std::path::Path::new(&decrypted);
-            if decrypted.contains("attachments") && path.exists() {
-                let _ = std::fs::remove_file(path);
-            }
-        }
-
-        let _ = conn.execute("DELETE FROM entry_tags WHERE entry_id = ?", params![id]);
-        conn.execute("DELETE FROM clipboard_history WHERE id = ?1", params![id])
-            .map_err(|e| e.to_string())?;
-        Ok(())
     }
 
     /// Count rows past the retention window without deleting anything, so a
@@ -843,15 +824,21 @@ impl ClipboardRepo {
             let rows = stmt
                 .query_map([], |row| row.get::<_, String>(0))
                 .map_err(|e| e.to_string())?;
-            rows.filter_map(|r| r.ok())
-                .filter_map(|content| {
-                    // Sensitive rows store `dpapi:<base64 of the path>`, so the
-                    // file name only exists after decryption.
-                    std::path::Path::new(&self.maybe_decrypt_text(&content))
-                        .file_name()
-                        .map(|name| name.to_string_lossy().to_string())
-                })
-                .collect()
+            let mut names = HashSet::new();
+            for row in rows {
+                let raw = row.map_err(|e| e.to_string())?;
+                let path = if raw.starts_with(encryption::ENCRYPT_PREFIX) {
+                    encryption::decrypt_value(&raw)
+                        .filter(|s| s != &raw && !s.is_empty())
+                        .ok_or("图片路径无法解密，已停止附件清理")?
+                } else {
+                    raw
+                };
+                if let Some(name) = std::path::Path::new(&path).file_name() {
+                    names.insert(name.to_string_lossy().to_lowercase());
+                }
+            }
+            names
         };
 
         let mut removed = 0;
@@ -868,11 +855,16 @@ impl ClipboardRepo {
                 .ok()
                 .and_then(|m| m.modified().ok())
                 .and_then(|t| t.elapsed().ok())
-                .map_or(false, |age| age.as_secs() < 60);
+                .map_or(true, |age| age.as_secs() < 60);
             if too_fresh {
                 continue;
             }
-            if referenced.contains(&entry.file_name().to_string_lossy().to_string()) {
+            if crate::global_state::is_restore_in_progress()
+                || crate::global_state::get_current_data_dir().join("attachments") != attachments
+            {
+                break;
+            }
+            if referenced.contains(&entry.file_name().to_string_lossy().to_lowercase()) {
                 continue;
             }
             if std::fs::remove_file(&path).is_ok() {
@@ -926,7 +918,11 @@ impl ClipboardRepo {
                 && preview_raw.starts_with(ENCRYPT_PREFIX)
                 && html_raw.as_ref().map(|h| h.starts_with(ENCRYPT_PREFIX)).unwrap_or(true)
                 && (rich_raw.is_empty() || rich_raw.starts_with(ENCRYPT_PREFIX));
-            if already_encrypted { return Ok(()); }
+            if already_encrypted {
+                conn.execute("UPDATE clipboard_history SET is_sensitive = 1 WHERE id = ? AND is_sensitive = 0", [id])
+                    .map_err(|e| e.to_string())?;
+                return Ok(());
+            }
         } else {
             let any_encrypted = content_raw.starts_with(ENCRYPT_PREFIX)
                 || preview_raw.starts_with(ENCRYPT_PREFIX)
@@ -942,10 +938,10 @@ impl ClipboardRepo {
 
         let (content_out, preview_out, html_out, rich_out) = if encrypt {
             (
-                self.maybe_encrypt_text(&content_plain),
-                self.maybe_encrypt_text(&preview_plain),
-                html_plain.as_ref().map(|h| self.maybe_encrypt_text(h)),
-                if rich_plain.is_empty() { String::new() } else { self.maybe_encrypt_text(&rich_plain) },
+                encryption::protect(&content_plain)?,
+                encryption::protect(&preview_plain)?,
+                html_plain.as_ref().map(|h| encryption::protect(h)).transpose()?,
+                if rich_plain.is_empty() { String::new() } else { encryption::protect(&rich_plain)? },
             )
         } else {
             (content_plain, preview_plain, html_plain, rich_plain)
@@ -958,8 +954,8 @@ impl ClipboardRepo {
         };
 
         conn.execute(
-            "UPDATE clipboard_history SET content = ?, preview = ?, html_content = ?, rich_content = ?, content_hash = ? WHERE id = ?",
-            params![content_out, preview_out, html_out, rich_out, new_hash, id],
+            "UPDATE clipboard_history SET content = ?, preview = ?, html_content = ?, rich_content = ?, content_hash = ?, is_sensitive = ? WHERE id = ?",
+            params![content_out, preview_out, html_out, rich_out, new_hash, encrypt, id],
         )
         .map_err(|e| e.to_string())?;
         Ok(())
@@ -1000,6 +996,50 @@ fn remove_orphan_attachment(candidate: &str, kept: &str) {
     }
 }
 
+// Prefer windows covering several terms. Never display raw HTML.
+fn search_excerpt(entry: &ClipboardEntry, patterns: &[regex::Regex]) -> Option<String> {
+    let text = if entry.content_type == "image" { &entry.rich_content } else { &entry.content };
+    let mut windows = Vec::new();
+    for pattern in patterns {
+        if let Some(hit) = pattern.find(text) {
+            let start = text[..hit.start()].char_indices().rev().nth(12).map_or(0, |(i, _)| i);
+            let end = text[hit.end()..].char_indices().nth(40)
+                .map_or(text.len(), |(i, _)| hit.end() + i);
+            let score = patterns.iter().filter(|p| p.is_match(&text[start..end])).count();
+            windows.push((std::cmp::Reverse(score), start, end));
+        }
+    }
+    windows.sort_unstable();
+    let mut parts: Vec<String> = Vec::new();
+    for (_, start, end) in windows {
+        let fragment = &text[start..end];
+        if patterns.iter().any(|p| p.is_match(fragment) && !parts.iter().any(|s| p.is_match(s))) {
+            parts.push(format!("{}{}{}", if start > 0 { "…" } else { "" },
+                fragment, if end < text.len() { "…" } else { "" }));
+            if parts.len() == 2 { break; }
+        }
+    }
+    for tag in &entry.tags {
+        if patterns.iter().any(|p| p.is_match(tag) && !parts.iter().any(|s| p.is_match(s))) {
+            parts.push(format!("标签 · {tag}"));
+            break;
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("  "))
+}
+
+// Bound SQL complexity for pasted paragraphs.
+fn search_terms(query: &str) -> Vec<&str> {
+    let query = query.trim();
+    if let Some(phrase) = query.strip_prefix('"').and_then(|q| q.strip_suffix('"')) {
+        if !phrase.is_empty() {
+            return vec![phrase];
+        }
+    }
+    let terms: Vec<_> = query.split_whitespace().take(17).collect();
+    if terms.is_empty() || terms.len() > 16 { vec![query] } else { terms }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1011,6 +1051,8 @@ mod tests {
         super::super::migrations::run_migrations(&conn).unwrap();
         super::super::migrations::seed_default_settings(&conn).unwrap();
 
+        super::super::migrations::mark_trigram_ready(&conn).unwrap();
+
         // In-memory SQLite: share one connection for both read and write
         let db = Arc::new(Mutex::new(conn));
 
@@ -1019,6 +1061,56 @@ mod tests {
         let settings_repo = SettingsRepo::new(db.clone(), db.clone());
 
         (clipboard_repo, settings_repo, db)
+    }
+
+    include!("history_benchmark.rs");
+
+    fn assert_no_synced_deletes(conn: &Connection) {
+        let deleted: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM sync_outbox WHERE kind='delete'", [], |r| r.get(0),
+        ).unwrap();
+        assert_eq!(deleted, 0);
+        let depth: i64 = conn.query_row(
+            "SELECT apply_depth FROM sync_live_state WHERE id=1", [], |r| r.get(0),
+        ).unwrap();
+        assert_eq!(depth, 0);
+    }
+
+    #[test]
+    fn failed_local_cleanup_restores_gate_and_user_deletes_still_sync() {
+        let (repo, _, db) = setup();
+        let id = repo.add_clipboard(&make_request("local", "text")).unwrap();
+        let conn = db.lock().unwrap();
+        conn.execute("INSERT OR REPLACE INTO settings(key,value) VALUES ('db.live_sync_enabled','true')", []).unwrap();
+        let result: Result<(), String> = local_cleanup(&conn, |tx| {
+            tx.execute("DELETE FROM clipboard_history WHERE id=?", [id]).unwrap();
+            Err("rollback".into())
+        });
+        assert!(result.is_err());
+        assert_no_synced_deletes(&conn);
+        assert_eq!(conn.execute("DELETE FROM clipboard_history WHERE id=?", [id]).unwrap(), 1);
+        let deleted: i64 = conn.query_row("SELECT COUNT(*) FROM sync_outbox WHERE kind='delete'", [], |r| r.get(0)).unwrap();
+        assert_eq!(deleted, 1);
+    }
+
+    #[test]
+    fn sidebar_and_filters_include_rows_beyond_the_first_page() {
+        let (repo, _, db) = setup();
+        db.lock().unwrap().execute_batch(
+            "WITH RECURSIVE nums(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM nums WHERE n<123)
+             INSERT INTO clipboard_history(content, content_type, source_app, timestamp, content_hash,
+                preview, is_pinned, created_at)
+             SELECT 'sample ' || n, CASE WHEN n<=60 THEN 'rich_text' ELSE 'image' END,
+                CASE WHEN n<=60 THEN '' ELSE 'camera' END, n, n, 'sample', n>120, n FROM nums;"
+        ).unwrap();
+        let groups = repo.history_counts().unwrap();
+        assert_eq!(groups.iter().map(|r| r.2).sum::<i64>(), 123);
+        assert_eq!(groups.iter().map(|r| r.3).sum::<i64>(), 3);
+        assert!(groups.contains(&("rich_text".into(), "未知".into(), 60, 0)));
+        assert_eq!(repo.get_history(50, 0, None, None, false).unwrap().len(), 50);
+        assert_eq!(repo.get_history(50, 100, None, None, false).unwrap().len(), 23);
+        assert_eq!(repo.get_history(50, 50, Some("text"), Some("未知"), false).unwrap().len(), 10);
+        assert_eq!(repo.get_history(50, 0, None, None, true).unwrap().len(), 3);
     }
 
     fn make_request(content: &str, content_type: &str) -> AddClipboardRequest {
@@ -1032,6 +1124,44 @@ mod tests {
             html_content: None,
             content_hash: None,
         }
+    }
+
+    #[test]
+    fn protection_failure_never_inserts_partial_data_or_overwrites_rich_text() {
+        let (repo, _, db) = setup();
+        let mut req = make_request("dpapi:literal-secret", "text");
+        req.is_sensitive = Some(true);
+        req.preview = "preview-secret".into();
+        req.html_content = Some("html-secret".into());
+        req.rich_content = Some("rich-secret".into());
+        for field in ["dpapi:literal-secret", "preview-secret", "html-secret", "rich-secret"] {
+            encryption::FAIL_VALUE.set(Some(field));
+            assert_eq!(repo.add_clipboard(&req).unwrap_err(), encryption::PROTECTION_ERROR);
+        }
+        encryption::FAIL_VALUE.set(None);
+        assert_eq!(db.lock().unwrap().query_row("SELECT count(*) FROM clipboard_history", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        let id = repo.add_clipboard(&req).unwrap();
+        encryption::FAIL_VALUE.set(Some("ocr-secret"));
+        assert!(repo.set_rich_content(id, "ocr-secret").is_err());
+        encryption::FAIL_VALUE.set(None);
+        let conn = db.lock().unwrap();
+        let raw: String = conn.query_row("SELECT rich_content FROM clipboard_history", [], |r| r.get(0)).unwrap();
+        assert_eq!(encryption::maybe_decrypt(&raw), "rich-secret");
+        #[cfg(windows)]
+        assert_eq!(conn.query_row("SELECT count(*) FROM clip_fts WHERE clip_fts MATCH 'secret'", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn repeat_copy_upgrades_plain_row_and_index() {
+        let (repo, _, db) = setup();
+        let mut req = make_request("privateword", "text");
+        let id = repo.add_clipboard(&req).unwrap();
+        req.is_sensitive = Some(true);
+        assert_eq!(repo.add_clipboard(&req).unwrap(), id);
+        let conn = db.lock().unwrap();
+        assert!(conn.query_row("SELECT is_sensitive FROM clipboard_history", [], |r| r.get::<_, bool>(0)).unwrap());
+        assert_eq!(conn.query_row("SELECT count(*) FROM clip_fts WHERE clip_fts MATCH 'privateword'", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
     }
 
     #[test]
@@ -1167,6 +1297,21 @@ mod tests {
     }
 
     #[test]
+    fn mixed_search_finds_late_matches_without_changing_original() {
+        let (repo, _, _) = setup();
+        let body = format!("{}项目 讨论 ClipNote", "📝".repeat(500));
+        let id = repo.add_clipboard(&make_request(&body, "text")).unwrap();
+        repo.add_clipboard(&make_request("ClipNote only", "text")).unwrap();
+        for query in ["clipnote 项目", "讨论 项目", "讨论 ClipNote 项目"] {
+            let hits = repo.search_history(query, 10, Some("text"), None).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert!(hits[0].preview.contains("项目 讨论 ClipNote"));
+        }
+        assert!(repo.search_history(r#""项目 ClipNote""#, 10, None, None).unwrap().is_empty());
+        assert_eq!(repo.get_clipboard_detail(id).unwrap().content, body);
+    }
+
+    #[test]
     fn search_with_fts_trigram() {
         let (repo, _settings, _db) = setup();
         repo.add_clipboard(&make_request("剪贴板管理工具", "text")).unwrap();
@@ -1174,6 +1319,40 @@ mod tests {
 
         let results = repo.search_history("剪贴板", 10, None, None).unwrap();
         assert_eq!(results.len(), 1);
+    }
+
+    #[test]
+    fn literal_symbols_and_unverified_index_fallback() {
+        let (repo, _, db) = setup();
+        repo.add_clipboard(&make_request("prefix 甲乙丙 suffix", "text")).unwrap();
+        assert!(repo.search_with_fts("无此记录", 10, None, None).unwrap().unwrap().is_empty());
+        let queries = ["甲_丙", "甲%丙", "%", "_", "!%", "甲 _"];
+        for query in queries {
+            assert!(repo.search_history(query, 10, None, None).unwrap().is_empty());
+        }
+        repo.add_clipboard(&make_request("甲_丙 甲%丙 !%", "text")).unwrap();
+        for query in queries {
+            assert_eq!(repo.search_history(query, 10, None, None).unwrap().len(), 1);
+        }
+        db.lock().unwrap().execute_batch(
+            "DROP TABLE temp.clip_trigram_ready;
+             INSERT INTO clip_fts(clip_fts) VALUES('delete-all');"
+        ).unwrap();
+        assert_eq!(repo.search_history("甲乙丙", 10, None, None).unwrap().len(), 1);
+        db.lock().unwrap().execute_batch("DROP TABLE clip_fts").unwrap();
+        assert_eq!(repo.search_history("甲乙丙", 10, None, None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn distant_terms_and_tags_are_visible() {
+        let (repo, _, _) = setup();
+        let body = format!("项目{}预算", "📌".repeat(300));
+        let id = repo.add_clipboard(&make_request(&body, "text")).unwrap();
+        repo.update_tags(id, vec!["会议".into()]).unwrap();
+        let rows = repo.search_history("项目 预算 会议", 10, None, None).unwrap();
+        let preview = &rows[0].preview;
+        assert!(preview.contains("项目") && preview.contains("预算") && preview.contains("标签 · 会议"));
+        assert!(preview.chars().count() < 120);
     }
 
     #[test]
@@ -1224,7 +1403,11 @@ mod tests {
         ).unwrap();
         drop(db);
 
+        _db.lock().unwrap().execute(
+            "INSERT OR REPLACE INTO settings(key,value) VALUES ('db.live_sync_enabled','true')", []
+        ).unwrap();
         let deleted = repo.cleanup_expired(3).unwrap();
+        assert_no_synced_deletes(&_db.lock().unwrap());
         assert_eq!(deleted, 1);
 
         let remaining = repo.get_history(10, 0, None, None, false).unwrap();
@@ -1393,7 +1576,11 @@ mod tests {
         }
         let pinned_id = insert("pinned", base - 99_000, 1, 999);
 
+        db.lock().unwrap().execute(
+            "INSERT OR REPLACE INTO settings(key,value) VALUES ('db.live_sync_enabled','true')", []
+        ).unwrap();
         let removed = repo.trim_to_max(2, 100).unwrap();
+        assert_no_synced_deletes(&db.lock().unwrap());
         assert_eq!(removed, 3, "keeps the newest two unpinned entries");
 
         let remaining: Vec<i64> = {
@@ -1457,6 +1644,17 @@ mod tests {
             .unwrap();
         }
 
+        {
+            let conn = db.lock().unwrap();
+            conn.execute(
+                "INSERT INTO clipboard_history (content, content_type, source_app, timestamp, preview, content_hash, tags, is_pinned, use_count, rich_content, is_sensitive, created_at)
+                 VALUES ('dpapi:!', 'image', 'test', 0, '', 13, '[]', 0, 1, '', 1, 0)",
+                [],
+            ).unwrap();
+        }
+        assert!(repo.sweep_orphan_attachments().is_err());
+        assert!(orphan.exists());
+        db.lock().unwrap().execute("DELETE FROM clipboard_history WHERE content_hash=13", []).unwrap();
         let removed = repo.sweep_orphan_attachments().unwrap();
         assert_eq!(removed, 1, "only the unreferenced, older-than-guard file goes");
         assert!(live.exists(), "referenced files must survive");

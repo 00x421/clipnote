@@ -187,19 +187,22 @@ impl SettingsRepo {
     /// `VALID_KEYS`, so they cannot be written from the frontend through the
     /// `set_setting` command; only backend code may persist them here.
     pub fn set_internal(&self, key: &str, value: &str) -> Result<(), String> {
-        if !key.starts_with("db.") {
-            return Err(format!(
-                "internal setting keys must start with 'db.': {}",
-                key
-            ));
+        self.set_internal_batch(&[(key, value)])
+    }
+
+    pub fn set_internal_batch(&self, entries: &[(&str, &str)]) -> Result<(), String> {
+        let mut conn = self.db.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        for &(key, value) in entries {
+            if !key.starts_with("db.") {
+                return Err(format!("internal setting keys must start with 'db.': {}", key));
+            }
+            tx.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+                params![key, value],
+            ).map_err(|e| e.to_string())?;
         }
-        let conn = self.db.lock().map_err(|e| e.to_string())?;
-        conn.execute(
-            "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
-            params![key, value],
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(())
+        tx.commit().map_err(|e| e.to_string())
     }
 }
 
@@ -512,6 +515,8 @@ mod tests {
             Some("true".to_string())
         );
         // Non-internal keys must go through the whitelisted set_setting.
+        assert!(repo.set_internal_batch(&[("db.test_url", "new"), ("theme", "dark")]).is_err());
+        assert_eq!(repo.get("db.test_url").unwrap(), None);
         assert!(repo.set_internal("theme", "dark").is_err());
         // And the user-facing whitelist keeps rejecting internal keys, so the
         // frontend `set_setting` command cannot touch them.

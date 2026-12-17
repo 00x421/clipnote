@@ -17,14 +17,15 @@ export function AppearanceGroup({ settings, onUpdateSetting }: AppearanceGroupPr
             <div className="setting-label">主题</div>
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div className="appearance-options" role="group" aria-label="主题">
           {[
             { key: 'light', icon: <Sun size={14} />, label: '浅色' },
             { key: 'dark', icon: <Moon size={14} />, label: '深色' },
             { key: 'system', icon: <Monitor size={14} />, label: '系统' },
           ].map(opt => (
             <button key={opt.key}
-              className={`win-btn ${settings.theme === opt.key ? 'accent' : ''}`}
+              aria-pressed={settings.theme === opt.key}
+              className="appearance-option"
               onClick={() => onUpdateSetting('theme', opt.key)}>
               {opt.icon} {opt.label}
             </button>
@@ -38,13 +39,14 @@ export function AppearanceGroup({ settings, onUpdateSetting }: AppearanceGroupPr
             <div className="setting-label">视觉风格</div>
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div className="appearance-options" role="group" aria-label="视觉风格">
           {[
             { key: 'mica', icon: <Gem size={14} />, label: '云母' },
             { key: 'acrylic', icon: <Sparkles size={14} />, label: '毛玻璃' },
           ].map(opt => (
             <button key={opt.key}
-              className={`win-btn ${settings.style === opt.key ? 'accent' : ''}`}
+              aria-pressed={settings.style === opt.key}
+              className="appearance-option"
               onClick={() => onUpdateSetting('style', opt.key)}>
               {opt.icon} {opt.label}
             </button>
@@ -60,7 +62,7 @@ export function AppearanceGroup({ settings, onUpdateSetting }: AppearanceGroupPr
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <input type="range" min="50" max="100" value={settings.surface_opacity}
+          <input type="range" aria-label="面板透明度" min="50" max="100" value={settings.surface_opacity}
             className="settings-slider"
             onChange={e => onUpdateSetting('surface_opacity', e.target.value)} />
           <span style={{ fontSize: 11, color: 'var(--text-2)', minWidth: 28, textAlign: 'right' }}>

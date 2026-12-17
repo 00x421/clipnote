@@ -368,7 +368,7 @@ fn upload_incremental(
             "SELECT id, content, content_type, content_hash, source_app, timestamp, preview,
                     is_pinned, use_count, rich_content, html_content, is_sensitive,
                     link_title, favicon_url, tags
-             FROM clipboard_history WHERE id > ? ORDER BY id ASC LIMIT ?"
+             FROM clipboard_history WHERE id > ? AND content_hash <> 0 ORDER BY id ASC LIMIT ?"
         ).map_err(|e| e.to_string())?;
 
         let entries_rows = stmt.query_map(params![last_id, BATCH_SIZE as i64], |row| {
@@ -425,14 +425,13 @@ fn upload_incremental(
 
             let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
 
-            // Read image bytes from local disk (fast, no network)
+            // Read image bytes from local disk (fast, no network). An empty or
+            // unreadable attachment is published as an entry without a blob:
+            // upload_blobs rejects empty bytes, and one such entry would
+            // otherwise fail its batch on every cycle forever.
             let blob_bytes = if content_type == "image" && sync_images {
                 let img_path = data_dir.join(&plain_content);
-                if img_path.exists() {
-                    std::fs::read(&img_path).ok()
-                } else {
-                    None
-                }
+                std::fs::read(&img_path).ok().filter(|b| !b.is_empty())
             } else {
                 None
             };
@@ -469,7 +468,7 @@ fn upload_incremental(
 
         // Collect tombstones
         let mut del_stmt = conn.prepare(
-            "SELECT content_hash, content_type, deleted_at FROM sync_tombstones WHERE deleted_at > ?"
+            "SELECT content_hash, content_type, deleted_at FROM sync_tombstones WHERE deleted_at > ? AND content_hash <> 0"
         ).map_err(|e| e.to_string())?;
         let tomb_rows = del_stmt.query_map(params![last_ts], |row| {
             Ok(SyncDeletion {
@@ -501,24 +500,19 @@ fn upload_incremental(
     // blob that does not exist yet). Directory creation is memoized per prefix
     // so a batch sharing the same two hex chars issues MKCOL once, not N times.
     let mut ensured_prefixes: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for (entry, blob_bytes) in &entries_with_blobs {
-        if let Some(bytes) = blob_bytes {
-            let hash = format!("{}", entry.content_hash);
-            let prefix = hash[..hash.len().min(2)].to_string();
-            let blob_url = format!("{}/{}/blobs/{}/{}.blob",
-                info.url.trim_end_matches('/'), sync_folder, prefix, hash);
-            if ensured_prefixes.insert(prefix.clone()) {
-                webdav::ensure_dirs(info, &[sync_folder, "blobs", &prefix])?;
-            }
-            if let Err(e) = webdav::put_bytes(&blob_url, info, bytes.clone()) {
-                warn!("[sync] Failed to upload blob {}: {}", hash, e);
-            }
+    let sync_entries = upload_blobs(entries_with_blobs, |hash, bytes| {
+        let prefix = hash[..hash.len().min(2)].to_string();
+        let blob_url = format!("{}/{}/blobs/{}/{}.blob",
+            info.url.trim_end_matches('/'), sync_folder, prefix, hash);
+        if ensured_prefixes.insert(prefix.clone()) {
+            webdav::ensure_dirs(info, &[sync_folder, "blobs", &prefix])?;
         }
-    }
+        webdav::put_bytes(&blob_url, info, bytes)
+            .map_err(|e| format!("图片上传失败，本批次将在下次同步重试：{e}"))
+    })?;
 
     // Build and upload op
     let new_seq = last_seq + 1;
-    let sync_entries: Vec<SyncEntry> = entries_with_blobs.into_iter().map(|(e, _)| e).collect();
     let op = SyncOp {
         device_id: device_id.to_string(),
         seq: new_seq,
@@ -622,6 +616,7 @@ fn download_incremental(
     }
 
     let mut pending_ops: Vec<PendingOp> = Vec::new();
+    let mut incomplete = false;
 
     for device_id in &device_ids {
         // Get remote device info
@@ -649,7 +644,7 @@ fn download_incremental(
 
         // Download ops and their image blobs (no lock)
         let mut consecutive_missing: u32 = 0;
-        for seq in (cursor + 1)..=remote_last_seq {
+        'ops: for seq in (cursor + 1)..=remote_last_seq {
             let op_url = format!("{}/{}/devices/{}/ops/{:08}.json",
                 info.url.trim_end_matches('/'), sync_folder, device_id, seq);
 
@@ -679,13 +674,14 @@ fn download_incremental(
                 }
                 Err(e) => {
                     warn!("[sync] Failed to download op {}: {}", seq, e);
-                    continue;
+                    incomplete = true;
+                    break;
                 }
             };
 
             let op: SyncOp = match serde_json::from_value(op_json) {
                 Ok(o) => o,
-                Err(e) => { warn!("[sync] Failed to parse op: {}", e); continue; }
+                Err(e) => { warn!("[sync] Failed to parse op: {}", e); incomplete = true; break; }
             };
 
             // Pre-download image blobs
@@ -694,12 +690,36 @@ fn download_incremental(
                 for entry in &op.entries {
                     if entry.content_type == "image" {
                         if let Some(ref blob_hash) = entry.blob_hash {
+                            // A blob the publisher never stored (older builds
+                            // shipped the op even when the PUT failed), a broken
+                            // key or a truncated upload is permanent: waiting for
+                            // it would hold this device's cursor at this op for
+                            // good. Drop the image entry, keep the rest of the op.
+                            // Only a transient network error is worth retrying.
+                            if !valid_blob_key(blob_hash) {
+                                warn!("[sync] Invalid blob key, skipping the image entry");
+                                continue;
+                            }
                             let prefix = &blob_hash[..blob_hash.len().min(2)];
                             let blob_url = format!("{}/{}/blobs/{}/{}.blob",
                                 info.url.trim_end_matches('/'), sync_folder, prefix, blob_hash);
-                            if let Ok(Some(data)) = webdav::get_bytes(&blob_url, info) {
-                                blobs.insert(blob_hash.clone(), data);
+                            let data = match webdav::get_bytes(&blob_url, info) {
+                                Ok(Some(data)) => data,
+                                Ok(None) => {
+                                    warn!("[sync] Blob {} is missing on the server, skipping the image entry", blob_hash);
+                                    continue;
+                                }
+                                Err(e) => {
+                                    warn!("[sync] Blob {} download failed, retrying next cycle: {}", blob_hash, e);
+                                    incomplete = true;
+                                    break 'ops;
+                                }
+                            };
+                            if data.is_empty() || entry.blob_size.is_some_and(|n| n != data.len() as u64) {
+                                warn!("[sync] Blob {} is empty or has an unexpected size, skipping the image entry", blob_hash);
+                                continue;
                             }
+                            blobs.insert(blob_hash.clone(), data);
                         }
                     }
                 }
@@ -718,17 +738,53 @@ fn download_incremental(
     {
         let conn = state.db.lock().map_err(|e| e.to_string())?;
         for pending in &pending_ops {
-            apply_op_to_db(&conn, data_dir, &pending.op, &pending.blobs)?;
-
-            conn.execute(
-                "INSERT OR IGNORE INTO sync_applied_ops (device_id, seq, applied_at) VALUES (?, ?, ?)",
-                params![pending.device_id, pending.seq as i64, now_millis()],
-            ).map_err(|e| e.to_string())?;
+            apply_and_ack(&conn, data_dir, &pending.op, &pending.blobs, &pending.device_id, pending.seq)?;
         }
     }
 
     let _ = app.emit("sync-status-change", ());
+    if incomplete {
+        return Err("部分同步记录或图片下载不完整，已保留进度供下次重试".into());
+    }
     Ok(())
+}
+
+// Only produce a publishable batch after all referenced files are available.
+fn upload_blobs(
+    entries: Vec<(SyncEntry, Option<Vec<u8>>)>,
+    mut put: impl FnMut(String, Vec<u8>) -> Result<(), String>,
+) -> Result<Vec<SyncEntry>, String> {
+    let mut ready = Vec::with_capacity(entries.len());
+    for (entry, data) in entries {
+        if let Some(hash) = &entry.blob_hash {
+            let bytes = data.filter(|b| !b.is_empty()).ok_or("同步图片为空或缺失")?;
+            put(hash.clone(), bytes)?;
+        }
+        ready.push(entry);
+    }
+    Ok(ready)
+}
+
+fn valid_blob_key(key: &str) -> bool {
+    !key.is_empty() && key.len() <= 128
+        && key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn apply_and_ack(
+    conn: &rusqlite::Connection,
+    data_dir: &PathBuf,
+    op: &SyncOp,
+    blobs: &HashMap<String, Vec<u8>>,
+    device: &str,
+    seq: u64,
+) -> Result<(), String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    apply_op_to_db(&tx, data_dir, op, blobs)?;
+    tx.execute(
+        "INSERT OR IGNORE INTO sync_applied_ops (device_id, seq, applied_at) VALUES (?, ?, ?)",
+        params![device, seq, now_millis()],
+    ).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
 }
 
 /// Apply a sync op to the database using pre-downloaded blobs.
@@ -740,6 +796,9 @@ fn apply_op_to_db(
     blobs: &HashMap<String, Vec<u8>>,
 ) -> Result<(), String> {
     for entry in &op.entries {
+        if entry.content_hash == 0 {
+            continue;
+        }
         let exists: bool = conn.query_row(
             "SELECT COUNT(*) FROM clipboard_history WHERE content_hash = ?",
             params![entry.content_hash],
@@ -762,7 +821,11 @@ fn apply_op_to_db(
                     let attachments_dir = data_dir.join("attachments");
                     std::fs::create_dir_all(&attachments_dir).map_err(|e| e.to_string())?;
                     let local_path = attachments_dir.join(&filename);
-                    std::fs::write(&local_path, data).map_err(|e| e.to_string())?;
+                    if !valid_blob_key(blob_hash) {
+                        return Err("无效的图片标识".into());
+                    }
+                    crate::infrastructure::atomic_file::replace(&local_path, data.as_slice())
+                        .map_err(|e| e.to_string())?;
                     format!("attachments/{}", filename)
                 } else {
                     // Blob not pre-downloaded (sync_images disabled or download failed) — skip entry
@@ -780,16 +843,27 @@ fn apply_op_to_db(
         // by older versions — current uploads skip sensitive entries) are
         // encrypted across ALL fields so the stored shape matches what
         // add_clipboard produces locally.
-        let enc = |v: &str| {
-            crate::infrastructure::encryption::encrypt_value(v).unwrap_or_else(|| v.to_string())
-        };
+        use crate::infrastructure::encryption::protect as enc;
         let (final_content, final_preview, final_rich, final_html) = if entry.is_sensitive {
-            (
-                enc(&content),
-                enc(&entry.preview),
-                if entry.rich_content.is_empty() { String::new() } else { enc(&entry.rich_content) },
-                entry.html_content.as_ref().map(|h| enc(h)),
-            )
+            // DPAPI refusing one field must not fail the whole op: the ack is
+            // written in the same transaction, so the op would be retried and
+            // fail again forever, freezing every later op from this device.
+            // Skip the entry (never store it in plaintext) and keep going.
+            let protected = (|| -> Result<_, String> {
+                Ok((
+                    enc(&content)?,
+                    enc(&entry.preview)?,
+                    if entry.rich_content.is_empty() { String::new() } else { enc(&entry.rich_content)? },
+                    entry.html_content.as_deref().map(enc).transpose()?,
+                ))
+            })();
+            match protected {
+                Ok(fields) => fields,
+                Err(e) => {
+                    warn!("[sync] Skipping a sensitive entry that could not be protected: {}", e);
+                    continue;
+                }
+            }
         } else {
             (
                 content,
@@ -815,6 +889,9 @@ fn apply_op_to_db(
     }
 
     for del in &op.deletions {
+        if del.content_hash == 0 {
+            continue;
+        }
         conn.execute(
             "DELETE FROM clipboard_history WHERE content_hash = ? AND is_pinned = 0",
             params![del.content_hash],
@@ -1155,6 +1232,9 @@ fn get_device_id(conn: &rusqlite::Connection) -> Result<String, String> {
 // ── Tombstone hooks (called from clipboard_repo) ──
 
 pub fn record_tombstone(conn: &rusqlite::Connection, content_hash: i64, content_type: &str) {
+    if content_hash == 0 {
+        return;
+    }
     let _ = conn.execute(
         "INSERT OR IGNORE INTO sync_tombstones (content_hash, content_type, deleted_at) VALUES (?1, ?2, ?3)",
         params![content_hash, content_type, now_millis()],
@@ -1352,6 +1432,48 @@ mod tests {
     }
 
     #[test]
+    fn failed_blob_upload_prevents_publishing_the_batch() {
+        let make = || {
+            let mut image = entry(42);
+            image.content_type = "image".into();
+            image.blob_hash = Some("42".into());
+            vec![(entry(41), None), (image, Some(vec![1, 2, 3]))]
+        };
+        assert!(upload_blobs(make(), |_, _| Err("offline".into())).is_err());
+        let ready = upload_blobs(make(), |key, bytes| {
+            assert_eq!(key, "42");
+            assert_eq!(bytes, [1, 2, 3]);
+            Ok(())
+        }).unwrap();
+        assert_eq!(ready.len(), 2);
+    }
+
+    #[test]
+    fn failed_cursor_write_rolls_back_data_and_allows_retry() {
+        let conn = db();
+        let dir = TempDataDir::new();
+        let batch = op(vec![entry(10), entry(11)], vec![]);
+        conn.execute_batch(
+            "CREATE TRIGGER reject_cursor BEFORE INSERT ON sync_applied_ops
+             BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;",
+        ).unwrap();
+        let run = || apply_and_ack(&conn, dir.path(), &batch, &HashMap::new(), "peer", 1);
+        assert!(run().is_err());
+        assert_eq!((rows(&conn, 10), rows(&conn, 11)), (0, 0));
+        conn.execute_batch("DROP TRIGGER reject_cursor").unwrap();
+        run().unwrap();
+        assert_eq!((rows(&conn, 10), rows(&conn, 11)), (1, 1));
+    }
+
+    #[test]
+    fn blob_keys_are_single_safe_path_components() {
+        for bad in ["", "..", "../bad", "a/b", "a\\b", "图", "a:b"] {
+            assert!(!valid_blob_key(bad));
+        }
+        assert!(valid_blob_key("-123456"));
+    }
+
+    #[test]
     fn applying_the_same_op_twice_leaves_one_row() {
         let conn = db();
         let dir = TempDataDir::new();
@@ -1438,6 +1560,19 @@ mod tests {
     }
 
     #[test]
+    fn local_only_rows_are_not_remote_targets_or_tombstones() {
+        let conn = db();
+        let dir = TempDataDir::new();
+        apply(&conn, &dir, &op(vec![entry(42)], vec![])).unwrap();
+        conn.execute("UPDATE clipboard_history SET content_hash=0 WHERE content_hash=42", []).unwrap();
+        apply(&conn, &dir, &op(vec![entry(0)], vec![deletion(0)])).unwrap();
+        assert_eq!(rows(&conn, 0), 1);
+        record_tombstone(&conn, 0, "text");
+        let count: i64 = conn.query_row("SELECT count(*) FROM sync_tombstones", [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
     fn a_deletion_removes_the_unpinned_entry() {
         let conn = db();
         let dir = TempDataDir::new();
@@ -1461,6 +1596,31 @@ mod tests {
         apply(&conn, &dir, &op(vec![], vec![deletion(42)])).unwrap();
 
         assert_eq!(rows(&conn, 42), 1, "a tombstone must not remove a pinned entry");
+    }
+
+    #[test]
+    fn failed_protection_skips_a_legacy_sensitive_entry_without_blocking_the_op() {
+        let conn = db();
+        let dir = TempDataDir::new();
+        let mut sensitive = entry(42);
+        sensitive.is_sensitive = true;
+        sensitive.html_content = Some("legacy-html".into());
+        let batch = op(vec![sensitive, entry(43)], vec![]);
+        crate::infrastructure::encryption::FAIL_VALUE.set(Some("legacy-html"));
+        let result = apply_and_ack(&conn, dir.path(), &batch, &HashMap::new(), "peer", 7);
+        crate::infrastructure::encryption::FAIL_VALUE.set(None);
+        result.unwrap();
+        // Nothing that could not be protected is stored, in plaintext or otherwise.
+        assert_eq!(rows(&conn, 42), 0);
+        // The rest of the op lands and its ack sticks, so later ops are not blocked.
+        assert_eq!(rows(&conn, 43), 1);
+        let acked: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sync_applied_ops WHERE device_id = 'peer' AND seq = 7",
+                [], |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(acked, 1);
     }
 
     #[test]

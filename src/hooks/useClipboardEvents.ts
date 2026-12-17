@@ -1,11 +1,11 @@
 import { useEffect } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import * as api from './useApi';
-import type { ClipboardEntry } from '../types';
+import type { ClipboardEntry, SavedLinkMetadata } from '../types';
 
 interface UseClipboardEventsOptions {
   onNewEntry: (entry: ClipboardEntry) => void;
-  onLinkMetadataUpdated?: (id: number) => void;
+  onLinkMetadataUpdated?: (metadata: SavedLinkMetadata) => void;
   /** Remote changes landed: refetch without the sound or the focus steal. */
   onRemoteChange?: () => void;
 }
@@ -24,7 +24,13 @@ export function useClipboardEvents({ onNewEntry, onLinkMetadataUpdated, onRemote
       }
     );
 
-    const unlistenLink = listen<number>('link-metadata-updated', async (event) => {
+    const unlistenProtection = listen('clipboard-protection-failed', () => {
+      window.dispatchEvent(new CustomEvent('app-error', {
+        detail: 'Windows 加密失败，本次敏感内容未保存到历史记录',
+      }));
+    });
+
+    const unlistenLink = listen<SavedLinkMetadata>('link-metadata-updated', (event) => {
       onLinkMetadataUpdated?.(event.payload);
     });
 
@@ -37,6 +43,7 @@ export function useClipboardEvents({ onNewEntry, onLinkMetadataUpdated, onRemote
 
     return () => {
       unlisten.then(fn => fn());
+      unlistenProtection.then(fn => fn());
       unlistenLink.then(fn => fn());
       unlistenRemote.then(fn => fn());
     };

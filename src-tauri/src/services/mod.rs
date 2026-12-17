@@ -8,6 +8,7 @@ pub mod paste_queue;
 pub mod tray;
 pub mod window_tracker;
 pub mod backup;
+pub mod backup_center;
 pub mod webdav;
 pub mod cloud_sync;
 pub mod ocr;

@@ -7,19 +7,22 @@ import * as api from '../hooks/useApi';
 import { getClipboardDetail, setClipboardContent, incrementUseCount } from '../hooks/useApi';
 import { refreshTagColors } from './clipboard/TagRow';
 import { useAppState } from '../store/AppContext';
+import { formatSensitivePreview, isSensitiveEntry } from '../utils/privacyMask';
 import type { ClipboardEntry } from '../types';
 
 interface TagManagerProps {
   entries: ClipboardEntry[];
   onCopy?: () => void;
   onError?: (msg: string) => void;
+  onToast?: (msg: string) => void;
 }
 
-export default function TagManager({ entries, onCopy, onError }: TagManagerProps) {
+export default function TagManager({ entries, onCopy, onError, onToast }: TagManagerProps) {
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [tagList, setTagList] = useState<Array<[string, number]>>([]);
   const [tagColors, setTagColors] = useState<Record<string, string>>({});
-  const [tagEntries, setTagEntries] = useState<ClipboardEntry[]>([]);
+  const [loaded, setLoaded] = useState<{ tag: string; entries: ClipboardEntry[] | null }>();
+  const tagEntries = loaded && loaded.tag === selectedTag ? loaded.entries : undefined;
   const [renamingTag, setRenamingTag] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [deletingTag, setDeletingTag] = useState<string | null>(null);
@@ -49,13 +52,15 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
   useEffect(() => { refreshTags(); }, [entries]);
 
   useEffect(() => {
-    if (!selectedTag) { setTagEntries([]); return; }
-    const currentCount = tagList.find(([n]) => n === selectedTag)?.[1] ?? 0;
-    if (currentCount === 0) { setTagEntries([]); return; }
-    api.getEntriesByTag(selectedTag).then(setTagEntries).catch(e => {
-      console.error('getEntriesByTag failed:', e);
-      setTagEntries([]);
+    if (!selectedTag) { setLoaded(undefined); return; }
+    let active = true;
+    setLoaded(undefined);
+    api.getEntriesByTag(selectedTag).then(entries => {
+      if (active) setLoaded({ tag: selectedTag, entries });
+    }).catch(() => {
+      if (active) setLoaded({ tag: selectedTag, entries: null });
     });
+    return () => { active = false; };
   }, [selectedTag, tagList]);
 
   useEffect(() => {
@@ -153,7 +158,7 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
       await api.deleteTagGlobally(deletingTag);
       if (selectedTag === deletingTag) setSelectedTag(null);
       await refreshTags();
-      onError?.(count > 0 ? `已从 ${count} 个条目中移除该标签` : '已删除标签');
+      onToast?.(count > 0 ? `已从 ${count} 个条目中移除该标签` : '已删除标签');
     } catch (e) {
       console.error('delete tag failed:', e);
       onError?.('删除失败');
@@ -188,7 +193,7 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
   return (
     <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
       {/* Tag list sidebar */}
-      <div style={{ width: sidebarCollapsed ? 28 : 160, borderRight: '1px solid var(--mica-border)', background: 'var(--mica-layer)', display: 'flex', flexDirection: 'column', transition: 'width 0.15s ease', overflow: 'hidden' }}>
+      <div className="collection-nav" style={{ width: sidebarCollapsed ? 36 : 'var(--collection-width, 160px)' }}>
         {sidebarCollapsed ? (
           <button className="win-btn icon-only" style={{ margin: '8px auto', width: 28, height: 28 }} onClick={() => setSidebarCollapsed(false)} title="展开侧栏">
             <ChevronRight size={14} />
@@ -196,7 +201,7 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
         ) : (
           <>
             <div style={{ padding: 8, display: 'flex', gap: 4 }}>
-              <button className="win-btn accent" style={{ flex: 1, justifyContent: 'center' }} onClick={() => setShowCreate(true)}>
+              <button className="win-btn" style={{ flex: 1, justifyContent: 'center' }} onClick={() => setShowCreate(true)}>
                 <Plus size={14} /> 新建标签
               </button>
               <button className="win-btn icon-only" style={{ width: 28, height: 28, flexShrink: 0 }} onClick={() => setSidebarCollapsed(true)} title="折叠侧栏">
@@ -242,11 +247,15 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
 
       {/* Tag content */}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        <div style={{ flex: 1, overflowY: 'auto', padding: '8px 16px' }}>
+        <div style={{ flex: 1, overflowY: 'auto', padding: '8px var(--collection-gap, 16px)' }}>
           {!selectedTag ? (
             <div className="empty-state">
               <Tag size={36} strokeWidth={1.2} />
               <p>选择标签查看相关内容</p>
+            </div>
+          ) : !tagEntries ? (
+            <div className="empty-state" role="status">
+              {tagEntries === null ? '加载失败，请重新选择标签' : '正在加载…'}
             </div>
           ) : tagEntries.length === 0 ? (
             <div className="empty-state">
@@ -255,8 +264,15 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
             </div>
           ) : (
             tagEntries.map(entry => (
-              <div key={entry.id} className="clip-card" style={{ marginBottom: 6 }}>
-                <div className="clip-card-preview">{entry.preview}</div>
+              <div key={entry.id} className="clip-card snippet-card">
+                <div className="clip-card-preview">
+                  {entry.is_sensitive || isSensitiveEntry(entry.tags)
+                    ? formatSensitivePreview(entry.preview, entry.content_type, {
+                        prefixVisible: state.settings.privacy_prefix_visible,
+                        suffixVisible: state.settings.privacy_suffix_visible,
+                      })
+                    : entry.preview}
+                </div>
                 <div className="clip-card-footer" style={{ marginTop: 4 }}>
                   <span>
                     {new Date(entry.timestamp).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
@@ -276,10 +292,10 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
       {/* Create Tag Modal */}
       {showCreate && (
         <div className="overlay" onClick={() => setShowCreate(false)}>
-          <div className="modal" style={{ minWidth: 320 }} onClick={e => e.stopPropagation()}>
+          <div className="modal tag-modal" style={{ width: 320 }} onClick={e => e.stopPropagation()}>
             <div className="modal-header">
               <h2>新建标签</h2>
-              <button className="win-btn icon-only" style={{ width: 28, height: 28 }} onClick={() => setShowCreate(false)}>
+              <button className="win-btn icon-only" aria-label="关闭" style={{ width: 28, height: 28 }} onClick={() => setShowCreate(false)}>
                 <X size={14} />
               </button>
             </div>
@@ -288,7 +304,7 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
                 onChange={e => setNewTagName(e.target.value)} autoFocus onKeyDown={e => e.key === 'Enter' && handleCreate()} />
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
                 <button className="win-btn" onClick={() => setShowCreate(false)}>取消</button>
-                <button className="win-btn accent" onClick={handleCreate} disabled={!newTagName.trim()}>确定</button>
+                <button className="win-btn accent" onClick={handleCreate} disabled={!newTagName.trim()}>创建</button>
               </div>
             </div>
           </div>
@@ -298,10 +314,10 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
       {/* Delete Confirm Modal */}
       {deletingTag && (
         <div className="overlay" onClick={() => setDeletingTag(null)}>
-          <div className="modal" style={{ minWidth: 360 }} onClick={e => e.stopPropagation()}>
+          <div className="modal tag-modal" style={{ width: 360 }} onClick={e => e.stopPropagation()}>
             <div className="modal-header">
               <h2>删除标签</h2>
-              <button className="win-btn icon-only" style={{ width: 28, height: 28 }} onClick={() => setDeletingTag(null)}>
+              <button className="win-btn icon-only" aria-label="关闭" style={{ width: 28, height: 28 }} onClick={() => setDeletingTag(null)}>
                 <X size={14} />
               </button>
             </div>
@@ -309,7 +325,7 @@ export default function TagManager({ entries, onCopy, onError }: TagManagerProps
               <p style={{ margin: 0, fontSize: 13, lineHeight: 1.6 }}>
                 将从 <strong>{tagList.find(([n]) => n === deletingTag)?.[1] ?? 0}</strong> 个条目中移除标签「{deletingTag}」。
                 <br />
-                <span style={{ color: 'var(--text-3)' }}>条目本身会保留，可在剪贴板列表里单独删除。</span>
+                <span style={{ color: 'var(--text-2)' }}>剪贴板记录会保留。</span>
               </p>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
                 <button className="win-btn" onClick={() => setDeletingTag(null)}>取消</button>
@@ -368,7 +384,7 @@ function SortableTagItem({
       role="button"
       tabIndex={0}
       onClick={() => { if (!isDragging) onSelect(); }}
-      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(); } }}
+      onKeyDown={e => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(); } }}
       onDoubleClick={onRenameStart}
       onContextMenu={e => { e.preventDefault(); onRenameStart(); }}
     >
@@ -390,7 +406,7 @@ function SortableTagItem({
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{tag}</span>
             <span className="tag-count-badge">{count}</span>
           </span>
-          <div className="group-actions">
+          <div className="group-actions" onPointerDown={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
             <button className="clip-act-btn" title="重命名" onClick={e => { e.stopPropagation(); onRenameStart(); }}>
               <Pencil size={12} />
             </button>

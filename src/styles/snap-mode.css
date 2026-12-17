@@ -133,8 +133,8 @@
 .snap-search-input::placeholder { color: var(--text-3); }
 
 .snap-search-input:focus {
-  border-color: rgba(var(--accent-rgb), 0.4);
-  box-shadow: 0 0 0 3px var(--accent-light);
+  border-color: rgba(var(--accent-rgb), .22);
+  box-shadow: var(--lift-shadow);
 }
 
 /* ── Filters ────────────────────────────────── */
@@ -189,7 +189,7 @@
 
 .snap-filter-chip.active {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   border-color: var(--accent);
 }
 
@@ -244,26 +244,10 @@
 }
 
 .snap-card:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-xs);
 }
 
-.snap-card:active {
-  transform: translateY(0);
-}
-
-.snap-card.selected {
-  background: var(--surface-selected);
-}
-.snap-card.keyboard-focused {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-sm);
-}
-.snap-card.selected.keyboard-focused {
-  background: var(--surface-selected);
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-sm);
-}
+.snap-card.selected { background: var(--surface-selected); }
 
 /* ── Card Meta (top bar) ────────────────────── */
 .snap-card-meta {
@@ -407,11 +391,14 @@
   flex-shrink: 0;
 }
 
+.snap-pin-marker { color: var(--accent); flex-shrink: 0; }
+.snap-card.keyboard-focused .snap-card-actions,
+.snap-card:focus-within .snap-card-actions,
 .snap-card:hover .snap-card-actions { opacity: 1; }
 
 .snap-card-btn {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border: none;
   background: transparent;
   border-radius: 6px;
@@ -429,7 +416,7 @@
   transform: translateY(-1px);
 }
 
-.snap-card-btn.pinned { color: #d97706; }
+.snap-card-btn.pinned { color: var(--accent); background: var(--accent-light); }
 
 .snap-card-btn.active {
   color: var(--accent);
@@ -437,7 +424,7 @@
 }
 
 .snap-card-btn-delete:hover {
-  color: var(--red);
+  color: var(--danger-text);
   background: rgba(229, 72, 77, 0.08);
 }
 
@@ -770,7 +757,7 @@
 
 /* Horizontal card variant */
 .snap-card-h {
-  width: 220px;
+  width: var(--snap-card-width, 220px);
   flex-shrink: 0;
   margin: 0;
   display: flex;
@@ -778,9 +765,7 @@
   border-radius: 10px;
 }
 
-.snap-card-h:hover {
-  transform: translateY(-2px);
-}
+.snap-card-btn svg { width: 14px; height: 14px; }
 
 .snap-card-h .snap-card-text {
   -webkit-line-clamp: 2;
@@ -853,3 +838,9 @@
   width: 100%;
   padding: 24px;
 }
+
+.snap-panel .snap-card-meta, .snap-panel .snap-card-footer,
+.snap-panel .snap-title-count, .snap-panel .snap-search-input::placeholder {
+  color: var(--text-2);
+}
+.snap-panel .snap-card-footer { font-size: 11px; }
