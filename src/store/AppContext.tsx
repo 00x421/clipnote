@@ -1,8 +1,10 @@
+import type { SavedLinkMetadata } from '../types';
 import React, { createContext, useContext, useReducer, ReactNode } from 'react';
 import type { ClipboardEntry, SnippetGroup, Snippet, FileGroup, FileFavorite, Settings, TabType, WindowMode } from '../types';
 
 interface AppState {
   activeTab: TabType;
+  historyRevision: number;
   clipboardHistory: ClipboardEntry[];
   snippetGroups: SnippetGroup[];
   snippets: Snippet[];
@@ -33,6 +35,7 @@ export type AppAction =
   | { type: 'SET_SOURCE_APP_FILTER'; payload: string }
   | { type: 'SET_CONTENT_TYPE_FILTER'; payload: string }
   | { type: 'SET_LOADING'; payload: boolean }
+  | { type: 'UPDATE_LINK_METADATA'; payload: SavedLinkMetadata }
   | { type: 'UPDATE_CLIPBOARD_ENTRY'; payload: ClipboardEntry }
   | { type: 'SET_WINDOW_MODE'; payload: WindowMode }
   | { type: 'SET_SIDEBAR_COLLAPSED'; payload: { key: 'snippets' | 'files' | 'tags'; value: boolean } }
@@ -40,6 +43,7 @@ export type AppAction =
 
 export const initialState: AppState = {
   activeTab: 'history',
+  historyRevision: 0,
   clipboardHistory: [],
   snippetGroups: [],
   snippets: [],
@@ -84,6 +88,13 @@ export const initialState: AppState = {
 };
 
 export function appReducer(state: AppState, action: AppAction): AppState {
+  const next = reduceState(state, action);
+  if (next.clipboardHistory === state.clipboardHistory ||
+      action.type === 'APPEND_CLIPBOARD_HISTORY' || action.type === 'UPDATE_LINK_METADATA') return next;
+  return { ...next, historyRevision: state.historyRevision + 1 };
+}
+
+function reduceState(state: AppState, action: AppAction): AppState {
   switch (action.type) {
     case 'SET_TAB':
       return { ...state, activeTab: action.payload };
@@ -129,6 +140,14 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return { ...state, contentTypeFilter: action.payload };
     case 'SET_LOADING':
       return { ...state, isLoading: action.payload };
+    case 'UPDATE_LINK_METADATA': {
+      const { id, link_title, favicon_url } = action.payload;
+      const index = state.clipboardHistory.findIndex(entry => entry.id === id);
+      if (index < 0) return state;
+      const history = state.clipboardHistory.slice();
+      history[index] = { ...history[index], link_title, favicon_url };
+      return { ...state, clipboardHistory: history };
+    }
     case 'UPDATE_CLIPBOARD_ENTRY':
       return {
         ...state,

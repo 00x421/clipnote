@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Mail, Phone } from 'lucide-react';
 import type { ClipboardEntry } from '../../types';
 import { formatSensitivePreview, type MaskOptions } from '../../utils/privacyMask';
-import { useImageSrc } from '../../hooks/useImageCache';
+import { useImageSource } from '../../hooks/useImageCache';
 import CodeBlock from '../CodeBlock';
 import UrlPreview from '../UrlPreview';
 import RichTextPreview from '../RichTextPreview';
@@ -19,7 +19,7 @@ export function ExpandedContent({ entry, detail, masked, maskOptions, onImageLoa
 }) {
   const isImage = entry.content_type !== 'files'
     && (entry.content_type === 'image' || isImagePath(entry.content));
-  const imageSrc = useImageSrc(isImage && !entry.content.startsWith('data:') ? entry.content : null);
+  const image = useImageSource(entry, isImage && !masked, true);
   const [imgFailed, setImgFailed] = useState(false);
 
   let content = detail?.content ?? entry.content;
@@ -31,21 +31,14 @@ export function ExpandedContent({ entry, detail, masked, maskOptions, onImageLoa
     try { content = JSON.stringify(JSON.parse(content), null, 2); } catch {}
   }
 
-  const imgSrc = entry.content.startsWith('data:') ? entry.content : (imageSrc || entry.content);
+  const imgSrc = image?.src;
 
   const handleImgLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     const img = e.currentTarget;
-    onImageLoad?.(img.naturalWidth, img.naturalHeight);
+    onImageLoad?.(image?.width ?? img.naturalWidth, image?.height ?? img.naturalHeight);
   };
 
   if (masked) {
-    if (isImage && !imgFailed) {
-      return (
-        <div className="expanded-image" style={{ filter: 'blur(8px)' }}>
-          <img src={imgSrc} alt="" onLoad={handleImgLoad} onError={() => setImgFailed(true)} />
-        </div>
-      );
-    }
     return (
       <div className="expanded-sensitive">
         {formatSensitivePreview(entry.preview, entry.content_type, maskOptions)}
@@ -60,11 +53,12 @@ export function ExpandedContent({ entry, detail, masked, maskOptions, onImageLoa
   if (entry.content_type === 'url') {
     return <UrlPreview url={content} linkTitle={linkTitle} faviconUrl={faviconUrl} />;
   }
+  if (isImage && !imgSrc) return <div className="expanded-image preview-loading" />;
   if (isImage && !imgFailed) {
     const richContent = detail?.rich_content ?? entry.rich_content;
     return (
       <div className="expanded-image">
-        <img src={imgSrc} alt="" onLoad={handleImgLoad} onError={() => setImgFailed(true)} />
+        <img decoding="async" src={imgSrc} alt="" onLoad={handleImgLoad} onError={() => setImgFailed(true)} />
         {richContent && (
           <div className="expanded-ocr-text">
             <div className="ocr-label">识别文字</div>

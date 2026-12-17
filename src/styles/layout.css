@@ -136,8 +136,8 @@
   margin: 0 6px;
 }
 .sb-item:hover { background: var(--surface-hover); transform: translateY(-1px); }
-.sb-item:active { transform: scale(0.97); }
-.sb-item.active { background: rgba(var(--accent-rgb), 0.08); }
+.sb-item:active { transform: translateY(0); }
+.sb-item.active { background: var(--accent-light); box-shadow: inset 3px 0 var(--accent); font-weight: 600; }
 .sb-item.active .lbl { color: var(--accent); }
 .sb-item svg { width: 16px; height: 16px; color: var(--text-2); flex-shrink: 0; }
 .sb-item.active svg { color: var(--accent); }
@@ -204,7 +204,7 @@
   justify-content: center;
   transition: background 0.1s;
 }
-.content-header .del-btn:hover { background: var(--surface-hover); color: var(--text); }
+.content-header .del-btn:enabled:hover { background: rgba(210, 55, 45, .10); color: var(--danger-text); }
 .content-header .del-btn svg { width: 14px; height: 14px; }
 .del-count {
   position: absolute;
@@ -235,7 +235,7 @@
   height: 30px;
   transition: box-shadow 0.18s ease, background 0.18s ease;
 }
-.search-box:focus-within { box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.15); background: var(--surface); }
+.search-box:focus-within { box-shadow: var(--lift-shadow); background: var(--surface); }
 .search-box svg { width: 14px; height: 14px; color: var(--text-3); flex-shrink: 0; }
 .search-box input {
   flex: 1;

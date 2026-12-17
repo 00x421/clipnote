@@ -61,12 +61,14 @@ fn init_database() -> Result<(rusqlite::Connection, rusqlite::Connection, std::p
     // A restore renames the live database away before installing the new one; if
     // the process died in that window, put the newest copy back before opening a
     // (silently empty) new database.
-    crate::services::backup::recover_missing_database(&data_dir);
+    crate::services::backup::recover_missing_database(&data_dir)
+        .map_err(|e| format!("恢复中断的数据库失败: {}", e))?;
 
     let db_path = data_dir.join("clipnote.db");
     info!("Database path: {:?}", db_path);
 
     let conn = rusqlite::Connection::open(&db_path).map_err(|e| e.to_string())?;
+    services::backup_center::before_migration(&data_dir, &conn)?;
 
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
@@ -75,19 +77,8 @@ fn init_database() -> Result<(rusqlite::Connection, rusqlite::Connection, std::p
     )
     .map_err(|e| e.to_string())?;
 
-    crate::infrastructure::repository::migrations::initialize_db_after_open(&conn)
-        .map_err(|e| e.to_string())?;
-
-    // Open a read-only connection for concurrent reads (WAL allows this without locking)
-    let read_conn = rusqlite::Connection::open_with_flags(
-        &db_path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|e| format!("Failed to open read connection: {}", e))?;
-
-    read_conn
-        .execute_batch("PRAGMA journal_mode = WAL;")
-        .map_err(|e| e.to_string())?;
+    let read_conn = crate::infrastructure::repository::migrations::open_history_reader(&conn, &db_path)
+        .map_err(|e| format!("初始化数据库或打开读取连接失败: {}", e))?;
 
     info!("Database initialized successfully (read-write + read-only connections)");
     Ok((conn, read_conn, data_dir))
@@ -165,12 +156,15 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             // Clipboard commands
             commands::clipboard::get_history,
+            commands::clipboard::history_counts,
             commands::clipboard::delete_clipboard,
             commands::clipboard::clear_history,
             commands::clipboard::toggle_pin,
             commands::clipboard::search_history,
             commands::clipboard::update_tags,
             commands::clipboard::get_clipboard_detail,
+            commands::preview::image_preview,
+            commands::preview::set_webview_idle,
             commands::clipboard::increment_use_count,
             commands::clipboard::cleanup_expired,
             commands::clipboard::ocr_extract_text,
@@ -259,8 +253,11 @@ pub fn run() {
             commands::backup::restore_from_snapshot,
             // WebDAV cloud backup commands
             commands::backup::webdav_test_connection,
-            commands::backup::webdav_upload_backup,
-            commands::backup::webdav_download_restore,
+            commands::backup::backup_status,
+            commands::backup::backup_configure,
+            commands::backup::backup_now,
+            commands::backup::backup_cloud_points,
+            commands::backup::backup_restore_point,
             commands::backup::webdav_get_remote_info,
             // Cloud sync commands
             commands::cloud_sync::cloud_sync_get_status,
@@ -350,6 +347,7 @@ pub fn run() {
             // Retention + attachment sweep on a timer, so neither depends on the
             // frontend happening to call cleanup_expired on its first paint.
             services::retention::start_retention_loop(app_handle.clone());
+            services::backup_center::start(app_handle.clone());
 
             info!("ClipNote started successfully");
             Ok(())
@@ -358,7 +356,10 @@ pub fn run() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let label = window.label().to_string();
                 if label == "main" {
-                    window.hide().unwrap_or_else(|e| log::warn!("Failed to hide window: {}", e));
+                    match window.hide() {
+                        Ok(()) => { let _ = window.emit("main-hidden", ()); }
+                        Err(e) => log::warn!("Failed to hide window: {}", e),
+                    }
                     api.prevent_close();
                 }
             }

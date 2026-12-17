@@ -6,11 +6,25 @@ use zip::ZipArchive;
 const BACKUP_VERSION: u32 = 1;
 
 pub fn create_backup(data_dir: &Path, db: &rusqlite::Connection, to_path: &Path) -> Result<(), String> {
-    db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+    let db_path = data_dir.join("clipnote.db");
+    if !db_path.is_file() {
+        return Err("数据库文件不存在，无法备份".into());
+    }
+    let parent = to_path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let dir = parent.canonicalize().map_err(|e| e.to_string())?;
+    let root = data_dir.canonicalize().map_err(|e| e.to_string())?;
+    let attachments = root.join("attachments");
+    if dir.starts_with(&attachments) || (dir == root && to_path.file_name().is_some_and(|n|
+        n.to_string_lossy().to_ascii_lowercase().starts_with("clipnote.db"))) {
+        return Err("备份位置不能覆盖数据库或位于附件目录内".into());
+    }
+    let busy: i32 = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
         .map_err(|e| format!("数据库检查点失败: {}", e))?;
-
-    let file = std::fs::File::create(to_path)
-        .map_err(|e| format!("创建备份文件失败: {}", e))?;
+    if busy != 0 {
+        return Err("数据库正在使用中，请稍后重试备份".into());
+    }
+    let staged = tempfile::NamedTempFile::new_in(&dir).map_err(|e| e.to_string())?;
+    let (file, temp) = staged.into_parts();
     let mut zip = zip::ZipWriter::new(file);
     let options = SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
@@ -25,18 +39,51 @@ pub fn create_backup(data_dir: &Path, db: &rusqlite::Connection, to_path: &Path)
     zip.write_all(serde_json::to_string_pretty(&manifest).unwrap().as_bytes())
         .map_err(|e| format!("写入清单失败: {}", e))?;
 
-    let db_path = data_dir.join("clipnote.db");
-    if db_path.exists() {
-        add_file_to_zip(&mut zip, "clipnote.db", &db_path, options)?;
-    }
+    add_file_to_zip(&mut zip, "clipnote.db", &db_path, options)?;
 
     let attachments_dir = data_dir.join("attachments");
-    if attachments_dir.exists() {
+    if attachments_dir.try_exists().map_err(|e| e.to_string())? {
         add_dir_to_zip(&mut zip, &attachments_dir, "attachments", options)?;
     }
 
-    zip.finish().map_err(|e| format!("完成备份失败: {}", e))?;
+    let file = zip.finish().map_err(|e| format!("完成备份失败: {}", e))?;
+    file.sync_all().map_err(|e| format!("刷新备份失败: {}", e))?;
+    drop(file);
+    temp.persist(to_path).map_err(|e| format!("保存备份失败: {}", e.error))?;
     Ok(())
+}
+
+/// Check the central directory, CRC of every entry and SQLite integrity
+/// without installing anything or unpacking a second copy of all attachments.
+pub fn verify_archive(path: &Path) -> Result<(), String> {
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut zip = ZipArchive::new(file).map_err(|e| e.to_string())?;
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let db = tmp.path().join("clipnote.db");
+    let mut manifest = false;
+    for index in 0..zip.len() {
+        let mut entry = zip.by_index(index).map_err(|e| e.to_string())?;
+        match entry.name() {
+            "manifest.json" if !manifest => {
+                let value: serde_json::Value = serde_json::from_reader(entry.take(65536))
+                    .map_err(|e| e.to_string())?;
+                if value["app"] != "clipnote" || value["version"] != BACKUP_VERSION {
+                    return Err("备份清单不兼容".into());
+                }
+                manifest = true;
+            }
+            "clipnote.db" => {
+                let mut output = std::fs::File::create_new(&db).map_err(|e| e.to_string())?;
+                std::io::copy(&mut entry, &mut output).map_err(|e| e.to_string())?;
+            }
+            name if name.starts_with("attachments/") && !name.contains("..") && !name.contains([':', '\\']) => {
+                std::io::copy(&mut entry, &mut std::io::sink()).map_err(|e| e.to_string())?;
+            }
+            _ => return Err("备份条目不受支持".into()),
+        }
+    }
+    if !manifest || !db.is_file() { return Err("备份缺少清单或数据库".into()); }
+    validate_staged(tmp.path())
 }
 
 /// Remove the WAL sidecar files.
@@ -45,13 +92,14 @@ pub fn create_backup(data_dir: &Path, db: &rusqlite::Connection, to_path: &Path)
 /// restore swaps the database file underneath an app that just wrote to it, and
 /// leaving a stale `-wal`/`-shm` pair next to the new file is how a "restored"
 /// database ends up holding a mix of old and new pages.
-pub fn remove_wal_sidecars(data_dir: &Path) {
+fn remove_wal_sidecars(data_dir: &Path) -> std::io::Result<()> {
     for name in ["clipnote.db-wal", "clipnote.db-shm"] {
         let path = data_dir.join(name);
-        if path.exists() {
-            let _ = std::fs::remove_file(&path);
+        if path.try_exists()? {
+            std::fs::remove_file(&path)?;
         }
     }
+    Ok(())
 }
 
 pub fn restore_backup(data_dir: &Path, from_path: &Path) -> Result<(), String> {
@@ -98,71 +146,129 @@ pub fn restore_backup(data_dir: &Path, from_path: &Path) -> Result<(), String> {
         let _ = std::fs::remove_dir_all(&staging);
         return Err("备份文件缺少 clipnote.db".to_string());
     }
-    {
-        let mut header = [0u8; 16];
-        let mut f = std::fs::File::open(&staged_db)
-            .map_err(|e| format!("读取备份数据库失败: {}", e))?;
-        f.read_exact(&mut header)
-            .map_err(|e| format!("读取备份数据库失败: {}", e))?;
-        if &header != b"SQLite format 3\0" {
-            let _ = std::fs::remove_dir_all(&staging);
-            return Err("备份中的数据库文件已损坏".to_string());
-        }
-    }
+    validate_staged(&staging)?;
+    install_staged(data_dir, true).map_err(|e| format!("安装备份失败: {}", e))
+}
 
-    // ── 4. Swap, holding on to the previous state until the new one is in place ──
-    remove_wal_sidecars(data_dir);
-
-    let db_path = data_dir.join("clipnote.db");
-    let attachments_dir = data_dir.join("attachments");
-    let stamp = crate::domain::models::now_timestamp();
-    let db_backup = data_dir.join(format!("clipnote.db.before-restore-{}", stamp));
-    let attachments_backup =
-        data_dir.join(format!("attachments.before-restore-{}", stamp));
-
-    if db_path.exists() {
-        std::fs::rename(&db_path, &db_backup)
-            .map_err(|e| format!("备份当前数据库失败: {}", e))?;
-    }
-    if attachments_dir.exists() {
-        if let Err(e) = std::fs::rename(&attachments_dir, &attachments_backup) {
-            let _ = std::fs::rename(&db_backup, &db_path);
-            let _ = std::fs::remove_dir_all(&staging);
-            return Err(format!("备份当前附件目录失败: {}", e));
-        }
-    }
-
-    let install = || -> Result<(), String> {
-        std::fs::rename(&staged_db, &db_path)
-            .map_err(|e| format!("写入恢复的数据库失败: {}", e))?;
-        let staged_attachments = staging.join("attachments");
-        if staged_attachments.exists() {
-            std::fs::rename(&staged_attachments, &attachments_dir)
-                .map_err(|e| format!("写入恢复的附件失败: {}", e))?;
-        }
-        Ok(())
-    };
-
-    if let Err(e) = install() {
-        // Put the pre-restore state back so a failed restore is a no-op.
-        let _ = std::fs::remove_file(&db_path);
-        let _ = std::fs::remove_dir_all(&attachments_dir);
-        if db_backup.exists() {
-            let _ = std::fs::rename(&db_backup, &db_path);
-        }
-        if attachments_backup.exists() {
-            let _ = std::fs::rename(&attachments_backup, &attachments_dir);
-        }
+fn validate_staged(staging: &Path) -> Result<(), String> {
+    let staged_db = staging.join("clipnote.db");
+    // A truncated file can still have a valid SQLite header. Close the
+    // validation connection before moving or cleaning files on Windows.
+    let validation = (|| -> rusqlite::Result<bool> {
+        let conn = rusqlite::Connection::open_with_flags(
+            &staged_db,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        let check: String = conn.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+        let history: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='clipboard_history')",
+            [], |r| r.get(0),
+        )?;
+        Ok(check == "ok" && history)
+    })();
+    if !matches!(validation, Ok(true)) {
         let _ = std::fs::remove_dir_all(&staging);
-        return Err(format!("{}（已回滚到恢复前的数据）", e));
+        return Err("备份数据库损坏或缺少剪记历史表，未替换当前数据".into());
     }
 
-    let _ = std::fs::remove_dir_all(&staging);
-    // Keep the pre-restore state as a recovery net: a database without its
-    // attachments is useless for the image rows it references. Only the newest
-    // pair is kept — otherwise each restore would leave a full extra copy of the
-    // data dir behind.
-    prune_before_restore(data_dir);
+    Ok(())
+}
+
+pub fn restore_snapshot(dir: &Path, snapshot: &Path) -> Result<(), String> {
+    let staging = dir.join(".restore-staging");
+    std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
+    std::fs::copy(snapshot, staging.join("clipnote.db"))
+        .map_err(|e| format!("复制快照失败: {}", e))?;
+    validate_staged(&staging)?;
+    install_staged(dir, false).map_err(|e| format!("安装快照失败: {}", e))
+}
+
+const PENDING: &str = ".restore-pending";
+
+/// The marker outlives the file swap until migrations and both opens succeed.
+/// A snapshot replaces only the database, never the attachment tree.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PendingRestore {
+    stamp: i64,
+    replace_files: bool,
+    had_files: bool,
+}
+
+fn install_staged(dir: &Path, replace_files: bool) -> std::io::Result<()> {
+    use std::fs;
+    let staging = dir.join(".restore-staging");
+    let stamp = crate::domain::models::now_timestamp();
+    let db = dir.join("clipnote.db");
+    let files = dir.join("attachments");
+    let old_db = dir.join(format!("clipnote.db.before-restore-{}", stamp));
+    let old_files = dir.join(format!("attachments.before-restore-{}", stamp));
+    if old_db.try_exists()? || old_files.try_exists()? || dir.join(PENDING).try_exists()? {
+        return Err(std::io::Error::other("恢复目录冲突，请重启后重试"));
+    }
+    let pending = PendingRestore { stamp, replace_files, had_files: files.try_exists()? };
+    let tmp = dir.join(".restore-pending.tmp");
+    {
+        let mut file = fs::File::create(&tmp)?;
+        serde_json::to_writer(&mut file, &pending)?;
+        file.sync_all()?;
+    }
+    fs::rename(tmp, dir.join(PENDING))?;
+    remove_wal_sidecars(dir)?;
+    fs::rename(db, old_db)?;
+    if replace_files && pending.had_files {
+        fs::rename(&files, old_files)?;
+    }
+    fs::rename(staging.join("clipnote.db"), dir.join("clipnote.db"))?;
+    if replace_files && staging.join("attachments").try_exists()? {
+        fs::rename(staging.join("attachments"), files)?;
+    }
+    Ok(())
+}
+
+pub fn finish_restore(dir: &Path) -> std::io::Result<()> {
+    let marker = dir.join(PENDING);
+    let pending: PendingRestore = serde_json::from_slice(&std::fs::read(&marker)?)?;
+    std::fs::remove_file(marker)?;
+    let _ = std::fs::remove_dir_all(dir.join(".restore-staging"));
+    if pending.replace_files {
+        prune_before_restore(dir);
+    }
+    Ok(())
+}
+
+/// Reverse completed renames only. If interrupted again, a missing backup
+/// means its original is already in place or was never moved.
+pub fn rollback_pending(dir: &Path) -> std::io::Result<()> {
+    use std::fs;
+    let marker = dir.join(PENDING);
+    if !marker.try_exists()? {
+        return Ok(());
+    }
+    let pending: PendingRestore = serde_json::from_slice(&fs::read(&marker)?)?;
+    let staging = dir.join(".restore-staging");
+    fs::create_dir_all(&staging)?;
+    let db = dir.join("clipnote.db");
+    let files = dir.join("attachments");
+    let old_db = dir.join(format!("clipnote.db.before-restore-{}", pending.stamp));
+    let old_files = dir.join(format!("attachments.before-restore-{}", pending.stamp));
+    if pending.replace_files && (old_files.try_exists()? || !pending.had_files) {
+        if files.try_exists()? {
+            fs::rename(&files, staging.join("attachments"))?;
+        }
+        if pending.had_files {
+            fs::rename(old_files, &files)?;
+        }
+    }
+    if old_db.try_exists()? {
+        remove_wal_sidecars(dir)?;
+        if db.try_exists()? {
+            fs::rename(&db, staging.join("clipnote.db"))?;
+        }
+        fs::rename(old_db, &db)?;
+    }
+    fs::metadata(&db)?;
+    fs::remove_file(marker)?;
+    let _ = fs::remove_dir_all(staging);
     Ok(())
 }
 
@@ -199,35 +305,34 @@ fn prune_before_restore(data_dir: &Path) {
 /// A restore renames the live database away before installing the new one, so a
 /// crash in that window leaves no `clipnote.db` — and startup would otherwise
 /// create an empty database, which looks exactly like the history vanishing.
-pub fn recover_missing_database(data_dir: &Path) {
-    if data_dir.join("clipnote.db").exists() {
-        return;
+pub fn recover_missing_database(data_dir: &Path) -> std::io::Result<()> {
+    rollback_pending(data_dir)?;
+    if data_dir.join("clipnote.db").try_exists()? {
+        return Ok(());
     }
 
-    let mut candidates: Vec<String> = std::fs::read_dir(data_dir)
-        .map(|entries| {
-            entries
-                .flatten()
+    let mut candidates: Vec<String> = std::fs::read_dir(data_dir)?
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
                 .filter_map(|entry| {
                     let name = entry.file_name().to_string_lossy().to_string();
                     name.strip_prefix("clipnote.db.before-restore-")
                         .map(|stamp| stamp.to_string())
                 })
-                .collect()
-        })
-        .unwrap_or_default();
+                .collect();
     candidates.sort();
 
     if let Some(newest) = candidates.last() {
         let from = data_dir.join(format!("clipnote.db.before-restore-{}", newest));
-        match std::fs::rename(&from, data_dir.join("clipnote.db")) {
-            Ok(()) => log::warn!(
-                "clipnote.db was missing (interrupted restore?); recovered {}",
-                from.display()
-            ),
-            Err(e) => log::error!("Failed to recover {}: {}", from.display(), e),
+        let files = data_dir.join("attachments");
+        let previous = data_dir.join(format!("attachments.before-restore-{}", newest));
+        if !files.try_exists()? && previous.try_exists()? {
+            std::fs::rename(previous, files)?;
         }
+        std::fs::rename(&from, data_dir.join("clipnote.db"))?;
+        log::warn!("Recovered {}", from.display());
     }
+    Ok(())
 }
 
 /// Unzip every entry (except the manifest) into `dest`, rejecting any path that
@@ -290,11 +395,7 @@ fn add_file_to_zip(
         .map_err(|e| format!("添加文件失败: {}", e))?;
     let mut f = std::fs::File::open(path)
         .map_err(|e| format!("打开文件失败: {}", e))?;
-    let mut buf = Vec::new();
-    f.read_to_end(&mut buf)
-        .map_err(|e| format!("读取文件失败: {}", e))?;
-    zip.write_all(&buf)
-        .map_err(|e| format!("写入文件失败: {}", e))?;
+    std::io::copy(&mut f, zip).map_err(|e| format!("备份文件失败: {}", e))?;
     Ok(())
 }
 
@@ -304,17 +405,21 @@ fn add_dir_to_zip(
     prefix: &str,
     options: SimpleFileOptions,
 ) -> Result<(), String> {
-    if !dir.exists() {
-        return Ok(());
+    let meta = std::fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
+    if !meta.is_dir() || meta.is_symlink() {
+        return Err("附件目录异常，已停止备份".into());
     }
     for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path();
         let name = format!("{}/{}", prefix, entry.file_name().to_string_lossy());
-        if path.is_dir() {
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        if kind.is_dir() {
             add_dir_to_zip(zip, &path, &name, options)?;
-        } else {
+        } else if kind.is_file() {
             add_file_to_zip(zip, &name, &path, options)?;
+        } else {
+            return Err("附件目录存在链接或特殊文件，已停止备份".into());
         }
     }
     Ok(())
@@ -329,6 +434,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn failed_backup_keeps_previous_archive_and_live_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let db = root.join("clipnote.db");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch("CREATE TABLE clipboard_history(id INTEGER)").unwrap();
+        let archive = root.join("backup.zip");
+        create_backup(root, &conn, &archive).unwrap();
+        let original = std::fs::read(&archive).unwrap();
+        assert!(create_backup(root, &conn, &db).is_err());
+        std::fs::write(root.join("attachments"), b"not a directory").unwrap();
+        assert!(create_backup(root, &conn, &archive).is_err());
+        assert_eq!(std::fs::read(&archive).unwrap(), original);
+        assert_eq!(std::fs::read_dir(root).unwrap().count(), 3);
+        std::fs::remove_file(root.join("attachments")).unwrap();
+        std::fs::create_dir(root.join("attachments")).unwrap();
+        assert!(create_backup(root, &conn, &root.join("attachments/b.zip")).is_err());
+        create_backup(root, &conn, &archive).unwrap();
+    }
+
+    #[test]
+    fn busy_checkpoint_does_not_publish_an_incomplete_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("clipnote.db");
+        let writer = rusqlite::Connection::open(&db).unwrap();
+        writer.busy_timeout(std::time::Duration::ZERO).unwrap();
+        writer.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE clipboard_history(id INTEGER);").unwrap();
+        let reader = rusqlite::Connection::open(&db).unwrap();
+        reader.execute_batch("BEGIN; SELECT * FROM clipboard_history;").unwrap();
+        writer.execute_batch("INSERT INTO clipboard_history VALUES(1)").unwrap();
+        let file = dir.path().join("busy.zip");
+        assert!(create_backup(dir.path(), &writer, &file).is_err());
+        assert!(!file.exists());
+        reader.execute_batch("ROLLBACK").unwrap();
+        create_backup(dir.path(), &writer, &file).unwrap();
     }
 
     #[test]
@@ -369,6 +512,8 @@ mod tests {
             .query_row("SELECT content FROM clipboard_history", [], |r| r.get(0))
             .unwrap();
         assert_eq!(content, "from backup");
+        finish_restore(&dst).unwrap();
+        drop(restored);
 
         assert!(dst.join("attachments/a.png").exists(), "backup attachments must be installed");
         assert!(!dst.join("attachments/old.png").exists(), "old attachments must be replaced");
@@ -388,6 +533,79 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&src);
         let _ = std::fs::remove_dir_all(&dst);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_live_db_blocks_swap_without_losing_files() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = temp_dir("locked");
+        let db = dir.join("clipnote.db");
+        std::fs::write(&db, b"original").unwrap();
+        std::fs::create_dir(dir.join("attachments")).unwrap();
+        std::fs::write(dir.join("attachments/image"), b"original image").unwrap();
+        std::fs::create_dir(dir.join(".restore-staging")).unwrap();
+        std::fs::write(dir.join(".restore-staging/clipnote.db"), b"replacement").unwrap();
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(1).open(&db).unwrap();
+        assert!(install_staged(&dir, true).is_err());
+        rollback_pending(&dir).unwrap();
+        drop(lock);
+        assert_eq!(std::fs::read(db).unwrap(), b"original");
+        assert_eq!(std::fs::read(dir.join("attachments/image")).unwrap(), b"original image");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn restart_reverses_each_interrupted_swap_step() {
+        for step in 0..=4 {
+            let dir = temp_dir(&format!("interrupted-{}", step));
+            let db = dir.join("clipnote.db");
+            let files = dir.join("attachments");
+            std::fs::write(&db, b"old").unwrap();
+            std::fs::create_dir(&files).unwrap();
+            std::fs::write(files.join("a"), b"old image").unwrap();
+            let marker = PendingRestore { stamp: 123, replace_files: true, had_files: true };
+            std::fs::write(dir.join(PENDING), serde_json::to_vec(&marker).unwrap()).unwrap();
+            if step >= 1 {
+                std::fs::rename(&db, dir.join("clipnote.db.before-restore-123")).unwrap();
+            }
+            if step >= 2 {
+                std::fs::rename(&files, dir.join("attachments.before-restore-123")).unwrap();
+            }
+            if step >= 3 {
+                std::fs::write(&db, b"new").unwrap();
+            }
+            if step >= 4 {
+                std::fs::create_dir(&files).unwrap();
+                std::fs::write(files.join("a"), b"new image").unwrap();
+            }
+            recover_missing_database(&dir).unwrap();
+            recover_missing_database(&dir).unwrap();
+            assert_eq!(std::fs::read(db).unwrap(), b"old");
+            assert_eq!(std::fs::read(files.join("a")).unwrap(), b"old image");
+            assert!(!dir.join(PENDING).exists());
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn sqlite_header_alone_is_not_a_valid_backup() {
+        let dir = temp_dir("truncated");
+        let path = dir.join("backup.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        zip.start_file("manifest.json", SimpleFileOptions::default()).unwrap();
+        zip.write_all(br#"{"version":1}"#).unwrap();
+        zip.start_file("clipnote.db", SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"SQLite format 3\0").unwrap();
+        zip.finish().unwrap();
+        std::fs::write(dir.join("clipnote.db"), b"original").unwrap();
+        std::fs::create_dir(dir.join("attachments")).unwrap();
+        std::fs::write(dir.join("attachments/a"), b"keep").unwrap();
+        assert!(restore_backup(&dir, &path).is_err());
+        assert_eq!(std::fs::read(dir.join("clipnote.db")).unwrap(), b"original");
+        assert_eq!(std::fs::read(dir.join("attachments/a")).unwrap(), b"keep");
+        assert!(!dir.join(".restore-staging").exists());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

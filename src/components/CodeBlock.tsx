@@ -1,6 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
 import { ClipboardCopy, Check, WrapText } from 'lucide-react';
-import { highlightCode } from '../utils/shiki';
 
 export function detectLanguage(content: string): string {
   const t = content.trim();
@@ -41,7 +40,8 @@ export default function CodeBlock({ content }: { content: string }) {
 
   useEffect(() => {
     let cancelled = false;
-    highlightCode(content, lang).then(result => {
+    setHtml(null);
+    import('../utils/shiki').then(({ highlightCode }) => highlightCode(content, lang)).then(result => {
       if (!cancelled) setHtml(result);
     }).catch((e) => { console.error('Shiki highlight failed:', e); });
     return () => { cancelled = true; };

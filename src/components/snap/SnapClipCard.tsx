@@ -1,7 +1,8 @@
+import { SearchExcerpt } from '../clipboard/SearchExcerpt';
 import { useState, useCallback, useMemo, memo } from 'react';
 import { Pin, Code2, ExternalLink, Eye, EyeOff, ClipboardCopy, Trash2, Link, Maximize2, Minimize2 } from 'lucide-react';
 import type { ClipboardEntry } from '../../types';
-import { useImageSrc } from '../../hooks/useImageCache';
+import { useImageSource } from '../../hooks/useImageCache';
 import AppIcon from '../AppIcon';
 import UrlPreview from '../UrlPreview';
 import { isSensitiveEntry, formatSensitivePreview } from '../../utils/privacyMask';
@@ -33,8 +34,7 @@ export const SnapClipCard = memo(function SnapClipCard({
   onDelete: (id: number) => void;
   horizontal?: boolean;
 }) {
-  const imageSrc = useImageSrc(item.content_type === 'image' ? item.content : null);
-  const isImage = item.content_type === 'image' && imageSrc;
+  const isImage = item.content_type === 'image';
   const isCode = item.content_type === 'code';
   const isUrl = item.content_type === 'url';
   const isRichText = item.content_type === 'rich_text';
@@ -50,7 +50,10 @@ export const SnapClipCard = memo(function SnapClipCard({
   const [imgFailed, setImgFailed] = useState(false);
   const [imgExpanded, setImgExpanded] = useState(false);
 
-  const maskedText = formatSensitivePreview(item.preview || item.content, item.content_type);
+  const showExcerpt = !shouldMask && !imgExpanded && !showRich && !showUrlPreview
+    && item.searchPattern?.test(item.preview);
+  const imageSrc = useImageSource(item, isImage && !showExcerpt && (!shouldMask || revealed), imgExpanded)?.src;
+  const maskedText = shouldMask && !revealed ? formatSensitivePreview(item.preview || item.content, item.content_type) : '';
   const realText = item.preview || item.content;
   const displayText = (shouldMask && !revealed) ? maskedText : realText;
 
@@ -58,8 +61,8 @@ export const SnapClipCard = memo(function SnapClipCard({
   // regex sanitization alone is bypassable (e.g. entity-encoded javascript:),
   // so never render it into the main document.
   const richSrcDoc = useMemo(
-    () => (item.html_content ? buildSandboxedSrcDoc(item.html_content) : ''),
-    [item.html_content]
+    () => (showRich && item.html_content ? buildSandboxedSrcDoc(item.html_content) : ''),
+    [showRich, item.html_content]
   );
 
   const handleOpen = useCallback(() => {
@@ -78,6 +81,9 @@ export const SnapClipCard = memo(function SnapClipCard({
   const urlTitle = (shouldMask && !revealed) ? maskedText : ((item.link_title && isUrl) ? item.link_title : realText);
 
   const renderContent = () => {
+    if (showExcerpt) {
+      return <div className="snap-card-text"><SearchExcerpt entry={item} /></div>;
+    }
     if (isImage && !(shouldMask && !revealed) && !imgFailed) {
       // Expanded shows the whole image (contain, height follows the picture);
       // collapsed is the fixed-height thumbnail. Toggled from the card's meta
@@ -87,7 +93,7 @@ export const SnapClipCard = memo(function SnapClipCard({
       // collapsed into a frame drawn around the card.
       return (
         <div className={`snap-card-image${imgExpanded ? ' expanded' : ''}`}>
-          <img src={imageSrc} alt="" onError={() => setImgFailed(true)} />
+          {imageSrc && <img loading="lazy" decoding="async" src={imageSrc} alt="" onError={() => setImgFailed(true)} />}
         </div>
       );
     }
@@ -130,7 +136,7 @@ export const SnapClipCard = memo(function SnapClipCard({
         <div className="snap-card-url-wrap">
           <div className="snap-card-url">
             {item.favicon_url && !(shouldMask && !revealed) && (
-              <img className="snap-url-favicon" src={item.favicon_url} alt=""
+              <img loading="lazy" decoding="async" className="snap-url-favicon" src={item.favicon_url} alt=""
                 onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }} />
             )}
             <div className="snap-url-info">
@@ -174,11 +180,12 @@ export const SnapClipCard = memo(function SnapClipCard({
       data-snap-card-id={item.id}
       className={`snap-card${horizontal ? ' snap-card-h' : ''}${selected ? ' selected' : ''}${focused ? ' keyboard-focused' : ''}`}
       onClick={() => onSelect(item.id)}
-      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPaste(item.id, panelPinned); } }}
-      onDoubleClick={() => onPaste(item.id, panelPinned)}
+      onFocus={e => { if (e.target === e.currentTarget) onSelect(item.id); }}
+      onDoubleClick={e => { if (!(e.target as HTMLElement).closest('button')) onPaste(item.id, panelPinned); }}
     >
       <div className="snap-card-meta">
         <div className="snap-card-meta-left">
+          {item.is_pinned && <Pin size={12} aria-label="置顶" className="snap-pin-marker" />}
           <AppIcon app={item.source_app || '未知'} size={14} />
           <span className="snap-card-source">{(item.source_app || '未知').substring(0, 20)}</span>
         </div>

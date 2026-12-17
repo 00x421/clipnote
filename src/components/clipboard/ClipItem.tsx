@@ -1,5 +1,6 @@
-import { useState, useEffect, memo } from 'react';
-import { Pin, Eye, EyeOff, ClipboardCopy, Trash2, ExternalLink, ChevronDown } from 'lucide-react';
+import { resultAction } from '../../utils/resultAction';
+import { useState, memo } from 'react';
+import { Tag, Pin, Eye, EyeOff, ClipboardCopy, Trash2, ExternalLink, ChevronDown } from 'lucide-react';
 import { startDrag } from '@crabnebula/tauri-plugin-drag';
 import type { ClipboardEntry } from '../../types';
 import type { MaskOptions } from '../../utils/privacyMask';
@@ -50,15 +51,8 @@ export const ClipItem = memo(function ClipItem({
   onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onOpen, onPastePlain, onDoubleClick,
   onToggleExpand, onToggleReveal, onImageLoad, onToggleFormat, onPrefetch, onUpdateEntry,
 }: ClipItemProps) {
-  const [expandOpen, setExpandOpen] = useState(false);
-
-  useEffect(() => {
-    if (isExpanded) {
-      const raf = requestAnimationFrame(() => setExpandOpen(true));
-      return () => cancelAnimationFrame(raf);
-    }
-    setExpandOpen(false);
-  }, [isExpanded]);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const addingTag = editingId === entry.id;
 
   const isImage = entry.content_type !== 'files'
     && (entry.content_type === 'image' || isImagePath(entry.content));
@@ -120,14 +114,29 @@ export const ClipItem = memo(function ClipItem({
       tabIndex={0}
       className={`clip-item ${isSelected ? 'selected' : ''} ${isFocused ? 'keyboard-focused' : ''} ${entry.is_pinned ? 'pinned' : ''} ${isExpanded ? 'expanded' : ''}`}
       onClick={(e) => onSelect(entry.id, e)}
-      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(entry.id); } }}
-      onDoubleClick={() => onDoubleClick?.(entry.id)}
+      onKeyDown={e => {
+        if (e.target !== e.currentTarget || e.nativeEvent.isComposing) return;
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.repeat) return;
+          const action = resultAction(e, entry.content_type);
+          if (action === 'copy') onCopy?.(entry.id);
+          if (action === 'plain') onPastePlain?.(entry.id);
+          if (action === 'paste') onDoubleClick?.(entry.id);
+        } else if (e.key === ' ') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!e.repeat) onSelect(entry.id);
+        }
+      }}
+      onDoubleClick={e => { if (!(e.target as Element).closest('button, input, .tag-row')) onDoubleClick?.(entry.id); }}
       onContextMenu={e => onContextMenu?.(e, entry.id)}
       onMouseEnter={() => onPrefetch(entry.id)}
     >
       <div className="clip-meta-bar">
         <div className="clip-meta-left">
-          {entry.is_pinned && <Pin size={10} className="pin-indicator" />}
+          {entry.is_pinned && <Pin size={12} className="pin-indicator" />}
           <span className="drag-anchor" draggable="true" onDragStart={handleAnchorDragStart} title="拖拽到其他应用">
             <AppIcon app={entry.source_app} size={13} />
             <span className="clip-source">{getAppShort(entry.source_app)}</span>
@@ -135,13 +144,18 @@ export const ClipItem = memo(function ClipItem({
           <span className="clip-dot">·</span>
           <span className="clip-time">{formatTime(entry.timestamp)}</span>
         </div>
-        <div className="clip-acts">
-          <button className={`icon-btn expand-btn${isExpanded ? ' active' : ''}`} title={isExpanded ? '收起' : '展开'} onClick={e => { e.stopPropagation(); onToggleExpand(entry.id); }}>
+        <div className="clip-acts" onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); }}>
+          <button aria-expanded={isExpanded} className={`icon-btn expand-btn${isExpanded ? ' active' : ''}`} title={isExpanded ? '收起' : '展开'} onClick={e => { e.stopPropagation(); onToggleExpand(entry.id); }}>
             <ChevronDown size={12} style={{ transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s ease' }} />
           </button>
           {isMasked && (
             <button className="icon-btn" title={isRevealed ? '隐藏' : '显示'} onClick={e => { e.stopPropagation(); onToggleReveal(entry.id); }}>
               {isRevealed ? <EyeOff size={12} /> : <Eye size={12} />}
+            </button>
+          )}
+          {onUpdateTags && (
+            <button className="icon-btn" title="添加标签" onClick={e => { e.stopPropagation(); setEditingId(entry.id); }}>
+              <Tag size={14} />
             </button>
           )}
           {showActions && <>
@@ -154,7 +168,7 @@ export const ClipItem = memo(function ClipItem({
             <button className={`icon-btn pin-btn ${entry.is_pinned ? 'active' : ''}`} title={entry.is_pinned ? '取消置顶' : '置顶'} onClick={e => { e.stopPropagation(); onTogglePin?.(entry.id, !entry.is_pinned); }}>
               <Pin size={12} />
             </button>
-            <button className="icon-btn" title="删除" onClick={e => { e.stopPropagation(); onDelete?.(entry.id); }}>
+            <button className="icon-btn danger" title="删除" onClick={e => { e.stopPropagation(); onDelete?.(entry.id); }}>
               <Trash2 size={12} />
             </button>
           </>}
@@ -162,7 +176,7 @@ export const ClipItem = memo(function ClipItem({
       </div>
 
       {isExpanded ? (
-        <div className={`expanded-section${expandOpen ? ' open' : ''}`}>
+        <div className="expanded-section">
           <div className="expanded-inner">
             <div className="expanded-content" key={expandedDetail ? 'loaded' : 'loading'}>
               {expandedDetail ? (
@@ -230,7 +244,9 @@ export const ClipItem = memo(function ClipItem({
           />
         </div>
       )}
-      <TagRow item={entry} onUpdateTags={onUpdateTags} />
+      {(entry.tags.length > 0 || addingTag) && (
+        <TagRow key={entry.id} item={entry} adding={addingTag} onClose={() => setEditingId(null)} onUpdateTags={onUpdateTags} />
+      )}
     </div>
   );
 });

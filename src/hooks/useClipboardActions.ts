@@ -1,11 +1,11 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, useMemo } from 'react';
 import type { ClipboardEntry } from '../types';
 import type { AppAction } from '../store/AppContext';
 import * as api from './useApi';
 
 interface UseClipboardActionsParams {
   dispatch: React.Dispatch<AppAction>;
-  showToast: (msg: string) => void;
+  showToast: (msg: string, failed?: boolean) => void;
   windowPinned: boolean;
 }
 
@@ -17,6 +17,22 @@ function bumpUseCount(historyRef: React.MutableRefObject<ClipboardEntry[]>, disp
       payload: { ...entry, use_count: entry.use_count + 1 },
     });
   }
+}
+
+// The actions below are async and report failures through the app-error toast
+// `safeInvoke` broadcasts, but most of the props they are handed to are typed
+// `(…) => void` (keyboard, buttons, double-click) and called fire-and-forget.
+// Passing a promise-returning function to those left an unhandled rejection on
+// every failure. Convert it here, at the boundary, instead of at each call site.
+export function fireAndForget<A extends unknown[]>(fn: (...args: A) => unknown): (...args: A) => void {
+  return (...args: A) => {
+    try {
+      // Promise.resolve also covers handlers that answer synchronously.
+      void Promise.resolve(fn(...args)).catch(e => console.warn('clipboard action failed:', e));
+    } catch (e) {
+      console.warn('clipboard action failed:', e);
+    }
+  };
 }
 
 export function useClipboardActions({ dispatch, showToast, windowPinned }: UseClipboardActionsParams) {
@@ -63,11 +79,12 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
 
   const togglePin = useCallback(async (id: number, pinned: boolean) => {
     await api.togglePin(id, pinned);
+    showToast(pinned ? '已置顶' : '已取消置顶');
     const entry = historyRef.current.find(e => e.id === id);
     if (entry) {
       dispatch({ type: 'UPDATE_CLIPBOARD_ENTRY', payload: { ...entry, is_pinned: pinned } });
     }
-  }, [dispatch]);
+  }, [dispatch, showToast]);
 
   const updateTags = useCallback(async (id: number, tags: string[]) => {
     await api.updateTags(id, tags);
@@ -77,29 +94,42 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
     }
   }, [dispatch]);
 
-  const snapPaste = useCallback(async (id: number, pinned: boolean) => {
-    const d = await api.getClipboardDetail(id);
-    await api.pasteContent(d.content, d.content_type, pinned, d.html_content);
-    api.incrementUseCount(id).catch(e => console.warn('incrementUseCount failed:', e));
-    bumpUseCount(historyRef, dispatch, id);
-    api.playSound().catch(e => console.warn('playSound failed:', e));
-  }, [dispatch, showToast]);
+  // Resolves to whether the paste landed, so the snap panel can stay open when
+  // it did not. Never rejects: the failure toast comes from safeInvoke.
+  const snapPaste = useCallback(async (id: number, pinned: boolean, plain = false) => {
+    try {
+      const d = await api.getClipboardDetail(id);
+      await api.pasteContent(d.content, d.content_type, pinned, plain ? undefined : d.html_content);
+      api.incrementUseCount(id).catch(e => console.warn('incrementUseCount failed:', e));
+      bumpUseCount(historyRef, dispatch, id);
+      api.playSound().catch(e => console.warn('playSound failed:', e));
+      return true;
+    } catch (e) {
+      console.warn('snapPaste failed:', e);
+      return false;
+    }
+  }, [dispatch]);
 
   const deleteItem = useCallback(async (id: number) => {
     await api.deleteClipboard(id);
+    showToast('已删除 1 条记录');
     dispatch({ type: 'DELETE_CLIPBOARD_ENTRY', payload: id });
   }, [dispatch, showToast]);
 
   const deleteSelected = useCallback(async (ids: number[]) => {
-    if (ids.length === 0) return;
-    await Promise.all(ids.map(id => api.deleteClipboard(id)));
-    dispatch({ type: 'DELETE_CLIPBOARD_ENTRIES', payload: ids });
-    showToast(`已删除 ${ids.length} 条记录`);
+    const results = await Promise.allSettled(ids.map(id => api.deleteClipboard(id)));
+    const deleted = ids.filter((_, i) => results[i].status === 'fulfilled');
+    dispatch({ type: 'DELETE_CLIPBOARD_ENTRIES', payload: deleted });
+    if (deleted.length === ids.length) showToast('已删除 ' + ids.length + ' 条记录');
+    else showToast('已删除 ' + deleted.length + ' 条，另有 ' + (ids.length - deleted.length) + ' 条失败', true);
+    return deleted;
   }, [dispatch, showToast]);
 
   const syncHistory = useCallback((history: ClipboardEntry[]) => {
     historyRef.current = history;
   }, []);
 
-  return { copyItem, pasteItem, pasteItemPlain, openItem, togglePin, updateTags, snapPaste, deleteItem, deleteSelected, syncHistory };
+  return useMemo(() => ({
+    copyItem, pasteItem, pasteItemPlain, openItem, togglePin, updateTags, snapPaste, deleteItem, deleteSelected, syncHistory,
+  }), [copyItem, pasteItem, pasteItemPlain, openItem, togglePin, updateTags, snapPaste, deleteItem, deleteSelected, syncHistory]);
 }

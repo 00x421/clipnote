@@ -1,5 +1,4 @@
 import html2canvas from 'html2canvas';
-import { highlightCodeSingle } from './shiki';
 import { detectLanguage } from '../components/CodeBlock';
 
 function escapeHtml(str: string): string {
@@ -27,6 +26,7 @@ export async function copyContentAsImage(
   card.style.cssText = `background:${bg};border-radius:12px;padding:20px;max-width:800px;min-width:200px;`;
 
   if (contentType === 'code') {
+    const { highlightCodeSingle } = await import('./shiki');
     const lang = detectLanguage(content);
     let html = await highlightCodeSingle(content, lang, theme);
     html = html.replace(/style="background-color:[^"]*"/, 'style="background-color:transparent"');

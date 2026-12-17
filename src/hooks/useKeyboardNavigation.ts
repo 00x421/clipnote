@@ -1,13 +1,15 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useMemo, useEffect, useCallback, useRef } from 'react';
 import { VirtuosoHandle } from 'react-virtuoso';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { ClipboardEntry } from '../types';
+import { resultAction } from '../utils/resultAction';
 import { groupEntries } from '../utils/groupEntries';
 
 interface UseKeyboardNavigationOptions {
   items: ClipboardEntry[];
   onSelect: (id: number) => void;
   onCopy: (id: number) => void;
+  onPastePlain?: (id: number) => void;
   onPaste: (id: number) => void;
   onDelete: (id: number) => void;
   onDeleteSelected?: () => void;
@@ -26,6 +28,7 @@ export function useKeyboardNavigation({
   onSelect,
   onCopy,
   onPaste,
+  onPastePlain,
   onDelete,
   onDeleteSelected,
   onSelectAll,
@@ -35,23 +38,24 @@ export function useKeyboardNavigation({
   enabled,
   selectedIds,
 }: UseKeyboardNavigationOptions) {
-  const [focusedIndex, setFocusedIndex] = useState(-1);
+  // Track the selected record across insertions, reordering and filtering.
+  const focusedIndex = useMemo(() => selectedIds?.size === 1
+    ? items.findIndex(item => selectedIds.has(item.id))
+    : -1, [items, selectedIds]);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const itemsRef = useRef(items);
-  const callbacksRef = useRef({ onSelect, onCopy, onPaste, onDelete, onDeleteSelected, onSelectAll, onClearSelection, onFocusSearch, windowPinned });
+  const callbacksRef = useRef({ onSelect, onCopy, onPaste, onPastePlain, onDelete, onDeleteSelected, onSelectAll, onClearSelection, onFocusSearch, windowPinned });
   const enabledRef = useRef(enabled);
   const selectedIdsRef = useRef(selectedIds);
   const focusedIndexRef = useRef(focusedIndex);
-  const lastSelectedIdRef = useRef<number | undefined>(undefined);
 
   itemsRef.current = items;
-  callbacksRef.current = { onSelect, onCopy, onPaste, onDelete, onDeleteSelected, onSelectAll, onClearSelection, onFocusSearch, windowPinned };
+  callbacksRef.current = { onSelect, onCopy, onPaste, onPastePlain, onDelete, onDeleteSelected, onSelectAll, onClearSelection, onFocusSearch, windowPinned };
   enabledRef.current = enabled;
   selectedIdsRef.current = selectedIds;
   focusedIndexRef.current = focusedIndex;
 
   const selectItem = useCallback((index: number) => {
-    setFocusedIndex(index);
     const item = itemsRef.current[index];
     if (item) {
       callbacksRef.current.onSelect(item.id);
@@ -93,8 +97,23 @@ export function useKeyboardNavigation({
     if (!enabled) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement).tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (!enabledRef.current || e.defaultPrevented || e.isComposing) return;
+      const target = e.target as HTMLElement;
+      const tag = target.tagName;
+      if (target.isContentEditable || tag === 'SELECT' || target.closest?.('dialog, [role="menu"]')) return;
+      if (tag === 'BUTTON' && ['Enter', ' ', 'Delete'].includes(e.key)) return;
+      if (e.repeat && ['Delete', 'Enter', 'Escape'].includes(e.key)) return;
+      const inSearch = target.matches?.('input.history-search-input');
+      if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.key.toLowerCase() === 'f'
+        && tag !== 'TEXTAREA' && (tag !== 'INPUT' || inSearch)) {
+        e.preventDefault();
+        callbacksRef.current.onFocusSearch();
+        return;
+      }
+      const searching = inSearch && !!(target as HTMLInputElement).value.trim();
+      if (tag === 'TEXTAREA' || (tag === 'INPUT' && (!searching ||
+        !['ArrowUp', 'ArrowDown', 'Enter'].includes(e.key)))) return;
+      if (searching && e.key !== 'Enter' && (e.altKey || e.shiftKey || e.ctrlKey || e.metaKey)) return;
 
       const items_ = itemsRef.current;
       const cb = callbacksRef.current;
@@ -121,6 +140,10 @@ export function useKeyboardNavigation({
         }
       }
 
+      if (tag === 'BUTTON' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) return;
+      if (target.classList?.contains('clip-item') && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        target.blur();
+      }
       switch (e.key) {
         case 'ArrowDown': {
           e.preventDefault();
@@ -133,7 +156,7 @@ export function useKeyboardNavigation({
         }
         case 'ArrowUp': {
           e.preventDefault();
-          const prev = Math.max(fi - 1, 0);
+          const prev = fi < 0 ? items_.length - 1 : Math.max(fi - 1, 0);
           if (prev !== fi) {
             selectItem(prev);
             scrollToItem(prev);
@@ -142,9 +165,12 @@ export function useKeyboardNavigation({
         }
         case 'Enter': {
           e.preventDefault();
-          if (fi >= 0 && fi < items_.length) {
-            cb.onPaste(items_[fi].id);
-          }
+          const item = items_[fi < 0 && searching && !selectedIdsRef.current?.size ? 0 : fi];
+          if (!item) return;
+          const action = resultAction(e, item.content_type);
+          if (action === 'copy') cb.onCopy(item.id);
+          if (action === 'plain') cb.onPastePlain?.(item.id);
+          if (action === 'paste') cb.onPaste(item.id);
           break;
         }
         case 'Delete': {
@@ -163,14 +189,7 @@ export function useKeyboardNavigation({
           if (sIds && sIds.size > 0) {
             cb.onClearSelection?.();
           } else {
-            appWindow.hide();
-          }
-          break;
-        }
-        case 'f': {
-          if (e.ctrlKey && !e.altKey && !e.shiftKey) {
-            e.preventDefault();
-            cb.onFocusSearch();
+            appWindow.close();
           }
           break;
         }
@@ -187,22 +206,6 @@ export function useKeyboardNavigation({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [enabled, selectItem, scrollToItem]);
-
-  useEffect(() => {
-    // Clamp focusedIndex when items shrink (e.g. after deletion)
-    if (items.length === 0) {
-      if (focusedIndex !== -1) setFocusedIndex(-1);
-    } else if (focusedIndex >= items.length) {
-      setFocusedIndex(items.length - 1);
-    } else if (focusedIndex >= 0) {
-      // Re-select the item at the current index to keep it highlighted
-      const item = items[focusedIndex];
-      if (item && lastSelectedIdRef.current !== item.id) {
-        lastSelectedIdRef.current = item.id;
-        callbacksRef.current.onSelect(item.id);
-      }
-    }
-  }, [items, focusedIndex]);
 
   return {
     focusedIndex,

@@ -51,7 +51,7 @@ pub fn check_window_shortcut(shortcut: &Shortcut, app: &AppHandle) -> bool {
             // Toggle main window
             if let Some(window) = app.get_webview_window("main") {
                 if window.is_visible().unwrap_or(false) {
-                    let _ = window.hide();
+                    let _ = window.close();
                 } else {
                     // Same entry point as the tray. Showing the collapsed panel
                     // would leave an invisible, always-on-top strip that still

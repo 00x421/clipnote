@@ -2,7 +2,7 @@
 //!
 //! The access key is never sent to the frontend: only whether one is stored.
 //! `connect` is the only place that writes it, and it writes it through
-//! `live_sync::store_secret` so it lands DPAPI-ciphered.
+//! `live_sync::store_connection` so it lands DPAPI-ciphered.
 
 use log::{info, warn};
 use serde::Serialize;
@@ -59,13 +59,7 @@ pub async fn live_sync_connect(
 
     let version = live_sync::test_connection(&url, &key).await?;
 
-    state
-        .settings_repo
-        .set_internal(live_sync::KEY_URL, &url)?;
-    live_sync::store_secret(&state.settings_repo, live_sync::KEY_SECRET, &key)?;
-    state
-        .settings_repo
-        .set_internal(live_sync::KEY_ENABLED, "true")?;
+    live_sync::store_connection(&state.settings_repo, &url, &key)?;
 
     if crate::services::cloud_sync::is_sync_running() {
         // The two transports write the same rows, so running both would mean

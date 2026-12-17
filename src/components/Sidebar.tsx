@@ -1,34 +1,29 @@
 import { ClipboardList, Pin, AlignLeft, Link2, ImageIcon, Film, Music, Palette, Code2, File, Files, MoreHorizontal, MessageSquare, Folder, Tag, Settings, Mail, Phone, ChevronDown } from 'lucide-react';
 import { useAppState } from '../store/AppContext';
-import type { TabType, ClipboardEntry } from '../types';
-import { useState, useMemo } from 'react';
+import type { TabType } from '../types';
+import { useState, useEffect } from 'react';
+import { historyCounts, type HistoryCount } from '../hooks/useApi';
 import AppIcon from './AppIcon';
 
 interface SidebarProps {
   collapsed?: boolean;
 }
 
-function computeCounts(entries: ClipboardEntry[]): { total: number; pinned: number; byType: Record<string, number> } {
-  const byType: Record<string, number> = {};
+export function summarizeHistory(groups: HistoryCount[]) {
+  const byType: Record<string, number> = Object.create(null);
+  const sources = new Map<string, number>();
+  let total = 0;
   let pinned = 0;
-  for (const e of entries) {
-    const t = e.content_type === 'rich_text' ? 'text' : e.content_type;
-    byType[t] = (byType[t] || 0) + 1;
-    if (e.is_pinned) pinned++;
+  for (const [type, app, count, pins] of groups) {
+    const key = type === 'rich_text' ? 'text' : type;
+    byType[key] = (byType[key] ?? 0) + count;
+    sources.set(app, (sources.get(app) ?? 0) + count);
+    total += count;
+    pinned += pins;
   }
-  return { total: entries.length, pinned, byType };
-}
-
-function collectApps(entries: ClipboardEntry[]): { app: string; count: number }[] {
-  const map: Record<string, number> = {};
-  entries.forEach(e => {
-    const name = e.source_app || '未知';
-    map[name] = (map[name] || 0) + 1;
-  });
-  return Object.entries(map)
-    .map(([app, count]) => ({ app, count }))
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 8);
+  const apps = [...sources].map(([app, count]) => ({ app, count }))
+    .sort((a, b) => b.count - a.count).slice(0, 8);
+  return { total, pinned, byType, apps };
 }
 
 const commonTypes: { key: string; label: string; icon: React.ReactNode }[] = [
@@ -56,22 +51,31 @@ const pageItems: { id: TabType; label: string; icon: React.ReactNode }[] = [
 ];
 
 const handleKeyDown = (e: React.KeyboardEvent, handler: () => void) => {
-  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handler(); }
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); handler(); }
 };
 
 export default function Sidebar({ collapsed }: SidebarProps) {
   const { state, dispatch } = useAppState();
-  const { clipboardHistory } = state;
   const contentTypeFilter = state.contentTypeFilter;
   const onContentTypeChange = (type: string) => dispatch({ type: 'SET_CONTENT_TYPE_FILTER', payload: type });
-  const counts = useMemo(() => computeCounts(clipboardHistory), [clipboardHistory]);
-  const apps = useMemo(() => collectApps(clipboardHistory), [clipboardHistory]);
+  const [counts, setCounts] = useState<ReturnType<typeof summarizeHistory>>();
+  const apps = counts?.apps ?? [];
+  useEffect(() => {
+    if (state.isLoading) return;
+    let stale = false;
+    const timer = setTimeout(() => {
+      historyCounts().then(groups => {
+        if (!stale) setCounts(summarizeHistory(groups));
+      }).catch(() => { if (!stale) setCounts(undefined); });
+    }, 120);
+    return () => { stale = true; clearTimeout(timer); };
+  }, [state.isLoading, state.historyRevision]);
   const [moreTypes, setMoreTypes] = useState(false);
 
   const clearAppFilter = () => dispatch({ type: 'SET_SOURCE_APP_FILTER', payload: '' });
 
   return (
-    <div className={`sidebar${collapsed ? ' collapsed' : ''}`}>
+    <div inert={collapsed} className={`sidebar${collapsed ? ' collapsed' : ''}`}>
       <div className="sidebar-scroll">
         <div
           role="button"
@@ -83,7 +87,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
         >
           <ClipboardList size={16} />
           <span className="lbl">全部</span>
-          <span className="cnt">{counts.total}</span>
+          <span className="cnt">{counts?.total ?? '…'}</span>
         </div>
         <div
           role="button"
@@ -95,9 +99,31 @@ export default function Sidebar({ collapsed }: SidebarProps) {
         >
           <Pin size={16} />
           <span className="lbl">置顶</span>
-          <span className="cnt">{counts.pinned}</span>
+          <span className="cnt">{counts?.pinned ?? '…'}</span>
         </div>
 
+        {pageItems.map(item => {
+          const count = item.id === 'snippets'
+            ? state.snippets.length
+            : item.id === 'files'
+              ? state.fileFavorites.length
+              : 0;
+          return (
+            <div
+              key={item.id}
+              role="button"
+              tabIndex={0}
+              aria-pressed={state.activeTab === item.id}
+              className={`sb-item ${state.activeTab === item.id ? 'active' : ''}`}
+              onClick={() => dispatch({ type: 'SET_TAB', payload: item.id })}
+              onKeyDown={e => handleKeyDown(e, () => dispatch({ type: 'SET_TAB', payload: item.id }))}
+            >
+              {item.icon}
+              <span className="lbl">{item.label}</span>
+              {count > 0 && <span className="cnt">{count}</span>}
+            </div>
+          );
+        })}
         <div className="sb-divider" />
 
         <div className="sb-label">类型</div>
@@ -113,7 +139,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
           >
             {item.icon}
             <span className="lbl">{item.label}</span>
-            <span className="cnt">{counts.byType[item.key] || 0}</span>
+            <span className="cnt">{counts ? counts.byType[item.key] ?? 0 : '…'}</span>
           </div>
         ))}
         <div className="sb-toggle" role="button" tabIndex={0} onClick={() => setMoreTypes(!moreTypes)} onKeyDown={e => handleKeyDown(e, () => setMoreTypes(!moreTypes))}>
@@ -132,7 +158,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
           >
             {item.icon}
             <span className="lbl">{item.label}</span>
-            <span className="cnt">{counts.byType[item.key] || 0}</span>
+            <span className="cnt">{counts ? counts.byType[item.key] ?? 0 : '…'}</span>
           </div>
         ))}
 
@@ -165,31 +191,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
           </>
         )}
 
-        <div className="sb-divider" />
 
-        <div className="sb-label">页面</div>
-        {pageItems.map(item => {
-          const count = item.id === 'snippets'
-            ? state.snippets.length
-            : item.id === 'files'
-              ? state.fileFavorites.length
-              : 0;
-          return (
-            <div
-              key={item.id}
-              role="button"
-              tabIndex={0}
-              aria-pressed={state.activeTab === item.id}
-              className={`sb-item ${state.activeTab === item.id ? 'active' : ''}`}
-              onClick={() => dispatch({ type: 'SET_TAB', payload: item.id })}
-              onKeyDown={e => handleKeyDown(e, () => dispatch({ type: 'SET_TAB', payload: item.id }))}
-            >
-              {item.icon}
-              <span className="lbl">{item.label}</span>
-              {count > 0 && <span className="cnt">{count}</span>}
-            </div>
-          );
-        })}
       </div>
 
       <div style={{ padding: '4px 0', borderTop: '1px solid var(--border)' }}>

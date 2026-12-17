@@ -82,7 +82,7 @@ export const MarqueeInput = forwardRef<HTMLInputElement, MarqueeInputProps>(
     }, [isEmpty, pad, fontCss]);
 
     return (
-      <div style={{ position: 'relative', display: 'flex', flex: 1, minWidth: 0 }}>
+      <div className="marquee-input" style={{ position: 'relative', display: 'flex', flex: 1, minWidth: 0 }}>
         <input
           ref={setInputRef}
           {...rest}

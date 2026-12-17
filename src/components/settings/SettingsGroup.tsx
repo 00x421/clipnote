@@ -1,18 +1,16 @@
-import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 
-export function SettingsGroup({ title, icon, defaultOpen, children }: { title: string; icon: React.ReactNode; defaultOpen: boolean; children: React.ReactNode }) {
-  const [open, setOpen] = useState(defaultOpen);
+export function SettingsGroup({ title, icon, open, onToggle, children }: { title: string; icon: React.ReactNode; open: boolean; onToggle: () => void; children: React.ReactNode }) {
   return (
     <div className="settings-group">
-      <div className="settings-group-header" onClick={() => setOpen(!open)}>
+      <button type="button" aria-expanded={open} className="settings-group-header" onClick={onToggle}>
         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span className="settings-group-icon">{icon}</span>
           {title}
         </span>
         <ChevronDown size={14} style={{ transform: open ? 'rotate(0)' : 'rotate(-90deg)', transition: 'transform 0.15s var(--ease-out, ease)' }} />
-      </div>
-      <div className={`settings-group-collapse${open ? ' open' : ''}`}>
+      </button>
+      <div inert={!open} className={`settings-group-collapse${open ? ' open' : ''}`}>
         <div className="settings-group-body">
           <div className="settings-group-card">{children}</div>
         </div>

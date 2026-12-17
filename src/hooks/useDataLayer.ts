@@ -1,15 +1,15 @@
-import { useEffect, useCallback } from 'react';
+import { useEffect, useCallback, useState } from 'react';
 import { useAppState } from '../store/AppContext';
 import * as api from './useApi';
 import { useClipboardEvents } from './useClipboardEvents';
 import { useThemeApply } from './useThemeApply';
 import { useHistoryFetch } from './useHistoryFetch';
-import type { ClipboardEntry } from '../types';
+import type { ClipboardEntry, SavedLinkMetadata } from '../types';
 
 export function useDataLayer() {
   const { state, dispatch } = useAppState();
 
-  useThemeApply(state.settings.theme, state.settings.style, state.settings.surface_opacity);
+  useThemeApply(state.settings.theme, state.settings.style, state.settings.surface_opacity, !state.isLoading);
 
   const setHistory = useCallback((items: ClipboardEntry[]) => {
     dispatch({ type: 'SET_CLIPBOARD_HISTORY', payload: items });
@@ -19,33 +19,54 @@ export function useDataLayer() {
     dispatch({ type: 'APPEND_CLIPBOARD_HISTORY', payload: items });
   }, [dispatch]);
 
-  const { fetchHistory, loadMore } = useHistoryFetch({ setHistory, appendHistory, pageSize: 50 });
+  const { fetchHistory, loadMore } = useHistoryFetch({ setHistory, appendHistory, pageSize: 50, loadedCount: state.clipboardHistory.length });
 
-  useEffect(() => {
-    const loadData = async () => {
-      try {
-        const [groups, snippets, fileGroups, fileFavorites, settings] = await Promise.all([
-          api.getSnippetGroups(),
-          api.getSnippets(),
-          api.getFileGroups(),
-          api.getFileFavorites(),
-          api.getSettings(),
-          fetchHistory(true),
-        ]);
+  // Don't mount an empty library while it loads: empty groups create a default group.
+  const [libraries, setLibraries] = useState({ snippets: 'loading', files: 'loading' });
+  const loadLibrary = useCallback(async (tab: 'files' | 'snippets') => {
+    setLibraries(prev => ({ ...prev, [tab]: 'loading' }));
+    try {
+      if (tab === 'snippets') {
+        const [groups, snippets] = await Promise.all([api.getSnippetGroups(), api.getSnippets()]);
         dispatch({ type: 'SET_SNIPPET_GROUPS', payload: groups });
         dispatch({ type: 'SET_SNIPPETS', payload: snippets });
-        dispatch({ type: 'SET_FILE_GROUPS', payload: fileGroups });
-        dispatch({ type: 'SET_FILE_FAVORITES', payload: fileFavorites });
-        dispatch({ type: 'SET_SETTINGS', payload: settings });
-        api.cleanupExpired(settings.retention_days).catch(e => console.warn('cleanup expired:', e));
-      } catch (error) {
-        console.error('Failed to load data:', error);
-      } finally {
-        dispatch({ type: 'SET_LOADING', payload: false });
+      } else {
+        const [groups, files] = await Promise.all([api.getFileGroups(), api.getFileFavorites()]);
+        dispatch({ type: 'SET_FILE_GROUPS', payload: groups });
+        dispatch({ type: 'SET_FILE_FAVORITES', payload: files });
       }
+      setLibraries(prev => ({ ...prev, [tab]: 'ready' }));
+    } catch {
+      setLibraries(prev => ({ ...prev, [tab]: 'error' }));
+    }
+  }, [dispatch]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let background: number | undefined;
+    async function loadData() {
+      const [settings] = await Promise.allSettled([api.getSettings(), fetchHistory(true)]);
+      if (cancelled) return;
+      if (settings.status === 'fulfilled') {
+        dispatch({ type: 'SET_SETTINGS', payload: settings.value });
+      }
+      dispatch({ type: 'SET_LOADING', payload: false });
+      // Let the first history commit paint before dispatching secondary IPC.
+      background = window.requestIdleCallback(() => {
+        if (cancelled) return;
+        void loadLibrary('snippets');
+        void loadLibrary('files');
+        if (settings.status === 'fulfilled') {
+          api.cleanupExpired(settings.value.retention_days).catch(e => console.warn('cleanup expired:', e));
+        }
+      }, { timeout: 500 });
+    }
+    void loadData();
+    return () => {
+      cancelled = true;
+      if (background !== undefined) window.cancelIdleCallback(background);
     };
-    loadData();
-  }, [dispatch, fetchHistory]);
+  }, [dispatch, fetchHistory, loadLibrary]);
 
   const handleNewEntry = useCallback((entry: ClipboardEntry) => {
     dispatch({ type: 'ADD_CLIPBOARD_ENTRY', payload: entry });
@@ -57,17 +78,16 @@ export function useDataLayer() {
     fetchHistory(true).catch(e => console.warn('refresh after remote change:', e));
   }, [fetchHistory]);
 
-  const handleLinkMetadataUpdated = useCallback(async (id: number) => {
-    try {
-      const entries = await api.getHistory(100, 0);
-      const updated = entries.find(e => e.id === id);
-      if (updated) {
-        dispatch({ type: 'UPDATE_CLIPBOARD_ENTRY', payload: updated });
-      }
-    } catch (e) { console.warn('Failed to refresh link metadata:', e); }
+  const handleLinkMetadataUpdated = useCallback((metadata: SavedLinkMetadata) => {
+    dispatch({ type: 'UPDATE_LINK_METADATA', payload: metadata });
   }, [dispatch]);
 
   useClipboardEvents({ onNewEntry: handleNewEntry, onLinkMetadataUpdated: handleLinkMetadataUpdated, onRemoteChange: handleRemoteChange });
 
-  return { loadMore };
+  const tab = state.activeTab;
+  const libraryStatus = tab === 'files' || tab === 'snippets' ? libraries[tab] : 'ready';
+  const retryLibrary = () => {
+    if (tab === 'files' || tab === 'snippets') void loadLibrary(tab);
+  };
+  return { loadMore, libraryStatus, retryLibrary };
 }

@@ -3,6 +3,7 @@ import type { ClipboardEntry, SnippetGroup, Snippet, FileGroup, FileFavorite, Se
 
 const CMD_LABELS: Record<string, string> = {
   get_history: '加载历史',
+  history_counts: '统计历史',
   get_clipboard_detail: '获取详情',
   delete_clipboard: '删除',
   toggle_pin: '置顶',
@@ -48,8 +49,11 @@ const CMD_LABELS: Record<string, string> = {
   pick_restore_file: '选择备份文件',
   restore_backup: '恢复备份',
   webdav_test_connection: '测试连接',
-  webdav_upload_backup: '上传备份',
-  webdav_download_restore: '下载恢复',
+  backup_status: '读取备份状态',
+  backup_configure: '设置自动备份',
+  backup_now: '创建保护备份',
+  backup_cloud_points: '读取云端版本',
+  backup_restore_point: '恢复备份',
   webdav_get_remote_info: '获取云端信息',
   cloud_sync_get_status: '获取同步状态',
   cloud_sync_test_connection: '测试连接',
@@ -77,8 +81,22 @@ async function safeInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
   }
 }
 
+export type HistoryCount = [type: string, app: string, count: number, pinned: number];
+export function historyCounts(): Promise<HistoryCount[]> {
+  return safeInvoke('history_counts', {});
+}
+
 export async function getHistory(limit = 100, offset = 0, contentType?: string, sourceApp?: string, pinnedOnly?: boolean): Promise<ClipboardEntry[]> {
   return safeInvoke('get_history', { limit, offset, contentType, sourceApp, pinnedOnly });
+}
+
+// Optional optimizations. A missing preview falls back to the asset protocol.
+export function imagePreview(id: number, expanded: boolean): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>('image_preview', { id, expanded });
+}
+
+export function setWebviewIdle(idle: boolean): Promise<void> {
+  return invoke<void>('set_webview_idle', { idle });
 }
 
 export async function getClipboardDetail(id: number): Promise<ClipboardEntry> {
@@ -399,13 +417,20 @@ export async function webdavTestConnection(): Promise<void> {
   return safeInvoke('webdav_test_connection');
 }
 
-export async function webdavUploadBackup(): Promise<void> {
-  return safeInvoke('webdav_upload_backup');
+export type BackupKind = 'manual' | 'auto' | 'upgrade' | 'restore' | 'daily' | 'cloud' | 'legacy';
+export interface BackupPoint { name: string; time: number; kind: BackupKind; size: number }
+export interface BackupStatus {
+  local: boolean; cloud: boolean; lastUpload: number; error: string; points: BackupPoint[];
 }
 
-export async function webdavDownloadRestore(): Promise<void> {
-  return safeInvoke('webdav_download_restore');
-}
+export const backupStatus = () => safeInvoke<BackupStatus>('backup_status');
+export const configureBackup = (local: boolean, cloud: boolean, password?: string) =>
+  safeInvoke<void>('backup_configure', { local, cloud, password });
+export const backupNow = (kind: 'manual' | 'upgrade' | 'cloud', password = '') =>
+  safeInvoke<void>('backup_now', { kind, password });
+export const cloudPoints = () => safeInvoke<BackupPoint[]>('backup_cloud_points');
+export const restorePoint = (name: string, cloud: boolean, password: string) =>
+  safeInvoke<void>('backup_restore_point', { name, cloud, password });
 
 export async function webdavGetRemoteInfo(): Promise<{ size: number | null; last_modified: string | null } | null> {
   return safeInvoke('webdav_get_remote_info');

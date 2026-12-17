@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { Braces, FileText, Camera, Check, Clipboard, Type, Copy, ClipboardPaste } from 'lucide-react';
 import type { ClipboardEntry } from '../../types';
-import { copyContentAsImage } from '../../utils/copyAsImage';
 import * as api from '../../hooks/useApi';
 
 function isJsonContent(content: string): boolean {
@@ -27,7 +26,7 @@ export function QuickActions({ entry, content, formatted, onToggleFormat, onCopy
   if (entry.content_type === 'code' && isJsonContent(content)) {
     actions.push({
       icon: <Braces size={11} />,
-      label: formatted ? 'Raw' : 'Format',
+      label: formatted ? '原文' : '格式化',
       onClick: onToggleFormat,
     });
   }
@@ -35,13 +34,13 @@ export function QuickActions({ entry, content, formatted, onToggleFormat, onCopy
   if (entry.content_type === 'rich_text') {
     actions.push({
       icon: <FileText size={11} />,
-      label: 'Copy as Text',
+      label: '复制纯文本',
       onClick: onCopyAsText,
     });
     if (onPastePlain) {
       actions.push({
         icon: <ClipboardPaste size={11} />,
-        label: 'Paste Plain',
+        label: '粘贴纯文本',
         onClick: onPastePlain,
       });
     }
@@ -50,7 +49,7 @@ export function QuickActions({ entry, content, formatted, onToggleFormat, onCopy
   if (onCopyPath) {
     actions.push({
       icon: pathCopied ? <Check size={11} /> : <Clipboard size={11} />,
-      label: pathCopied ? 'Copied' : 'Copy Path',
+      label: pathCopied ? '已复制' : '复制路径',
       onClick: () => {
         onCopyPath();
         setPathCopied(true);
@@ -63,16 +62,20 @@ export function QuickActions({ entry, content, formatted, onToggleFormat, onCopy
   if (canCopyAsImage) {
     actions.push({
       icon: captured ? <Check size={11} /> : <Camera size={11} />,
-      label: 'Copy as Image',
+      label: '复制为图片',
       onClick: async () => {
         let imgContent = content;
         if (formatted && entry.content_type === 'code') {
           try { imgContent = JSON.stringify(JSON.parse(content), null, 2); } catch {}
         }
-        const ok = await copyContentAsImage(imgContent, entry.content_type);
-        if (ok) {
+        try {
+          const { copyContentAsImage } = await import('../../utils/copyAsImage');
+          if (!await copyContentAsImage(imgContent, entry.content_type)) throw new Error();
+
           setCaptured(true);
           setTimeout(() => setCaptured(false), 1500);
+        } catch {
+          window.dispatchEvent(new CustomEvent('app-error', { detail: '复制为图片失败，请重试' }));
         }
       },
     });
@@ -100,7 +103,7 @@ export function QuickActions({ entry, content, formatted, onToggleFormat, onCopy
     } else {
       actions.push({
         icon: textCopied ? <Check size={11} /> : <Copy size={11} />,
-        label: textCopied ? 'Copied' : '复制文字',
+        label: textCopied ? '已复制' : '复制文字',
         onClick: async () => {
           await api.setClipboardContent(entry.rich_content!);
           setTextCopied(true);

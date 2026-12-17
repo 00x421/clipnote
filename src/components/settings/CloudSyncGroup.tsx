@@ -1,9 +1,11 @@
+import { useVisiblePolling } from '../../hooks/useVisiblePolling';
 import { useState, useEffect, useCallback } from 'react';
 import { Cloud, CloudOff, RefreshCw, Zap, Clock, Link, User, Image, Tag, Folder } from 'lucide-react';
 import * as api from '../../hooks/useApi';
 import type { Settings } from '../../types';
 
 interface CloudSyncGroupProps {
+  open: boolean;
   settings: Settings;
   onUpdateSetting: (key: string, value: string) => void;
 }
@@ -13,7 +15,7 @@ const inputStyle: React.CSSProperties = {
   height: 28, fontSize: 12, padding: '0 10px',
 };
 
-export function CloudSyncGroup({ settings, onUpdateSetting }: CloudSyncGroupProps) {
+export function CloudSyncGroup({ open, settings, onUpdateSetting }: CloudSyncGroupProps) {
   const [status, setStatus] = useState<api.SyncStatus | null>(null);
   const [enabling, setEnabling] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -32,30 +34,26 @@ export function CloudSyncGroup({ settings, onUpdateSetting }: CloudSyncGroupProp
     }
   }, []);
 
-  useEffect(() => { loadStatus(); }, [loadStatus]);
+  useVisiblePolling(open, loadStatus, settings.cloud_sync_enabled ? 30000 : null);
 
   useEffect(() => {
     if (!settings.cloud_sync_enabled) return;
-    const iv = setInterval(loadStatus, 30000);
-    return () => clearInterval(iv);
-  }, [settings.cloud_sync_enabled, loadStatus]);
-
-  useEffect(() => {
-    if (!settings.cloud_sync_enabled) return;
+    let disposed = false;
     let unlistenStatus: (() => void) | null = null;
     let unlistenError: (() => void) | null = null;
     import('@tauri-apps/api/event').then(({ listen }) => {
+      if (disposed) return;
       // Sync completed — refresh the status card.
-      listen('sync-status-change', () => { loadStatus(); }).then(fn => { unlistenStatus = fn; });
+      if (open) listen('sync-status-change', () => { if (!document.hidden) void loadStatus(); }).then(fn => { if (disposed) fn(); else unlistenStatus = fn; });
       // Sync loop failed in the background — surface it to the user. Previously
       // this event was emitted by cloud_sync.rs but listened to by nobody,
       // so background sync failures were completely invisible.
       listen<string>('sync-error', (e) => {
         setError(typeof e.payload === 'string' ? e.payload : '同步失败');
-      }).then(fn => { unlistenError = fn; });
+      }).then(fn => { if (disposed) fn(); else unlistenError = fn; });
     });
-    return () => { unlistenStatus?.(); unlistenError?.(); };
-  }, [settings.cloud_sync_enabled, loadStatus]);
+    return () => { disposed = true; unlistenStatus?.(); unlistenError?.(); };
+  }, [open, settings.cloud_sync_enabled, loadStatus]);
 
   const handleTestConnection = useCallback(async () => {
     if (!settings.webdav_url.trim()) {
@@ -70,7 +68,7 @@ export function CloudSyncGroup({ settings, onUpdateSetting }: CloudSyncGroupProp
       setTestResult('ok');
     } catch (e) {
       setTestResult('fail');
-      setError(e instanceof Error ? e.message : '连接失败');
+      setError(e instanceof Error ? e.message : String(e));
     }
     setTesting(false);
   }, [settings.webdav_url]);
@@ -200,7 +198,7 @@ export function CloudSyncGroup({ settings, onUpdateSetting }: CloudSyncGroupProp
             </div>
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--text)' }}>
-                云同步
+                WebDAV 增量同步
               </div>
               <div style={{ fontSize: 11, color: statusColor, marginTop: 2 }}>
                 {status?.is_syncing && <RefreshCw size={10} style={{ display: 'inline', verticalAlign: -1, animation: 'spin 1s linear infinite', marginRight: 4 }} />}
@@ -244,7 +242,7 @@ export function CloudSyncGroup({ settings, onUpdateSetting }: CloudSyncGroupProp
         )}
 
         <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 8 }}>
-          通过 WebDAV 在多台设备间同步剪贴板历史、标签、短语和设置
+          同步历史、标签、短语和部分设置。跳过已标记的敏感历史，短语仍会同步
         </div>
       </div>
     );
@@ -252,8 +250,17 @@ export function CloudSyncGroup({ settings, onUpdateSetting }: CloudSyncGroupProp
 
   return (
     <>
-      {/* 状态卡片 */}
-      {renderStatusCard()}
+      <div className="setting-row">
+        <div>
+          <div className="setting-label">坚果云账号</div>
+          <div className="setting-sublabel">在坚果云「账户信息 → 安全选项」生成应用密码。只做备份时无需开启增量同步。</div>
+        </div>
+        <button type="button" className="win-btn" onClick={() => {
+          if (settings.webdav_url && !window.confirm('切换到坚果云将替换当前 WebDAV 地址，是否继续？')) return;
+          onUpdateSetting('webdav_url', 'https://dav.jianguoyun.com/dav/');
+          setTestResult(null);
+        }} disabled={settings.webdav_url === 'https://dav.jianguoyun.com/dav/' || settings.cloud_sync_enabled}>填入地址</button>
+      </div>
 
       {/* WebDAV 配置 */}
       <div className="setting-row">
@@ -284,7 +291,7 @@ export function CloudSyncGroup({ settings, onUpdateSetting }: CloudSyncGroupProp
           <input
             className="win-input"
             type="text"
-            placeholder="用户名"
+            id="webdav-account" aria-label="WebDAV 账号" placeholder="账号邮箱"
             value={settings.webdav_username}
             onChange={e => { onUpdateSetting('webdav_username', e.target.value); setTestResult(null); }}
             style={{ ...inputStyle, maxWidth: 100 }}
@@ -292,7 +299,7 @@ export function CloudSyncGroup({ settings, onUpdateSetting }: CloudSyncGroupProp
           <input
             className="win-input"
             type="password"
-            placeholder="密码（选填）"
+            aria-label="WebDAV 应用密码" placeholder="应用密码"
             value={settings.webdav_password}
             onChange={e => { onUpdateSetting('webdav_password', e.target.value); setTestResult(null); }}
             style={{ ...inputStyle, maxWidth: 100 }}
@@ -308,6 +315,7 @@ export function CloudSyncGroup({ settings, onUpdateSetting }: CloudSyncGroupProp
         </div>
       </div>
 
+      {renderStatusCard()}
       {/* 同步目录 */}
       <div className="setting-row">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>

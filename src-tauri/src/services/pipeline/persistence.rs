@@ -57,14 +57,17 @@ pub fn persist(app: &AppHandle, validated: &ValidatedContent) -> Option<Persiste
                 }
             }
             // Background fetch link metadata for URL entries
-            if validated.content_type == "url" && !validated.content.is_empty() {
+            if !validated.is_sensitive && validated.content_type == "url" && !validated.content.is_empty() {
                 let db = state.db.clone();
                 let url = validated.content.clone();
                 let entry_id = id;
                 let app_handle = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    crate::commands::url_preview::fetch_and_store_metadata(entry_id, url, db).await;
-                    let _ = app_handle.emit("link-metadata-updated", entry_id);
+                    if let Some(metadata) =
+                        crate::commands::url_preview::fetch_and_store_metadata(entry_id, url, db).await
+                    {
+                        let _ = app_handle.emit("link-metadata-updated", metadata);
+                    }
                 });
             }
 
@@ -81,6 +84,9 @@ pub fn persist(app: &AppHandle, validated: &ValidatedContent) -> Option<Persiste
             })
         }
         Err(e) => {
+            if e == crate::infrastructure::encryption::PROTECTION_ERROR {
+                let _ = app.emit("clipboard-protection-failed", ());
+            }
             error!("Failed to persist clipboard entry: {}", e);
             None
         }

@@ -1,4 +1,5 @@
 export interface ClipboardEntry {
+  searchPattern?: RegExp;
   id: number;
   content: string;
   content_type: string;
@@ -84,3 +85,5 @@ export interface Settings {
 
 export type TabType = 'history' | 'snippets' | 'files' | 'tags' | 'settings';
 export type WindowMode = 'normal' | 'snap' | 'pill';
+
+export type SavedLinkMetadata = Required<Pick<ClipboardEntry, 'id' | 'link_title' | 'favicon_url'>>;
