@@ -2,7 +2,7 @@
 
 > Windows 剪贴板管理器 · 本地历史 · 全文搜索 · 贴边快贴
 
-[下载 Windows x64 安装包（0.3.0）](https://00x421.github.io/clipnote-release/ClipNote_0.3.0_x64-setup.exe) · [快捷键](#快捷键) · [隐私与备份](SECURITY.md) · [更新记录](CHANGELOG.md)
+[下载 Windows x64 安装包（0.4.0）](https://00x421.github.io/clipnote-release/ClipNote_0.4.0_x64-setup.exe) · [快捷键](#快捷键) · [隐私与备份](SECURITY.md) · [更新记录](CHANGELOG.md)
 
 首次使用时，复制两段测试文字，按 **Alt + C** 打开历史，搜索第一段中的关键词。按 **Ctrl + 反引号** 体验快贴面板。默认快捷键被占用时请检查设置。
 
