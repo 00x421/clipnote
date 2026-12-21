@@ -59,6 +59,7 @@
       "nsis": {
         "installMode": "currentUser",
         "compression": "lzma",
+        "installerIcon": "icons/icon.ico",
         "languages": ["SimpChinese", "English"],
         "installerHooks": "nsis/uninstall.nsh"
       }
