@@ -67,6 +67,9 @@ export function useFilteredHistory(type: string, app: string, enabled: boolean, 
   current.current = page;
   useEffect(() => {
     if (!key) {
+      // Leaving a filter drops its cached rows: keeping them made a later
+      // re-entry show stale rows as if fresh, hiding the loading state and the
+      // retry button when the refetch failed.
       setPage(prev => prev.key ? { key: '', rows: [] } : prev);
       return;
     }

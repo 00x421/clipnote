@@ -31,7 +31,7 @@ const TOMBSTONE_EXPIRY_DAYS: i64 = 7;
 /// unknown keys from remote) so a buggy or malicious peer cannot pollute
 /// the local settings table.
 pub(crate) const SYNCABLE_SETTINGS_KEYS: &[&str] = &[
-    "theme", "style", "surface_opacity", "hotkey", "autostart",
+    "theme", "style", "surface_opacity", "hotkey",
     "retention_days", "max_history", "deduplicate",
     "privacy_prefix_visible", "privacy_suffix_visible", "privacy_categories",
     "sequential_mode", "clipboard_monitoring", "snap_edge", "custom_sensitive_patterns",

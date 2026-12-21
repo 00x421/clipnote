@@ -16,3 +16,6 @@ pub mod installed_apps;
 pub mod live_sync;
 
 pub mod preview;
+
+#[cfg(windows)]
+mod pin_picture;

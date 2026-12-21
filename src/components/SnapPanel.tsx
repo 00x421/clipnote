@@ -1,3 +1,7 @@
+import { GroupedTop, LayoutSwitch, readGrouped } from './snap/GroupedTop';
+import { nativeDragging } from '../utils/nativeDrag';
+import { confirmDelete } from '../utils/confirmDelete';
+import { useImageViewer, viewerOpen } from '../hooks/useImageViewer';
 import { focusSearch, resultAction, resultHint } from '../utils/resultAction';
 import { HorizontalStrip, centerCard } from './snap/HorizontalStrip';
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
@@ -10,11 +14,12 @@ import { PRIMARY_FILTERS, MORE_FILTERS, ALL_FILTERS } from './snap/constants';
 import { MarqueeInput } from './MarqueeInput';
 
 interface SnapPanelProps {
+  memory?: { query: string; filter: string; selected: number | null; left: number; index: number };
   items: ClipboardEntry[];
   onCopy: (id: number) => void;
   onPaste: (id: number, panelPinned: boolean, plain?: boolean) => void;
   onTogglePin: (id: number, pinned: boolean) => Promise<void>;
-  onDelete: (id: number) => Promise<void>;
+  onDelete: (rows: ClipboardEntry[], silent: boolean) => Promise<number[]>;
   onCollapse: () => void;
   onExitSnap: () => void;
   collapsed: boolean;
@@ -22,15 +27,18 @@ interface SnapPanelProps {
 }
 
 export default function SnapPanel({
-  items, onCopy, onPaste, onTogglePin, onDelete,
+  memory, items, onCopy, onPaste, onTogglePin, onDelete,
   onCollapse, onExitSnap, collapsed, edge,
 }: SnapPanelProps) {
   // Only the top edge is a horizontal strip now: the bottom edge was dropped
   // because it shares the taskbar, which makes it awkward to press against.
   const isHorizontal = edge === 'top';
-  const [searchQuery, setSearchQuery] = useState('');
-  const [activeFilter, setActiveFilter] = useState('all');
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [grouped, setGrouped] = useState(readGrouped);
+  const [groupId, setGroupId] = useState<number | null>(null);
+  const showingSnippets = isHorizontal && grouped && groupId !== null;
+  const [searchQuery, setSearchQuery] = useState(memory?.query ?? '');
+  const [activeFilter, setActiveFilter] = useState(memory?.filter ?? 'all');
+  const [selectedId, setSelectedId] = useState<number | null>(memory?.selected ?? null);
   const [snapPinned, setSnapPinned] = useState(false);
   const [showMore, setShowMore] = useState(false);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
@@ -39,7 +47,7 @@ export default function SnapPanel({
   // The text chip also includes 'other', so apply it locally.
   const { results: searchResults, isSearching, retrySearch, updateResults } = useSearch({
     searchQuery,
-    enabled: true,
+    enabled: !showingSnippets,
     contentType: activeFilter === 'all' || activeFilter === 'text' ? '' : activeFilter,
     sourceApp: '',
   });
@@ -73,15 +81,11 @@ export default function SnapPanel({
   // pinned one kept its old icon and group — pressing Delete again then targeted
   // an id the backend no longer had and raised an error toast.
   const handleDelete = useCallback(async (id: number) => {
-    if (pinnedItems.some(item => item.id === id) && !window.confirm('删除这条置顶记录？此操作无法撤销。')) return false;
-    try {
-      await onDelete(id);
-    } catch {
-      return false;
-    }
+    const row = filteredItems.find(item => item.id === id);
+    if (!row || !confirmDelete([row]) || !(await onDelete([row], true)).length) return false;
     updateResults(prev => prev.filter(i => i.id !== id));
     return true;
-  }, [onDelete, updateResults, pinnedItems]);
+  }, [onDelete, updateResults, filteredItems]);
 
   const handleTogglePin = useCallback(async (id: number, pinned: boolean) => {
     try {
@@ -93,7 +97,7 @@ export default function SnapPanel({
   }, [onTogglePin, updateResults]);
 
   const handleMouseLeave = useCallback(() => {
-    if (snapPinned) return;
+    if (snapPinned || nativeDragging() || viewerOpen() || document.querySelector('.grouped-top [role="dialog"]')) return;
     onCollapse();
   }, [snapPinned, onCollapse]);
 
@@ -114,21 +118,24 @@ export default function SnapPanel({
   // Keyboard order must match both rendered sections, even when a search
   // returns interleaved pins. Keep the target by id across inserts and re-pins.
   const ordered = useMemo(() => [...pinnedItems, ...recentItems], [pinnedItems, recentItems]);
+  const previewImage = useImageViewer(ordered, selectedId, !collapsed && !showingSnippets);
   const focusedIndex = selectedId === null ? -1 : ordered.findIndex(item => item.id === selectedId);
 
   useEffect(() => {
-    if (collapsed) return;
+    if (collapsed || showingSnippets) return;
     const prevKey = isHorizontal ? 'ArrowLeft' : 'ArrowUp';
     const nextKey = isHorizontal ? 'ArrowRight' : 'ArrowDown';
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing) return;
+      if (e.defaultPrevented || e.isComposing || document.querySelector('.group-editor-shade')) return;
       const tag = (e.target as HTMLElement).tagName;
 
       // Clear an active search before leaving the panel.
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (tag === 'INPUT' && searchQuery) setSearchQuery('');
+        if (e.repeat) return;
+        if (searchQuery) setSearchQuery('');
+        else if (activeFilter !== 'all') setActiveFilter('all');
         else if (snapPinned) onExitSnap();
         else onCollapse();
         return;
@@ -142,7 +149,7 @@ export default function SnapPanel({
         return;
       }
       const searching = inSearch && !!searchQuery.trim();
-      if (tag === 'TEXTAREA' || (tag === 'INPUT' && (!searching ||
+      if (tag === 'SELECT' || tag === 'TEXTAREA' || (tag === 'INPUT' && (!searching ||
         !['ArrowUp', 'ArrowDown', 'Enter'].includes(e.key)))) return;
       if (searching && e.key !== 'Enter' && (e.altKey || e.shiftKey || e.ctrlKey || e.metaKey)) return;
       if (tag === 'BUTTON' && ['Enter', ' ', 'Delete'].includes(e.key)) return;
@@ -181,9 +188,7 @@ export default function SnapPanel({
           }
           break;
         }
-        case ' ':
         case 'Enter': {
-          if (e.key === ' ' && !(e.target instanceof HTMLElement && e.target.hasAttribute('data-snap-card-id'))) return;
           const item = ordered[focusedIndex < 0 && searching ? 0 : focusedIndex];
           if (!item || e.repeat) return;
           e.preventDefault();
@@ -214,9 +219,44 @@ export default function SnapPanel({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [collapsed, searchQuery, focusedIndex, ordered, pinnedItems, snapPinned, onPaste, onCopy, handleDelete, onCollapse, onExitSnap, isHorizontal]);
+  }, [collapsed, showingSnippets, activeFilter, searchQuery, focusedIndex, ordered, pinnedItems, snapPinned, onPaste, onCopy, handleDelete, onCollapse, onExitSnap, isHorizontal]);
 
-  useEffect(() => { setSelectedId(null); }, [activeFilter, searchQuery]);
+  useEffect(() => {
+    const paste = (event: Event) => {
+      // A viewer opened from the snap panel posts its paste here even if the
+      // panel was collapsed to the pill in the meantime.
+      onPaste((event as CustomEvent<number>).detail, snapPinned);
+    };
+    window.addEventListener('preview-paste', paste);
+    return () => window.removeEventListener('preview-paste', paste);
+  }, [onPaste, snapPinned]);
+
+  const previous = useRef({ searchQuery, activeFilter });
+  useEffect(() => {
+    if (memory) Object.assign(memory, { query: searchQuery, filter: activeFilter, selected: selectedId });
+    if (previous.current.searchQuery === searchQuery && previous.current.activeFilter === activeFilter) return;
+    previous.current = { searchQuery, activeFilter };
+    setSelectedId(null);
+    if (memory) { memory.left = 0; memory.index = 0; }
+    if (horizontalListRef.current) horizontalListRef.current.scrollLeft = 0;
+    virtuosoRef.current?.scrollToIndex(0);
+  }, [activeFilter, searchQuery, selectedId, memory]);
+
+  useEffect(() => {
+    const reset = () => {
+      setSearchQuery('');
+      setActiveFilter('all');
+      setSelectedId(null);
+      if (memory) { memory.left = 0; memory.index = 0; }
+      if (horizontalListRef.current) horizontalListRef.current.scrollLeft = 0;
+      virtuosoRef.current?.scrollToIndex(0);
+    };
+    window.addEventListener('snap-pasted', reset);
+    return () => window.removeEventListener('snap-pasted', reset);
+  }, [memory]);
+
+  const clearSearch = searchQuery && <button className="snap-search-clear" title="清空搜索"
+    onClick={() => setSearchQuery('')}><X size={13} /></button>;
 
 
 
@@ -226,7 +266,7 @@ export default function SnapPanel({
         <button
           key={f.id}
           className={`snap-filter-chip${activeFilter === f.id ? ' active' : ''}`}
-          onClick={() => { setActiveFilter(f.id); setShowMore(false); }}
+          onClick={() => { setActiveFilter(f.id); if (f.id === 'all') setSearchQuery(''); setShowMore(false); }}
         >
           {f.label}
         </button>
@@ -247,12 +287,13 @@ export default function SnapPanel({
   // entries never reorder with recency, so mixing them into one strip hid them.
   const renderHorizontalCard = (item: ClipboardEntry) => (
     <SnapClipCard
-      key={item.id}
+      key={String(item.id) + (collapsed ? '-hidden' : '')}
       item={item}
       selected={selectedId === item.id}
       focused={selectedId === item.id}
       panelPinned={snapPinned}
       onSelect={setSelectedId}
+      onPreviewImage={previewImage}
       onCopy={onCopy}
       onPaste={onPaste}
       onTogglePin={handleTogglePin}
@@ -262,31 +303,9 @@ export default function SnapPanel({
   );
 
   if (isHorizontal) {
-    return (
-      <div
-        className={`snap-panel snap-panel-h${collapsed ? ' snap-collapsed' : ''}`}
-        data-edge={edge}
-        onMouseLeave={handleMouseLeave}
-      >
-        <div className="snap-h-toolbar">
-          <div className="snap-title-group">
-            <span className="snap-title">ClipNote</span>
-            <span className="snap-title-count">{isSearching ? '…' : filteredItems.length}</span>
-          </div>
-          <div className="snap-h-search">
-            <Search size={12} className="snap-h-search-icon" />
-            <MarqueeInput
-              className="snap-search-input snap-h-search-input"
-              type="text"
-              title={resultHint} aria-label="搜索剪贴板" placeholder="搜索…"
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-            />
-          </div>
-          <div className="snap-h-filters">
-            {renderFilters(true)}
-          </div>
+    const controls = (
           <div className="snap-controls">
+            <LayoutSwitch grouped={grouped} change={setGrouped} />
             <button
               className={`snap-ctrl-btn${snapPinned ? ' active' : ''}`}
               onClick={() => setSnapPinned(p => !p)}
@@ -298,8 +317,21 @@ export default function SnapPanel({
               <X size={14} />
             </button>
           </div>
-        </div>
-
+    );
+    const search = (
+          <div className="snap-h-search">
+            <Search size={12} className="snap-h-search-icon" />
+            <MarqueeInput
+              className="snap-search-input snap-h-search-input"
+              type="text"
+              title={resultHint} aria-label="搜索剪贴板" placeholder="搜索…"
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+            />
+            {clearSearch}
+          </div>
+    );
+    const history = (
         <div className="snap-h-list-wrap">
           {filteredItems.length === 0 ? (
             <div className="snap-empty">
@@ -307,10 +339,34 @@ export default function SnapPanel({
               <div className="snap-empty-text">{emptyMessage}</div>
             </div>
           ) : (
-            <HorizontalStrip listRef={horizontalListRef} items={ordered}
+            <HorizontalStrip memory={memory} listRef={horizontalListRef} items={ordered}
               pinned={pinnedItems.length} renderCard={renderHorizontalCard} />
           )}
         </div>
+    );
+    return (
+      <div className={['snap-panel', 'snap-panel-h', grouped && 'grouped-top', collapsed && 'snap-collapsed'].filter(Boolean).join(' ')}
+        data-edge={edge} onMouseLeave={handleMouseLeave}>
+        {grouped ? (
+          <GroupedTop groupId={groupId} selectGroup={setGroupId} controls={controls}
+            collapsed={collapsed} pinned={snapPinned} collapse={onCollapse} exit={onExitSnap}
+            search={search} filter={activeFilter} setFilter={setActiveFilter}>
+            {history}
+          </GroupedTop>
+        ) : <>
+        <div className="snap-h-toolbar">
+          <div className="snap-title-group">
+            <span className="snap-title">ClipNote</span>
+            <span className="snap-title-count">{isSearching ? '…' : filteredItems.length}</span>
+          </div>
+          {search}
+          <div className="snap-h-filters">
+            {renderFilters(true)}
+          </div>
+          {controls}
+        </div>
+        {history}
+        </>}
       </div>
     );
   }
@@ -349,6 +405,7 @@ export default function SnapPanel({
           value={searchQuery}
           onChange={e => setSearchQuery(e.target.value)}
         />
+        {clearSearch}
       </div>
 
       <div className="snap-filters">
@@ -377,6 +434,8 @@ export default function SnapPanel({
         ) : (
           <Virtuoso
             ref={virtuosoRef}
+            initialTopMostItemIndex={Math.min(memory?.index ?? 0, allItems.length - 1)}
+            rangeChanged={({ startIndex }) => { if (memory && !collapsed) memory.index = startIndex; }}
             data={allItems}
             computeItemKey={(_, item) => typeof item === 'string' ? item : item.id}
             itemContent={(_, item) => {
@@ -388,12 +447,13 @@ export default function SnapPanel({
               }
               return (
                 <SnapClipCard
-                  key={item.id}
+                  key={String(item.id) + (collapsed ? '-hidden' : '')}
                   item={item}
                   selected={selectedId === item.id}
                   focused={selectedId === item.id}
                   panelPinned={snapPinned}
                   onSelect={setSelectedId}
+                  onPreviewImage={previewImage}
                   onCopy={onCopy}
                   onPaste={onPaste}
                   onTogglePin={handleTogglePin}
@@ -406,7 +466,7 @@ export default function SnapPanel({
       </div>
 
       <div className="snap-footer">
-        <span className="snap-footer-stats">共 <strong>{filteredItems.length}</strong> 条</span>
+        <span className="snap-footer-stats">共 {filteredItems.length} 条</span>
         <div className="snap-footer-hint">
           <kbd>Ctrl</kbd>+<kbd>`</kbd> 切换
         </div>

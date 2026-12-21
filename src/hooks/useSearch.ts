@@ -13,6 +13,11 @@ export function useSearch({ searchQuery, contentType, sourceApp, enabled }: UseS
   // A request identity also distinguishes A → B → A while the first A is in flight.
   const query = searchQuery.trim();
   const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const refresh = () => setAttempt(n => n + 1);
+    window.addEventListener('trash-restored', refresh);
+    return () => window.removeEventListener('trash-restored', refresh);
+  }, []);
   const request = useMemo(() => enabled && query ? { query, contentType, sourceApp } : null,
     [enabled, query, contentType, sourceApp, attempt]);
   const [completed, setCompleted] = useState<{

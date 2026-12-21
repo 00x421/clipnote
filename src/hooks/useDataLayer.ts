@@ -78,6 +78,11 @@ export function useDataLayer() {
     fetchHistory(true).catch(e => console.warn('refresh after remote change:', e));
   }, [fetchHistory]);
 
+  useEffect(() => {
+    window.addEventListener('trash-restored', handleRemoteChange);
+    return () => window.removeEventListener('trash-restored', handleRemoteChange);
+  }, [handleRemoteChange]);
+
   const handleLinkMetadataUpdated = useCallback((metadata: SavedLinkMetadata) => {
     dispatch({ type: 'UPDATE_LINK_METADATA', payload: metadata });
   }, [dispatch]);

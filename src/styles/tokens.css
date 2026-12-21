@@ -2,16 +2,16 @@
 
 /* ====== Design System — Clean Slate ====== */
 :root {
-  --accent: #546178;
-  --accent-rgb: 84, 97, 120;
-  --accent-hover: #546178;
-  --accent-light: rgba(84, 97, 120, 0.10);
-  --accent-sub: rgba(84, 97, 120, 0.06);
+  --accent: #486782;
+  --accent-rgb: 72, 103, 130;
+  --accent-hover: #3d5971;
+  --accent-light: rgba(var(--accent-rgb), 0.07);
+  --accent-sub: rgba(var(--accent-rgb), 0.05);
   --bg: #f3f4f6;
   --surface: rgba(255, 255, 255, 0.86);
   --surface-hover: rgba(255, 255, 255, 0.95);
   --surface-active: #e9eaed;
-  --surface-selected: rgba(84, 97, 120, 0.10);
+  --surface-selected: rgba(30, 32, 36, 0.06);
   --text: #111318;
   --text-2: #5f6880;
   --text-3: #99a0b0;
@@ -70,16 +70,16 @@
 
 .dark {
   --on-accent: #101722;
-  --accent: #8899b4;
-  --accent-rgb: 136, 153, 180;
-  --accent-hover: #8899b4;
-  --accent-light: rgba(136, 153, 180, 0.12);
-  --accent-sub: rgba(136, 153, 180, 0.06);
+  --accent: #a3bfd6;
+  --accent-rgb: 163, 191, 214;
+  --accent-hover: #b7cfe2;
+  --accent-light: rgba(var(--accent-rgb), 0.10);
+  --accent-sub: rgba(var(--accent-rgb), 0.05);
   --bg: #101216;
   --surface: rgba(24, 26, 34, 0.90);
   --surface-hover: rgba(36, 38, 50, 0.94);
   --surface-active: #2a2d3a;
-  --surface-selected: rgba(136, 153, 180, 0.12);
+  --surface-selected: rgba(255, 255, 255, 0.10);
   --text: #e2e5eb;
   --text-2: #8a90a4;
   --text-3: #7a8298;

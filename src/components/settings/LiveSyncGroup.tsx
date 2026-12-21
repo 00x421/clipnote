@@ -236,7 +236,7 @@ export function LiveSyncGroup({ open }: { open: boolean }) {
 function StatItem({ label, value, valueColor }: { label: string; value: string; valueColor?: string }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-      <div style={{ fontSize: 13, fontWeight: 500, color: valueColor || 'var(--text)' }}>{value}</div>
+      <div style={{ fontSize: 13, color: valueColor || 'var(--text)' }}>{value}</div>
       <div style={{ fontSize: 10, color: 'var(--text-3)' }}>{label}</div>
     </div>
   );

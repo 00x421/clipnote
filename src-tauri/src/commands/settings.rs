@@ -2,8 +2,16 @@ use crate::AppState;
 use crate::infrastructure::repository::settings_repo::Settings;
 
 #[tauri::command]
-pub fn get_settings(state: tauri::State<AppState>) -> Result<Settings, String> {
-    state.settings_repo.get_settings()
+pub fn get_settings(app: tauri::AppHandle, state: tauri::State<AppState>) -> Result<Settings, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    let mut settings = state.settings_repo.get_settings()?;
+    if !cfg!(debug_assertions) {
+        settings.autostart = app.autolaunch().is_enabled().unwrap_or_else(|err| {
+            log::warn!("Cannot read OS autostart state: {err}");
+            settings.autostart
+        });
+    }
+    Ok(settings)
 }
 
 #[tauri::command]

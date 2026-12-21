@@ -1,3 +1,4 @@
+import { confirmDelete } from '../utils/confirmDelete';
 import { focusSearch } from '../utils/resultAction';
 import { useFilteredHistory } from './useHistoryFetch';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
@@ -12,8 +13,7 @@ interface ClipboardActions {
   copyItem: (id: number) => Promise<void>;
   pasteItemPlain?: (id: number) => Promise<void>;
   pasteItem: (id: number) => Promise<void>;
-  deleteItem: (id: number) => Promise<void>;
-  deleteSelected: (ids: number[]) => Promise<number[]>;
+  deleteSelected: (rows: ClipboardEntry[]) => Promise<number[]>;
   togglePin: (id: number, pinned: boolean) => Promise<void>;
   updateTags: (id: number, tags: string[]) => Promise<void>;
   openItem: (id: number) => Promise<void>;
@@ -25,8 +25,18 @@ interface UseHistoryViewParams {
 }
 
 export function useHistoryView({ actions, windowPinned }: UseHistoryViewParams) {
-  const { state } = useAppState();
+  const { state, dispatch } = useAppState();
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+
+  const position = useMemo(() => ({ id: 0, index: 0 }),
+    [state.searchQuery, state.contentTypeFilter, state.sourceAppFilter]);
+
+  useEffect(() => {
+    const forget = () => setSelectedIds(prev => prev.size > 1 ? new Set() : prev);
+    if (state.activeTab !== 'history' || state.windowMode !== 'normal') forget();
+    window.addEventListener('history-hidden', forget);
+    return () => window.removeEventListener('history-hidden', forget);
+  }, [state.activeTab, state.windowMode]);
 
   // Never let Delete act on a selection hidden by a new search.
   useEffect(() => {
@@ -93,13 +103,8 @@ export function useHistoryView({ actions, windowPinned }: UseHistoryViewParams) 
     const list = filteredHistory;
     const idx = list.findIndex(e => e.id === id);
     if (idx < 0) return false;
-    if (list[idx].is_pinned && !window.confirm('删除这条置顶记录？此操作无法撤销。')) return false;
-    try {
-      await actions.deleteItem(id);
-      updateResults(rows => rows.filter(row => row.id !== id));
-    } catch {
-      return false; // useApi reports the error
-    }
+    if (!confirmDelete([list[idx]]) || !(await actions.deleteSelected([list[idx]])).length) return false;
+    updateResults(rows => rows.filter(row => row.id !== id));
     setSelectedIds(prev => {
       const next = new Set(prev);
       next.delete(id);
@@ -115,16 +120,14 @@ export function useHistoryView({ actions, windowPinned }: UseHistoryViewParams) 
   }, [filteredHistory, actions, updateResults]);
 
   const handleDeleteSelected = useCallback(async () => {
-    const ids = filteredHistory.filter(item => selectedIds.has(item.id)).map(item => item.id);
-    if (ids.length === 0) return;
-    if (ids.length === 1) {
-      await handleDeleteClipboard(ids[0]);
+    const selected = filteredHistory.filter(item => selectedIds.has(item.id));
+    if (!selected.length) return;
+    if (selected.length === 1) {
+      await handleDeleteClipboard(selected[0].id);
       return;
     }
-    const pinned = filteredHistory.filter(item => selectedIds.has(item.id) && item.is_pinned).length;
-    const warning = pinned ? '其中包含 ' + pinned + ' 条置顶记录。' : '';
-    if (!window.confirm('删除选中的 ' + ids.length + ' 条记录？' + warning + '此操作无法撤销。')) return;
-    const removed = new Set(await actions.deleteSelected(ids));
+    if (!confirmDelete(selected)) return;
+    const removed = new Set(await actions.deleteSelected(selected));
     updateResults(rows => rows.filter(row => !removed.has(row.id)));
     setSelectedIds(prev => new Set([...prev].filter(id => !removed.has(id))));
   }, [selectedIds, actions, filteredHistory, handleDeleteClipboard, updateResults]);
@@ -147,11 +150,20 @@ export function useHistoryView({ actions, windowPinned }: UseHistoryViewParams) 
     onSelectAll: useCallback(() => setSelectedIds(new Set(filteredHistory.map(e => e.id))), [filteredHistory]),
     onClearSelection: useCallback(() => setSelectedIds(new Set()), []),
     onFocusSearch: () => focusSearch(searchInputRef.current),
+    onEscapeFilter: () => {
+      if (state.searchQuery) dispatch({ type: 'SET_SEARCH_QUERY', payload: '' });
+      else if (state.contentTypeFilter || state.sourceAppFilter) {
+        dispatch({ type: 'SET_CONTENT_TYPE_FILTER', payload: '' });
+        dispatch({ type: 'SET_SOURCE_APP_FILTER', payload: '' });
+      } else return false;
+      return true;
+    },
     windowPinned,
     enabled: !ctxMenu && state.activeTab === 'history' && state.windowMode === 'normal',
   });
 
   return {
+    position,
     filteredHistory,
     isSearching: browsingFilter ? filtered.loading : isSearching,
     retrySearch: browsingFilter ? filtered.retry : retrySearch,

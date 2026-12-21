@@ -11,6 +11,8 @@ vi.mock('../../AppIcon', () => ({ default: () => null }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ hide: vi.fn() }) }));
 const historyState = {
   activeTab: 'history', windowMode: 'normal', searchQuery: '',
+  snippetGroups: [{ id: 19, name: 'Commands' }],
+  snippets: [{ id: 12, group_id: 19, title: 'Build', content: 'npm run build' }],
   contentTypeFilter: '', sourceAppFilter: '', clipboardHistory: [] as ClipboardEntry[],
 };
 vi.mock('../../../store/AppContext', () => ({ useAppState: () => ({ state: historyState }) }));
@@ -18,7 +20,7 @@ vi.mock('../../../store/AppContext', () => ({ useAppState: () => ({ state: histo
 let root: Root;
 const paste = vi.fn();
 const copy = vi.fn();
-const remove = vi.fn();
+const remove = vi.fn(async (rows: ClipboardEntry[]) => rows.map(row => row.id));
 const collapse = vi.fn();
 const entry = (id: number, pinned = false): ClipboardEntry => ({
   id, content: String(id), preview: String(id), content_type: 'text',
@@ -47,6 +49,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  localStorage.removeItem('clipnote.top.layout');
   vi.useRealTimers();
   vi.restoreAllMocks();
   act(() => root.unmount());
@@ -110,7 +113,7 @@ it.each([['top', 'ArrowRight'], ['right', 'ArrowDown']] as const)(
     expect(confirm).toHaveBeenCalledTimes(1);
     await act(async () => { key('Delete'); });
     confirm.mockRestore();
-    expect(remove).toHaveBeenCalledExactlyOnceWith(2);
+    expect(remove).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ id: 2 })], true);
   },
 );
 
@@ -141,13 +144,13 @@ it('keeps keyboard selection on the same history record and isolates menu and IM
   historyState.windowMode = 'normal';
   historyState.clipboardHistory = [entry(4), entry(5)];
   const unused = vi.fn(async () => {});
-  const batch = vi.fn(async (ids: number[]) => ids.slice(1));
+  const batch = vi.fn(async (rows: ClipboardEntry[]) => rows.slice(1).map(row => row.id));
   let view!: ReturnType<typeof useHistoryView>;
   function History() {
     view = useHistoryView({
       windowPinned: false,
       actions: {
-        pasteItem: paste, copyItem: unused, deleteItem: remove, deleteSelected: batch,
+        pasteItem: paste, copyItem: unused,  deleteSelected: batch,
         togglePin: unused, updateTags: unused, openItem: unused,
       },
     });
@@ -183,13 +186,13 @@ it('hands the pinned shortcut from history to snap without invoking both handler
     useHistoryView({
       windowPinned: false,
       actions: {
-        pasteItem: mainPaste, copyItem: unused, deleteItem: unused, deleteSelected: async ids => ids,
+        pasteItem: mainPaste, copyItem: unused,  deleteSelected: async rows => rows.map(row => row.id),
         togglePin: unused, updateTags: unused, openItem: unused,
       },
     });
     return historyState.windowMode === 'normal' ? null : createElement(SnapPanel, {
       items: historyState.clipboardHistory, collapsed: false, edge: 'top',
-      onPaste: paste, onCopy: unused, onTogglePin: unused, onDelete: unused,
+      onPaste: paste, onCopy: unused, onTogglePin: unused, onDelete: remove,
       onExitSnap: unused, onCollapse: collapse,
     });
   }
@@ -245,7 +248,7 @@ it('uses the first or selected history result and leaves unrelated inputs alone'
     useHistoryView({
       windowPinned: false,
       actions: {
-        pasteItem: paste, pasteItemPlain: plain, copyItem: copy, deleteItem: remove,
+        pasteItem: paste, pasteItemPlain: plain, copyItem: copy,
         deleteSelected: vi.fn(), togglePin: unused, updateTags: unused, openItem: unused,
       },
     });
@@ -270,4 +273,73 @@ it('uses the first or selected history result and leaves unrelated inputs alone'
   } finally {
     historyState.searchQuery = '';
   }
+});
+
+it('restores snap criteria, clears in stages and resets after a successful paste', () => {
+  const memory = { query: '', filter: 'image', selected: null, index: 0, left: 0 };
+  const mount = () => act(() => root.render(createElement(SnapPanel, {
+    items: [entry(1)], edge: 'top', collapsed: false, memory, onPaste: paste, onDelete: remove,
+    onCollapse: collapse, onCopy: copy, onTogglePin: vi.fn(), onExitSnap: vi.fn(),
+  })));
+  mount();
+  expect(memory.filter).toBe('image');
+  key('Escape');
+  expect(memory.filter).toBe('all');
+  expect(collapse).not.toHaveBeenCalled();
+  key('ArrowRight');
+  expect(memory.selected).toBe(1);
+  act(() => { window.dispatchEvent(new Event('snap-pasted')); });
+  expect(memory.selected).toBeNull();
+  expect(memory.index).toBe(0);
+  expect(memory.left).toBe(0);
+});
+
+it.each(['top'] as const)('keeps inline expansion and large preview separate on %s', edge => {
+  render([{ ...entry(12), content_type: 'image', content: 'data:image/png;base64,AA==' }], false, edge);
+  const button = (title: string) => document.querySelector<HTMLButtonElement>('button[title="' + title + '"]');
+  expect(button('预览大图')).not.toBeNull();
+  act(() => button('展开图片')!.click());
+  expect(document.querySelector('.snap-card-image.expanded')).not.toBeNull();
+  expect(button('预览大图')).not.toBeNull();
+  act(() => button('收起图片')!.click());
+  expect(document.querySelector('.snap-card-image.expanded')).toBeNull();
+  expect(paste).not.toHaveBeenCalled();
+});
+
+it('keeps classic as default and remembers the grouped layout only on top', () => {
+  render([entry(1)]);
+  const click = (selector: string) => act(() => document.querySelector<HTMLElement>(selector)!.click());
+  expect(document.querySelector('.group-toolbar')).toBeNull();
+  click('.top-layout-switch button:last-child');
+  expect(document.querySelector('.snap-card')).toBeTruthy();
+  click('[data-group="19"]');
+  expect(document.querySelector('.phrase-tile')?.textContent).toContain('Build');
+  key('Delete');
+  expect(remove).not.toHaveBeenCalled();
+  key(' ');
+  expect(document.querySelector('.phrase-preview')).toBeTruthy();
+  key('Escape');
+  expect(document.querySelector('.phrase-preview')).toBeNull();
+  expect(collapse).not.toHaveBeenCalled();
+  act(() => root.render(null));
+  render([entry(1)]);
+  expect(document.querySelector('.group-toolbar')).toBeTruthy();
+  render([entry(1)], false, 'right');
+  expect(document.querySelector('.top-layout-switch')).toBeNull();
+});
+
+it('keeps type navigation and empty group validation inside the panel', () => {
+  render([entry(1)]);
+  const click = (selector: string) => act(() => document.querySelector<HTMLElement>(selector)!.click());
+  click('.top-layout-switch button:last-child');
+  click('.type-picker > button');
+  key('ArrowRight', document.activeElement!);
+  expect(document.activeElement?.textContent).toBe('文本');
+  key('Escape', document.activeElement!);
+  expect(document.querySelector('.type-picker [role=menu]')).toBeNull();
+  expect(collapse).not.toHaveBeenCalled();
+  click('[title="新建短语分组"]');
+  click('.group-editor button:last-child');
+  expect(document.querySelector('.group-editor [role=status]')?.textContent).toBe('请输入分组名称');
+  expect(document.activeElement?.getAttribute('name')).toBe('name');
 });

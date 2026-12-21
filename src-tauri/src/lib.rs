@@ -158,12 +158,20 @@ pub fn run() {
             commands::clipboard::get_history,
             commands::clipboard::history_counts,
             commands::clipboard::delete_clipboard,
-            commands::clipboard::clear_history,
+            commands::clipboard::list_trash,
+            commands::clipboard::restore_trash,
+            commands::clipboard::purge_trash,
             commands::clipboard::toggle_pin,
             commands::clipboard::search_history,
             commands::clipboard::update_tags,
             commands::clipboard::get_clipboard_detail,
             commands::preview::image_preview,
+            commands::preview::ensure_image_viewer,
+            commands::preview::preview_files,
+            commands::preview::drag_paths,
+            commands::preview::pin_picture,
+            commands::preview::original_image,
+            commands::preview::save_original_image,
             commands::preview::set_webview_idle,
             commands::clipboard::increment_use_count,
             commands::clipboard::cleanup_expired,
@@ -348,7 +356,9 @@ pub fn run() {
             // frontend happening to call cleanup_expired on its first paint.
             services::retention::start_retention_loop(app_handle.clone());
             services::backup_center::start(app_handle.clone());
-
+            // Drag-out copies of inline images live in the shared temp dir; the
+            // previous run's 600 s expiry tasks died with it.
+            commands::preview::sweep_drag_temp(std::time::Duration::ZERO);
             info!("ClipNote started successfully");
             Ok(())
         })

@@ -1,3 +1,5 @@
+import { draggableType } from '../utils/nativeDrag';
+import { useImageViewer } from '../hooks/useImageViewer';
 import { useState, useMemo, useEffect, useCallback, useRef, type RefObject } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
@@ -27,6 +29,7 @@ class AnchorSkipPointerSensor extends PointerSensor {
 }
 
 interface ClipboardListProps {
+  position?: { id: number; index: number };
   items: ClipboardEntry[];
   isSearching: boolean;
   retrySearch?: () => void;
@@ -48,8 +51,16 @@ interface ClipboardListProps {
   onUpdateEntry?: (entry: ClipboardEntry) => void;
 }
 
-export default function ClipboardList({ items, isSearching, retrySearch, hasActiveFilter, selectedIds, focusedIndex, virtuosoRef, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onOpen, onPastePlain, onDoubleClick, endReached, maskOptions, onUpdateEntry }: ClipboardListProps) {
+export default function ClipboardList({ position: savedPosition, items, isSearching, retrySearch, hasActiveFilter, selectedIds, focusedIndex, virtuosoRef, onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onOpen, onPastePlain, onDoubleClick, endReached, maskOptions, onUpdateEntry }: ClipboardListProps) {
+  const localPosition = useRef({ id: 0, index: 0 });
+  const position = savedPosition ?? localPosition.current;
   const [revealedIds, setRevealedIds] = useState<Set<number>>(new Set());
+  useEffect(() => {
+    const mask = () => setRevealedIds(new Set());
+    window.addEventListener('history-hidden', mask);
+    return () => window.removeEventListener('history-hidden', mask);
+  }, []);
+
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [expandedDetail, setExpandedDetail] = useState<ClipboardEntry | null>(null);
   const [imageDims, setImageDims] = useState<{ w: number; h: number } | null>(null);
@@ -111,6 +122,7 @@ export default function ClipboardList({ items, isSearching, retrySearch, hasActi
     });
   }, []);
 
+  const previewImage = useImageViewer(items, selectedIds.size === 1 ? [...selectedIds][0] : null);
   const toggleExpand = useCallback((id: number) => {
     setExpandedId(prev => prev === id ? null : id);
   }, []);
@@ -130,6 +142,34 @@ export default function ClipboardList({ items, isSearching, retrySearch, hasActi
   }, [onUpdateEntry]);
 
   const listItems = useMemo(() => groupEntries(items, customSortOrder), [items, customSortOrder]);
+  const [arrivals, setArrivals] = useState(0);
+  const previous = useRef({ position, items });
+  useEffect(() => {
+    const old = previous.current;
+    previous.current = { position, items };
+    if (old.position !== position) {
+      setArrivals(0);
+      virtuosoRef?.current?.scrollToIndex(0);
+      return;
+    }
+    // Anchor on the first item at or below the visible top; a range can start
+    // on a group header.
+    const anchor = listItems.slice(position.index).find(row => row.type === 'item');
+    if (!anchor || !old.items.length || !items.length || isSearching) return;
+    const previousFirst = old.items.find(row => !row.is_pinned);
+    const added = previousFirst ? items.filter(row => !row.is_pinned).findIndex(row => row.id === previousFirst.id) : 0;
+    if (added <= 0) return;
+    const index = listItems.findIndex(row => row.type === 'item' && row.data.id === anchor.data.id);
+    if (index >= 0) {
+      virtuosoRef?.current?.scrollToIndex({ index, align: 'start' });
+      setArrivals(n => n + added);
+    }
+  }, [items, listItems, position, isSearching, virtuosoRef]);
+  const initialIndex = (() => {
+    const found = position.id ? listItems.findIndex(row => row.type === 'item' && row.data.id === position.id) : -1;
+    return found >= 0 ? found : Math.min(position.index, Math.max(0, listItems.length - 1));
+  })();
+
 
   const sortableIds = useMemo(
     () => listItems.filter(li => li.type === 'item').map(li => li.data.id),
@@ -174,6 +214,15 @@ export default function ClipboardList({ items, isSearching, retrySearch, hasActi
 
   const showActions = selectedIds.size <= 1;
 
+  const dragState = useRef({ items, selectedIds, revealedIds });
+  dragState.current = { items, selectedIds, revealedIds };
+  const dragIds = useCallback((id: number) => {
+    const current = dragState.current;
+    if (!current.selectedIds.has(id)) return [id];
+    return current.items.filter(row => current.selectedIds.has(row.id) && draggableType(row.content_type)
+      && (!(row.is_sensitive || isSensitiveEntry(row.tags)) || current.revealedIds.has(row.id))).map(row => row.id);
+  }, []);
+
   // Stable itemContent: an inline arrow here would be a new reference on every
   // render, forcing Virtuoso to re-invoke it for every visible row and
   // defeating memo on SortableClipItem. Row-scoped callbacks now take the
@@ -188,6 +237,7 @@ export default function ClipboardList({ items, isSearching, retrySearch, hasActi
       <SortableClipItem
         key={entry.id}
         entry={entry}
+        dragIds={dragIds}
         isExpanded={expandedId === entry.id}
         isSelected={selectedIds.has(entry.id)}
         isFocused={focusedItemId === entry.id}
@@ -201,6 +251,7 @@ export default function ClipboardList({ items, isSearching, retrySearch, hasActi
         onSelect={onSelect}
         onContextMenu={onContextMenu}
         onUpdateTags={onUpdateTags}
+        onPreviewImage={previewImage}
         onCopy={onCopy}
         onTogglePin={onTogglePin}
         onDelete={onDelete}
@@ -220,7 +271,7 @@ export default function ClipboardList({ items, isSearching, retrySearch, hasActi
     formatted, imageDims, maskOptions,
     onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onOpen,
     onPastePlain, onDoubleClick,
-    toggleExpand, toggleReveal, handleImageLoad, toggleFormat, prefetchDetail, handleUpdateEntry,
+    previewImage, toggleExpand, toggleReveal, handleImageLoad, toggleFormat, prefetchDetail, handleUpdateEntry,
   ]);
 
   if (isSearching) return <div className="empty-state" role="status">正在搜索…</div>;
@@ -248,7 +299,18 @@ export default function ClipboardList({ items, isSearching, retrySearch, hasActi
       onDragEnd={handleDragEnd}
     >
       <SortableContext items={sortableIds} strategy={verticalListSortingStrategy}>
+        {arrivals > 0 && <button className="new-arrivals win-btn" onClick={() => {
+          setArrivals(0);
+          virtuosoRef?.current?.scrollToIndex(0);
+        }}>↑ {arrivals} 条新记录</button>}
         <Virtuoso
+          initialTopMostItemIndex={initialIndex}
+          rangeChanged={({ startIndex }) => {
+            position.index = startIndex;
+            const anchor = listItems.slice(startIndex).find(row => row.type === 'item');
+            position.id = anchor ? anchor.data.id : 0;
+            if (!startIndex) setArrivals(0);
+          }}
           ref={virtuosoRef}
           data={listItems}
           computeItemKey={rowKey}

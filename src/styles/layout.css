@@ -83,7 +83,7 @@
 }
 .tb-btn:hover { background: var(--surface-hover); }
 .tb-btn.close:hover { background: var(--red); color: #fff; }
-.tb-btn.active { color: var(--accent); background: rgba(var(--accent-rgb), 0.1); }
+.tb-btn.active { color: var(--text); }
 .tb-btn svg { width: 10px; height: 10px; }
 
 /* ====== Main Layout ====== */
@@ -125,6 +125,7 @@
 }
 
 .sb-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -137,13 +138,13 @@
 }
 .sb-item:hover { background: var(--surface-hover); transform: translateY(-1px); }
 .sb-item:active { transform: translateY(0); }
-.sb-item.active { background: var(--accent-light); box-shadow: inset 3px 0 var(--accent); font-weight: 600; }
-.sb-item.active .lbl { color: var(--accent); }
+.sb-item.active { background: var(--surface-selected); font-weight: 400; }
+.sb-item.active .lbl { color: var(--text); }
 .sb-item svg { width: 16px; height: 16px; color: var(--text-2); flex-shrink: 0; }
-.sb-item.active svg { color: var(--accent); }
+.sb-item.active svg { color: var(--text-2); }
 .sb-item .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-item .cnt { font-size: 11px; color: var(--text-3); min-width: 18px; text-align: right; flex-shrink: 0; transition: color 0.18s var(--ease-out, ease), transform 0.18s var(--ease-out, ease); }
-.sb-item.active .cnt { color: var(--accent); font-weight: 400; }
+.sb-item.active .cnt { color: var(--text-2); font-weight: 400; }
 
 .sb-item .app-dot {
   width: 14px;

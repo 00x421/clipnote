@@ -30,6 +30,16 @@ const IDENTITY_SCHEMA_SQL: &str = r#"
         created_at INTEGER
     );
 
+    -- Local only. No FTS or sync triggers on archived rows.
+    CREATE TABLE IF NOT EXISTS clipboard_trash (
+        id INTEGER PRIMARY KEY, deleted_at INTEGER NOT NULL,
+        content TEXT NOT NULL, content_type TEXT NOT NULL, source_app TEXT,
+        timestamp INTEGER NOT NULL, preview TEXT NOT NULL, content_hash INTEGER NOT NULL,
+        tags TEXT NOT NULL, is_pinned INTEGER NOT NULL, use_count INTEGER NOT NULL,
+        rich_content TEXT, html_content TEXT, link_title TEXT, favicon_url TEXT, created_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_trash_time ON clipboard_trash(deleted_at, id);
+
     CREATE TABLE IF NOT EXISTS snippet_groups (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,

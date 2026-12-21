@@ -19,6 +19,7 @@ export function GeneralGroup({ settings, onUpdateSetting, onEnterSnap }: General
           <span className="setting-row-icon"><Power size={14} /></span>
           <div>
             <div className="setting-label">开机自启</div>
+            <div className="setting-sublabel">{import.meta.env.DEV ? '开发版仅保存偏好，正式版启动时应用' : '登录 Windows 后在系统托盘运行'}</div>
           </div>
         </div>
         <button className={`toggle-switch ${settings.autostart ? 'on' : 'off'}`}

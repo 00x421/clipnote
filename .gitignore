@@ -32,6 +32,8 @@ docs/plans/
 
 # CodeGraph index (local analysis cache)
 .codegraph/
+# Local IDE run configurations (machine-specific)
+.winc/
 
 # Rust
 src-tauri/target/

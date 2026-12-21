@@ -1,5 +1,4 @@
 import { useLayoutEffect, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
-import type { ClipboardEntry } from '../../types';
 
 const CARD_WIDTH = 220;
 const GAP = 8;
@@ -12,18 +11,21 @@ export function centerCard(el: HTMLDivElement, index: number, pinned: number) {
   el.scrollLeft = 12 + index * STEP + extra + (CARD_WIDTH - el.clientWidth) / 2;
 }
 
-interface Props {
+interface Props<T> {
+  memory?: { left: number };
   listRef: RefObject<HTMLDivElement | null>;
-  items: ClipboardEntry[];
+  items: T[];
   pinned: number;
-  renderCard: (item: ClipboardEntry) => ReactNode;
+  renderCard: (item: T) => ReactNode;
 }
 
-export function HorizontalStrip({ listRef, items, pinned, renderCard }: Props) {
+export function HorizontalStrip<T>({ memory, listRef, items, pinned, renderCard }: Props<T>) {
   const [range, setRange] = useState({ first: 0, count: 12 });
   useLayoutEffect(() => {
     const el = listRef.current!;
+    if (memory) el.scrollLeft = memory.left;
     function measure() {
+      if (memory && el.clientWidth) memory.left = el.scrollLeft;
       const first = Math.max(0, Math.floor(el.scrollLeft / STEP) - BUFFER);
       const count = Math.ceil(el.clientWidth / STEP) + BUFFER * 2 + 1;
       setRange(prev => prev.first === first && prev.count === count ? prev : { first, count });
@@ -44,7 +46,7 @@ export function HorizontalStrip({ listRef, items, pinned, renderCard }: Props) {
       el.removeEventListener('scroll', measure);
       el.removeEventListener('wheel', wheel);
     };
-  }, [listRef]);
+  }, [listRef, memory]);
 
   const first = Math.min(range.first, Math.max(0, items.length - range.count));
   const end = Math.min(items.length, first + range.count);

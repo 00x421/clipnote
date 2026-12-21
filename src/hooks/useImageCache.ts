@@ -46,7 +46,7 @@ export function usePreviewLifecycle(mode: string) {
       }, 15000);
     }
     update();
-    const subscriptions = [listen('main-hidden', update), listen('show-main-window', update)];
+    const subscriptions = [listen('main-hidden', () => { window.dispatchEvent(new Event('history-hidden')); update(); }), listen('show-main-window', update)];
     document.addEventListener('visibilitychange', update);
     return () => {
       ++generation;

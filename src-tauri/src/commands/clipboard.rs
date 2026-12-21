@@ -25,13 +25,23 @@ pub fn get_history(
 }
 
 #[tauri::command]
-pub fn delete_clipboard(state: tauri::State<AppState>, id: i64) -> Result<(), String> {
-    state.clipboard_repo.delete_clipboard(id)
+pub async fn delete_clipboard(state: tauri::State<'_, AppState>, ids: Vec<i64>, confirmed: Vec<i64>, pinned_ids: Vec<i64>) -> Result<Vec<i64>, String> {
+    state.clipboard_repo.trash_entries(&ids, &confirmed, &pinned_ids)
 }
 
 #[tauri::command]
-pub fn clear_history(state: tauri::State<AppState>) -> Result<(), String> {
-    state.clipboard_repo.clear_history()
+pub async fn list_trash(state: tauri::State<'_, AppState>) -> Result<Vec<crate::infrastructure::repository::clipboard_repo::trash::TrashItem>, String> {
+    state.clipboard_repo.list_trash()
+}
+
+#[tauri::command]
+pub async fn restore_trash(state: tauri::State<'_, AppState>, ids: Vec<i64>) -> Result<usize, String> {
+    state.clipboard_repo.restore_trash(&ids)
+}
+
+#[tauri::command]
+pub async fn purge_trash(state: tauri::State<'_, AppState>, ids: Vec<i64>) -> Result<(), String> {
+    state.clipboard_repo.purge_trash(&ids)
 }
 
 #[tauri::command]

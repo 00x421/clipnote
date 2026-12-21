@@ -273,7 +273,7 @@ export function ExcludedAppsRow({ value, onUpdateSetting }: Props) {
                   </span>
                 )}
                 <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-                  <span style={{ fontSize: 12, fontWeight: 500, lineHeight: 1.3 }}>{app.exe_name}</span>
+                  <span style={{ fontSize: 12, lineHeight: 1.3 }}>{app.exe_name}</span>
                   {app.exe_path && (
                     <span style={{
                       color: 'var(--text-3)', fontSize: 10, marginTop: 2,

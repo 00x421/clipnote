@@ -16,6 +16,7 @@ interface UseKeyboardNavigationOptions {
   onSelectAll?: () => void;
   onClearSelection?: () => void;
   onFocusSearch: () => void;
+  onEscapeFilter?: () => boolean;
   windowPinned: boolean;
   enabled: boolean;
   selectedIds?: Set<number>;
@@ -34,6 +35,7 @@ export function useKeyboardNavigation({
   onSelectAll,
   onClearSelection,
   onFocusSearch,
+  onEscapeFilter,
   windowPinned,
   enabled,
   selectedIds,
@@ -44,13 +46,13 @@ export function useKeyboardNavigation({
     : -1, [items, selectedIds]);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const itemsRef = useRef(items);
-  const callbacksRef = useRef({ onSelect, onCopy, onPaste, onPastePlain, onDelete, onDeleteSelected, onSelectAll, onClearSelection, onFocusSearch, windowPinned });
+  const callbacksRef = useRef({ onSelect, onCopy, onPaste, onPastePlain, onDelete, onDeleteSelected, onSelectAll, onClearSelection, onFocusSearch, onEscapeFilter, windowPinned });
   const enabledRef = useRef(enabled);
   const selectedIdsRef = useRef(selectedIds);
   const focusedIndexRef = useRef(focusedIndex);
 
   itemsRef.current = items;
-  callbacksRef.current = { onSelect, onCopy, onPaste, onPastePlain, onDelete, onDeleteSelected, onSelectAll, onClearSelection, onFocusSearch, windowPinned };
+  callbacksRef.current = { onSelect, onCopy, onPaste, onPastePlain, onDelete, onDeleteSelected, onSelectAll, onClearSelection, onFocusSearch, onEscapeFilter, windowPinned };
   enabledRef.current = enabled;
   selectedIdsRef.current = selectedIds;
   focusedIndexRef.current = focusedIndex;
@@ -111,7 +113,7 @@ export function useKeyboardNavigation({
         return;
       }
       const searching = inSearch && !!(target as HTMLInputElement).value.trim();
-      if (tag === 'TEXTAREA' || (tag === 'INPUT' && (!searching ||
+      if (tag === 'TEXTAREA' || (tag === 'INPUT' && !(inSearch && e.key === 'Escape') && (!searching ||
         !['ArrowUp', 'ArrowDown', 'Enter'].includes(e.key)))) return;
       if (searching && e.key !== 'Enter' && (e.altKey || e.shiftKey || e.ctrlKey || e.metaKey)) return;
 
@@ -185,6 +187,7 @@ export function useKeyboardNavigation({
         }
         case 'Escape': {
           e.preventDefault();
+          if (cb.onEscapeFilter?.()) return;
           const sIds = selectedIdsRef.current;
           if (sIds && sIds.size > 0) {
             cb.onClearSelection?.();

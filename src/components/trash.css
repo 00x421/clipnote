@@ -1,0 +1,47 @@
+.delete-undo {
+  position: absolute;
+  z-index: 100;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 14px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-sm);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.delete-undo button, .trash-controls button { color: var(--accent); cursor: pointer; }
+.delete-undo button:hover, .trash-controls button:enabled:hover { text-decoration: underline; }
+.trash-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: 14px;
+  color: var(--text);
+  font-size: 13px;
+}
+.trash-panel header, .trash-controls, .trash-row, .trash-controls label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.trash-panel h2 { font-size: 16px; font-weight: 600; margin-right: auto; }
+.trash-panel p, .trash-detail small, .trash-empty { font-size: 12px; color: var(--text-2); }
+.trash-empty { margin: auto; }
+.trash-controls { padding: 12px 6px; flex-wrap: wrap; }
+.trash-controls label { margin-right: auto; }
+.trash-panel button:disabled { opacity: .5; cursor: default; }
+.trash-controls button:last-child, .trash-row button:last-child:hover { color: var(--danger-text); }
+.trash-row { padding: 12px 6px; border-top: 1px solid var(--border); }
+.trash-detail { min-width: 0; flex: 1; }
+.trash-detail > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trash-detail small { margin-bottom: 4px; }
+.trash-detail svg { display: inline; }
+.trash-row img { height: 36px; object-fit: contain; border-radius: 4px; }
