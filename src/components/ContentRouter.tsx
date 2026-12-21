@@ -1,3 +1,5 @@
+import { getTypeLabel } from './clipboard/helpers';
+import { TrashPanel } from './TrashPanel';
 import { resultHint } from '../utils/resultAction';
 import { lazy, Suspense, useCallback } from 'react';
 import { Search, Trash2, X } from 'lucide-react';
@@ -14,6 +16,9 @@ const TagManager = lazy(() => import('./TagManager'));
 const SettingsPanel = lazy(() => import('./SettingsPanel'));
 
 interface HistoryTabProps {
+  position: { id: number; index: number };
+  typeFilter: string;
+  sourceFilter: string;
   filteredHistory: ClipboardEntry[];
   isSearching: boolean;
   retrySearch?: () => void;
@@ -94,12 +99,6 @@ export default function ContentRouter({
             className="history-search-input"
             title={resultHint}
             placeholder="搜索剪贴板 · 空格分词"
-            onKeyDown={e => {
-              if (e.key === 'Escape' && !e.nativeEvent.isComposing && historyProps.searchQuery) {
-                e.stopPropagation();
-                historyProps.onSearchChange('');
-              }
-            }}
             value={historyProps.searchQuery}
             onChange={e => historyProps.onSearchChange(e.target.value)}
           />
@@ -115,6 +114,20 @@ export default function ContentRouter({
           {historyProps.selectedCount > 1 && <span className="del-count">{historyProps.selectedCount}</span>}
         </button>
       </div>}
+      {activeTab === 'history' && (historyProps.typeFilter || historyProps.sourceFilter) &&
+        <div className="active-criteria">
+          {historyProps.typeFilter && <button onClick={() => dispatch({ type: 'SET_CONTENT_TYPE_FILTER', payload: '' })}>
+            {historyProps.typeFilter === 'pinned' ? '置顶' : getTypeLabel(historyProps.typeFilter)} <X size={11} />
+          </button>}
+          {historyProps.sourceFilter && <button onClick={() => dispatch({ type: 'SET_SOURCE_APP_FILTER', payload: '' })}>
+            {historyProps.sourceFilter} <X size={11} />
+          </button>}
+          <button onClick={() => {
+            dispatch({ type: 'SET_CONTENT_TYPE_FILTER', payload: '' });
+            dispatch({ type: 'SET_SOURCE_APP_FILTER', payload: '' });
+            historyProps.onSearchChange('');
+          }}>清除全部</button>
+        </div>}
       <div className="tab-content" key={activeTab}>
         <Suspense fallback={<div className="empty-state" role="status">正在加载…</div>}>
           {renderTab()}
@@ -128,6 +141,7 @@ export default function ContentRouter({
       case 'history':
         return (
           <ClipboardList
+            position={historyProps.position}
             items={historyProps.filteredHistory}
             isSearching={historyProps.isSearching}
             retrySearch={historyProps.retrySearch}
@@ -200,6 +214,8 @@ export default function ContentRouter({
         );
       case 'tags':
         return <TagManager entries={clipboardHistory} onCopy={() => showToast('已复制到剪贴板')} onError={showError} onToast={showToast} />;
+      case 'trash':
+        return <TrashPanel />;
       case 'settings':
         return <SettingsPanel settings={settings} onUpdateSetting={onUpdateSetting} onEnterSnap={onEnterSnap} />;
       default:

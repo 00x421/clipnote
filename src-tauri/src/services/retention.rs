@@ -25,6 +25,9 @@ pub fn start_retention_loop(app: AppHandle) {
         // by a restore that never finished) are cleaned without waiting 30 min.
         {
             let state = app.state::<AppState>();
+            if let Err(e) = state.clipboard_repo.purge_trash(&[]) {
+                warn!("Trash expiry failed: {e}");
+            }
             match state.clipboard_repo.sweep_orphan_attachments() {
                 Ok(0) => {}
                 Ok(removed) => info!("Removed {} orphaned attachment files", removed),
@@ -41,6 +44,9 @@ pub fn start_retention_loop(app: AppHandle) {
 
 fn run_once(app: &AppHandle) {
     let state = app.state::<AppState>();
+    if let Err(e) = state.clipboard_repo.purge_trash(&[]) {
+        warn!("Trash expiry failed: {e}");
+    }
 
     // ── Capacity ──
     let max_history = setting(&state, "max_history")

@@ -5,6 +5,9 @@ const CMD_LABELS: Record<string, string> = {
   get_history: '加载历史',
   history_counts: '统计历史',
   get_clipboard_detail: '获取详情',
+  list_trash: '读取回收站',
+  restore_trash: '恢复记录',
+  purge_trash: '永久删除',
   delete_clipboard: '删除',
   toggle_pin: '置顶',
   search_history: '搜索',
@@ -91,8 +94,8 @@ export async function getHistory(limit = 100, offset = 0, contentType?: string, 
 }
 
 // Optional optimizations. A missing preview falls back to the asset protocol.
-export function imagePreview(id: number, expanded: boolean): Promise<ArrayBuffer> {
-  return invoke<ArrayBuffer>('image_preview', { id, expanded });
+export function imagePreview(id: number, expanded: boolean, trash = false): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>('image_preview', { id, expanded, trash });
 }
 
 export function setWebviewIdle(idle: boolean): Promise<void> {
@@ -103,9 +106,25 @@ export async function getClipboardDetail(id: number): Promise<ClipboardEntry> {
   return safeInvoke('get_clipboard_detail', { id });
 }
 
-export async function deleteClipboard(id: number): Promise<void> {
-  return safeInvoke('delete_clipboard', { id });
+export interface TrashItem {
+  id: number;
+  deleted_at: number;
+  content_type: string;
+  preview: string;
+  source_app: string;
+  is_pinned: boolean;
 }
+
+export const deleteClipboard = (ids: number[], confirmed: number[], pinnedIds: number[]) =>
+  safeInvoke<number[]>('delete_clipboard', { ids, confirmed, pinnedIds });
+export const listTrash = () => safeInvoke<TrashItem[]>('list_trash', {});
+export const purgeTrash = (ids: number[]) => safeInvoke<void>('purge_trash', { ids });
+export async function restoreTrash(ids: number[]) {
+  const count = await safeInvoke<number>('restore_trash', { ids });
+  if (count) window.dispatchEvent(new Event('trash-restored'));
+  return count;
+}
+
 
 export async function togglePin(id: number, pinned: boolean): Promise<void> {
   return safeInvoke('toggle_pin', { id, pinned });
@@ -569,3 +588,12 @@ export async function getAppIconPaths(items: IconRequest[]): Promise<Array<strin
 export async function startedMinimized(): Promise<boolean> {
   return safeInvoke('started_minimized');
 }
+
+export const ensureImageViewer = () => invoke<boolean>('ensure_image_viewer');
+export const originalImage = (id: number) => invoke<string>('original_image', { id });
+export const saveOriginalImage = (id: number) => invoke<boolean>('save_original_image', { id });
+
+export type FileInfo = { path: string; size: number | null; modified: number | null; folder: boolean };
+export const previewFiles = (paths: string[]) => safeInvoke<FileInfo[]>('preview_files', { paths });
+export const dragPaths = (ids: number[]) => safeInvoke<string[]>('drag_paths', { ids });
+export const pinPicture = (id: number) => safeInvoke<void>('pin_picture', { id });

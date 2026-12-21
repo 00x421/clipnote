@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
-import { ClipboardCopy, Pin, Trash2 } from 'lucide-react';
+import { ClipboardCopy, Pin, Trash2, PanelsTopLeft } from 'lucide-react';
 
 interface ContextMenuProps {
   x: number;
@@ -7,6 +7,7 @@ interface ContextMenuProps {
   selectedCount: number;
   isPinned: boolean;
   onCopy: () => void;
+  onDesktopPin?: () => void;
   onTogglePin: () => void;
   onDelete: () => void;
   onClose: () => void;
@@ -14,7 +15,7 @@ interface ContextMenuProps {
 
 export default function ContextMenu({
   x, y, selectedCount, isPinned,
-  onCopy, onTogglePin, onDelete, onClose,
+  onCopy, onDesktopPin, onTogglePin, onDelete, onClose,
 }: ContextMenuProps) {
   const menu = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -58,6 +59,9 @@ export default function ContextMenu({
           <button type="button" className="ctx-item" role="menuitem" onClick={onCopy}>
             <ClipboardCopy size={14} className="ctx-icon" /> <span>复制</span>
           </button>
+          {onDesktopPin && <button type="button" className="ctx-item" role="menuitem" onClick={onDesktopPin}>
+            <PanelsTopLeft size={14} className="ctx-icon" /> 贴到桌面 <span className="ck">Ctrl+T</span>
+          </button>}
           <div className="ctx-div" />
           <button type="button" className="ctx-item" role="menuitem" onClick={onTogglePin}>
             <Pin size={14} className="ctx-icon" /> <span>{isPinned ? '取消置顶' : '置顶'}</span>

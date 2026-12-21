@@ -427,7 +427,11 @@ pub fn snap_collapse(app: tauri::AppHandle, edge: String) -> Result<(), String> 
         set_window_alpha(HWND(hwnd.0), 255);
     }
 
-    window.hide().map_err(|e| e.to_string())
+    // Hiding after a paste or collapse must reach the listener that clears a
+    // revealed sensitive preview, exactly like closing to the tray does.
+    window.hide().map_err(|e| e.to_string())?;
+    let _ = window.emit("main-hidden", ());
+    Ok(())
 }
 
 /// Puts the snapshot back when a restore does not reach the point where the

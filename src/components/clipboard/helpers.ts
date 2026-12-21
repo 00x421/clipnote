@@ -30,6 +30,8 @@ export function getTypeLabel(type: string): string {
     case 'color': return '颜色';
     case 'email': return '邮箱';
     case 'phone': return '电话';
+    case 'audio': return '音频';
+    case 'video': return '视频';
     case 'file': return '文件';
     case 'files': return '多文件';
     default: return '文本';

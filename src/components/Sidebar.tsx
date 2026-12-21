@@ -1,4 +1,4 @@
-import { ClipboardList, Pin, AlignLeft, Link2, ImageIcon, Film, Music, Palette, Code2, File, Files, MoreHorizontal, MessageSquare, Folder, Tag, Settings, Mail, Phone, ChevronDown } from 'lucide-react';
+import { ClipboardList, Pin, AlignLeft, Link2, ImageIcon, Film, Music, Palette, Code2, File, Files, MoreHorizontal, MessageSquare, Folder, Tag, Trash2, Settings, Mail, Phone, ChevronDown } from 'lucide-react';
 import { useAppState } from '../store/AppContext';
 import type { TabType } from '../types';
 import { useState, useEffect } from 'react';
@@ -73,6 +73,15 @@ export default function Sidebar({ collapsed }: SidebarProps) {
   const [moreTypes, setMoreTypes] = useState(false);
 
   const clearAppFilter = () => dispatch({ type: 'SET_SOURCE_APP_FILTER', payload: '' });
+  const openHistory = () => {
+    if (state.activeTab === 'history') {
+      onContentTypeChange('');
+      clearAppFilter();
+      dispatch({ type: 'SET_SEARCH_QUERY', payload: '' });
+    }
+    dispatch({ type: 'SET_TAB', payload: 'history' });
+  };
+
 
   return (
     <div inert={collapsed} className={`sidebar${collapsed ? ' collapsed' : ''}`}>
@@ -82,11 +91,11 @@ export default function Sidebar({ collapsed }: SidebarProps) {
           tabIndex={0}
           aria-pressed={state.activeTab === 'history' && contentTypeFilter === '' && state.sourceAppFilter === ''}
           className={`sb-item ${state.activeTab === 'history' && contentTypeFilter === '' && state.sourceAppFilter === '' ? 'active' : ''}`}
-          onClick={() => { dispatch({ type: 'SET_TAB', payload: 'history' }); onContentTypeChange(''); clearAppFilter(); }}
-          onKeyDown={e => handleKeyDown(e, () => { dispatch({ type: 'SET_TAB', payload: 'history' }); onContentTypeChange(''); clearAppFilter(); })}
+          onClick={openHistory}
+          onKeyDown={e => handleKeyDown(e, openHistory)}
         >
           <ClipboardList size={16} />
-          <span className="lbl">全部</span>
+          <span className="lbl">{state.activeTab === 'history' ? '全部' : '返回历史'}</span>
           <span className="cnt">{counts?.total ?? '…'}</span>
         </div>
         <div
@@ -195,6 +204,10 @@ export default function Sidebar({ collapsed }: SidebarProps) {
       </div>
 
       <div style={{ padding: '4px 0', borderTop: '1px solid var(--border)' }}>
+        <div role="button" tabIndex={0} aria-pressed={state.activeTab === 'trash'} className={`sb-item ${state.activeTab === 'trash' ? 'active' : ''}`} onClick={() => dispatch({ type: 'SET_TAB', payload: 'trash' })} onKeyDown={e => handleKeyDown(e, () => dispatch({ type: 'SET_TAB', payload: 'trash' }))}>
+          <Trash2 size={16} />
+          <span className="lbl">回收站</span>
+        </div>
         <div role="button" tabIndex={0} aria-pressed={state.activeTab === 'settings'} className={`sb-item ${state.activeTab === 'settings' ? 'active' : ''}`} onClick={() => dispatch({ type: 'SET_TAB', payload: 'settings' })} onKeyDown={e => handleKeyDown(e, () => dispatch({ type: 'SET_TAB', payload: 'settings' }))}>
           <Settings size={16} />
           <span className="lbl">设置</span>

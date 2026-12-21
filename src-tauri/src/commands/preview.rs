@@ -24,21 +24,21 @@ fn preview_path(content: &str, data_dir: &Path) -> Option<PathBuf> {
 // The caller supplies only a record id. Resolve the path from the local DB and
 // enforce the same filesystem scope as the WebView asset protocol.
 #[tauri::command]
-pub async fn image_preview(app: tauri::AppHandle, id: i64, expanded: bool) -> tauri::ipc::Response {
+pub async fn image_preview(app: tauri::AppHandle, id: i64, expanded: bool, trash: Option<bool>) -> tauri::ipc::Response {
     let permit = DECODER
         .acquire()
         .await
         .expect("preview semaphore is never closed");
     let result = tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
-        let (content, kind) = app
-            .state::<crate::AppState>()
-            .clipboard_repo
-            .get_entry_content_and_type(id)
-            .ok()??;
-        if kind != "image" {
-            return None;
-        }
+        let state = app.state::<crate::AppState>();
+        let content = if trash.unwrap_or(false) {
+            state.clipboard_repo.trash_image(id)?
+        } else {
+            let (content, kind) = state.clipboard_repo.get_entry_content_and_type(id).ok()??;
+            if kind != "image" { return None; }
+            content
+        };
         let path = preview_path(&content, &crate::global_state::get_current_data_dir())?;
         if !path.is_absolute() || !app.asset_protocol_scope().is_allowed(&path) {
             return None;
@@ -217,4 +217,162 @@ mod tests {
             (1, 3)
         );
     }
+}
+
+
+/// Return true when the existing viewer can receive a request immediately.
+#[tauri::command]
+pub async fn ensure_image_viewer(app: tauri::AppHandle) -> Result<bool, String> {
+    if app.get_webview_window("image-viewer").is_some() {
+        return Ok(true);
+    }
+    let builder = tauri::WebviewWindowBuilder::new(
+        &app, "image-viewer", tauri::WebviewUrl::App("index.html".into()),
+    ).title("图片预览").visible(false).focused(false)
+        .decorations(false).resizable(true).min_inner_size(280., 200.)
+        .disable_drag_drop_handler();
+    #[cfg(windows)]
+    let builder = builder.owner(&app.get_webview_window("main").ok_or("主窗口不可用")?)
+        .map_err(|e| e.to_string())?;
+    builder.build().map_err(|e| e.to_string())?;
+    Ok(false)
+}
+
+#[tauri::command]
+pub fn original_image(app: tauri::AppHandle, id: i64) -> Result<String, String> {
+    let (content, kind) = app.state::<crate::AppState>().clipboard_repo
+        .get_entry_content_and_type(id)?.ok_or("图片已删除")?;
+    if kind != "image" { return Err("不是图片".into()); }
+    if content.starts_with("data:image/") { return Ok(content); }
+    let path = preview_path(&content, &crate::global_state::get_current_data_dir())
+        .filter(|p| p.is_file())
+        .ok_or("找不到原图")?;
+    if app.asset_protocol_scope().is_allowed(&path) {
+        return Ok(path.to_string_lossy().into_owned());
+    }
+    // A copied image *file* is recorded with its absolute path, which lies
+    // outside the asset scope. Hand this record's own bytes over inline instead
+    // of refusing to preview, pin, save or drag it.
+    let bytes = std::fs::read(&path).map_err(|e| format!("找不到原图: {}", e))?;
+    let format = image::guess_format(&bytes).map_err(|e| e.to_string())?;
+    use base64::Engine;
+    Ok(format!(
+        "data:{};base64,{}",
+        format.to_mime_type(),
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
+#[tauri::command]
+pub async fn save_original_image(window: tauri::WebviewWindow, id: i64) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let src = original_image(window.app_handle().clone(), id)?;
+    let bytes = image_bytes(&src)?;
+    let format = image::guess_format(&bytes).map_err(|e| e.to_string())?;
+    let ext = format.extensions_str().first().ok_or("不支持的图片格式")?;
+    let Some(dest) = window.dialog().file().set_parent(&window)
+        .set_title("图片另存为").set_file_name(format!("ClipNote-{id}.{ext}"))
+        .add_filter("图片", &[*ext]).blocking_save_file() else { return Ok(false) };
+    std::fs::write(dest.into_path().map_err(|e| e.to_string())?, bytes)
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[derive(serde::Serialize)]
+pub struct FileInfo {
+    path: String,
+    size: Option<u64>,
+    modified: Option<u64>,
+    folder: bool,
+}
+
+#[tauri::command]
+pub async fn preview_files(paths: Vec<String>) -> Vec<FileInfo> {
+    paths.into_iter().map(|path| {
+        let meta = std::fs::metadata(&path).ok();
+        FileInfo {
+            path,
+            size: meta.as_ref().map(|m| m.len()),
+            modified: meta.as_ref().and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d|d.as_secs()),
+            folder: meta.is_some_and(|m|m.is_dir()),
+        }
+    }).collect()
+}
+
+pub(super) fn image_bytes(src: &str) -> Result<Vec<u8>,String> {
+    use base64::Engine;
+    if src.starts_with("data:image/") {
+        let (_,data) = src.split_once(',').ok_or("无效图片")?;
+        base64::engine::general_purpose::STANDARD.decode(data).map_err(|e|e.to_string())
+    } else { std::fs::read(src).map_err(|e|e.to_string()) }
+}
+
+/// Files materialised for drag-out are copies of (possibly decrypted) images.
+/// Remove leftovers older than `max_age`: at startup with zero (the 600 s
+/// expiry task died with the previous process) and before writing again.
+pub fn sweep_drag_temp(max_age: std::time::Duration) {
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir().join("clipnote_drag")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let stale = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age >= max_age);
+        if stale && entry.path().is_file() {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn drag_paths(app: tauri::AppHandle, ids: Vec<i64>) -> Result<Vec<String>,String> {
+    let mut paths = Vec::new();
+    for id in ids {
+        let (content, kind) = app.state::<crate::AppState>().clipboard_repo
+            .get_entry_content_and_type(id)?.ok_or("记录不存在")?;
+        match kind.as_str() {
+            "image" => {
+                let src = original_image(app.clone(), id)?;
+                if src.starts_with("data:") {
+                    let bytes = image_bytes(&src)?;
+                    let format = image::guess_format(&bytes).map_err(|e|e.to_string())?;
+                    let ext = format.extensions_str().first().ok_or("不支持的图片格式")?;
+                    let dir = std::env::temp_dir().join("clipnote_drag");
+                    std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
+                    sweep_drag_temp(std::time::Duration::from_secs(600));
+                    let file = dir.join(format!("{}.{}",uuid::Uuid::new_v4(),ext));
+                    std::fs::write(&file,bytes).map_err(|e|e.to_string())?;
+                    paths.push(file.to_string_lossy().into_owned());
+                    // Only expire files materialized for an inline image, never user paths.
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+                        let _ = std::fs::remove_file(file);
+                    });
+                } else { paths.push(src); }
+            }
+            "files" | "file" | "audio" | "video" => paths.extend(content.lines().map(str::trim)
+                .filter(|p|!p.is_empty()).map(String::from)),
+            _ => return Err("此记录不能作为文件拖出".into())
+        }
+    }
+    if paths.is_empty() || paths.iter().any(|p| !Path::new(p).is_absolute() || !Path::new(p).exists()) {
+        return Err("原文件不存在或无法访问".into());
+    }
+    Ok(paths)
+}
+
+#[tauri::command]
+pub async fn pin_picture(app:tauri::AppHandle,id:i64) -> Result<(),String> {
+    #[cfg(windows)]
+    {
+        let src = original_image(app.clone(),id)?;
+        let pixels = image::load_from_memory(&image_bytes(&src)?).map_err(|e|e.to_string())?.to_rgba8();
+        super::pin_picture::show(app,pixels)
+    }
+    #[cfg(not(windows))]
+    Err("仅支持 Windows".into())
 }

@@ -36,7 +36,6 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
     <div className="settings-page">
       <div className="settings-heading">
         <h2>设置</h2>
-        <button className="win-btn" disabled={!expanded.length} onClick={() => setExpanded([])}>全部收起</button>
       </div>
       <SettingsGroup {...group('外观')} icon={<Palette size={14} />}>
         <AppearanceGroup settings={settings} onUpdateSetting={onUpdateSetting} />
@@ -79,6 +78,9 @@ export default function SettingsPanel({ settings, onUpdateSetting, onEnterSnap }
           <div className="shortcut-row"><span className="shortcut-desc">上下移动焦点</span><span className="shortcut-keys"><kbd>↑</kbd><kbd>↓</kbd></span></div>
           <div className="shortcut-row"><span className="shortcut-desc">粘贴当前条目</span><span className="shortcut-keys"><kbd>Enter</kbd></span></div>
           <div className="shortcut-row"><span className="shortcut-desc">删除选中记录</span><span className="shortcut-keys"><kbd>Delete</kbd></span></div>
+          <div className="shortcut-row"><span className="shortcut-desc">撤销删除（主面板提示期间）</span><span className="shortcut-keys"><kbd>Ctrl</kbd> + <kbd>Z</kbd></span></div>
+          <div className="shortcut-row"><span className="shortcut-desc">快速预览或关闭</span><span className="shortcut-keys"><kbd>Space</kbd></span></div>
+          <div className="shortcut-row"><span className="shortcut-desc">图片贴到桌面</span><span className="shortcut-keys"><kbd>Ctrl</kbd> + <kbd>T</kbd></span></div>
           <div className="shortcut-row"><span className="shortcut-desc">清除选中 / 隐藏窗口</span><span className="shortcut-keys"><kbd>Esc</kbd></span></div>
           <div className="shortcut-row"><span className="shortcut-desc">聚焦搜索框</span><span className="shortcut-keys"><kbd>/</kbd> <span className="shortcut-or">或</span> <kbd>Ctrl</kbd><kbd>F</kbd></span></div>
           <div className="shortcut-row"><span className="shortcut-desc">保存短语</span><span className="shortcut-keys"><kbd>Ctrl</kbd><kbd>Enter</kbd></span></div>

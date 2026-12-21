@@ -323,7 +323,7 @@ export default function TagManager({ entries, onCopy, onError, onToast }: TagMan
             </div>
             <div className="modal-body">
               <p style={{ margin: 0, fontSize: 13, lineHeight: 1.6 }}>
-                将从 <strong>{tagList.find(([n]) => n === deletingTag)?.[1] ?? 0}</strong> 个条目中移除标签「{deletingTag}」。
+                将从 {tagList.find(([n]) => n === deletingTag)?.[1] ?? 0} 个条目中移除标签「{deletingTag}」。
                 <br />
                 <span style={{ color: 'var(--text-2)' }}>剪贴板记录会保留。</span>
               </p>

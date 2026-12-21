@@ -1,5 +1,7 @@
+import { canPreview } from './hooks/useImageViewer';
+import { pinPicture } from './hooks/useApi';
 import { usePreviewLifecycle } from './hooks/useImageCache';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useEffect, useRef } from 'react';
 import { AppProvider, useAppState } from './store/AppContext';
 import Sidebar from './components/Sidebar';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -8,6 +10,7 @@ import TitleBar from './components/TitleBar';
 import ContentRouter from './components/ContentRouter';
 import ContextMenu from './components/ContextOverlay';
 import ToastMessage from './components/ToastMessage';
+import { DeleteUndo } from './components/DeleteUndo';
 import { useDataLayer } from './hooks/useDataLayer';
 import { useHistoryView } from './hooks/useHistoryView';
 import { useClipboardActions, fireAndForget } from './hooks/useClipboardActions';
@@ -46,10 +49,23 @@ function AppContent() {
     windowPinned, setWindowPinned, dispatch,
   });
 
+  const snapMemory = useRef({ query: '', filter: 'all', selected: null as number | null, left: 0, index: 0 });
   const handleSnapPaste = useCallback(async (id: number, panelPinned: boolean, plain = false) => {
     // snapPaste resolves to whether the paste landed; leave the panel open when it did not.
-    if (await actions.snapPaste(id, panelPinned, plain) && !panelPinned) collapseToPill();
+    if (await actions.snapPaste(id, panelPinned, plain)) {
+      window.dispatchEvent(new Event('snap-pasted'));
+      if (!panelPinned) collapseToPill();
+    }
   }, [actions, collapseToPill]);
+
+  useEffect(() => {
+    const paste = (event: Event) => {
+      const id = (event as CustomEvent<number>).detail;
+      if (windowMode === 'normal') void actions.pasteItem(id).catch(() => {});
+    };
+    window.addEventListener('preview-paste', paste);
+    return () => window.removeEventListener('preview-paste', paste);
+  }, [windowMode, actions]);
 
   // Sync clipboard history ref for actions
   // (useCallback wrapper to avoid adding history as dependency of actions)
@@ -63,11 +79,12 @@ function AppContent() {
     return (
       <div className="snap-root">
         <SnapPanel
+          memory={snapMemory.current}
           items={state.clipboardHistory}
           onCopy={fireAndForget(actions.copyItem)}
           onPaste={handleSnapPaste}
           onTogglePin={actions.togglePin}
-          onDelete={actions.deleteItem}
+          onDelete={actions.deleteSelected}
           onCollapse={collapseToPill}
           onExitSnap={exitSnap}
           collapsed={windowMode === 'pill'}
@@ -80,6 +97,7 @@ function AppContent() {
 
   return (
     <div className={`app-window${windowPinned ? ' pinned' : ''}`} data-has-bg={bgImageUrl ? 'true' : undefined}>
+      {state.activeTab === 'history' && <DeleteUndo />}
       {bgImageUrl && (
         <div className="bg-layer" style={{
           backgroundImage: `url(${bgImageUrl})`,
@@ -124,6 +142,9 @@ function AppContent() {
             <ContentRouter
               activeTab={state.activeTab}
               historyProps={{
+                position: history.position,
+                typeFilter: state.contentTypeFilter,
+                sourceFilter: state.sourceAppFilter,
                 filteredHistory: history.filteredHistory,
                 isSearching: history.isSearching,
                 retrySearch: history.retrySearch,
@@ -169,6 +190,11 @@ function AppContent() {
           y={history.ctxMenu.y}
           selectedCount={history.selectedIds.size}
           isPinned={history.isPinned}
+          onDesktopPin={history.filteredHistory.some(item => item.id === history.ctxMenu?.itemId &&
+            item.content_type === 'image' && canPreview(item)) ? () => {
+            history.closeContextMenu();
+            void pinPicture(history.ctxMenu!.itemId).catch(() => {});
+          } : undefined}
           onCopy={() => {
             history.closeContextMenu();
             void actions.copyItem(history.ctxMenu!.itemId).catch(() => { /* useApi reports errors */ });

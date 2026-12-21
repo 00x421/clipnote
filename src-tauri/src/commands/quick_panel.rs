@@ -5,7 +5,7 @@ use arboard::Clipboard;
 use base64::Engine;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 #[cfg(target_os = "windows")]
 use windows::Win32::Foundation::HWND;
@@ -287,7 +287,9 @@ pub async fn paste_content(
             let _ = window.set_focusable(false);
         }
     } else if let Some(window) = app.get_webview_window("main") {
-        let _ = window.hide();
+        if window.hide().is_ok() {
+            let _ = window.emit("main-hidden", ());
+        }
     }
 
     // 5. Release stuck modifiers then simulate Ctrl+V

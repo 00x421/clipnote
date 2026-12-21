@@ -83,7 +83,7 @@ export interface Settings {
   excluded_apps: string;
 }
 
-export type TabType = 'history' | 'snippets' | 'files' | 'tags' | 'settings';
+export type TabType = 'history' | 'trash' | 'snippets' | 'files' | 'tags' | 'settings';
 export type WindowMode = 'normal' | 'snap' | 'pill';
 
 export type SavedLinkMetadata = Required<Pick<ClipboardEntry, 'id' | 'link_title' | 'favicon_url'>>;

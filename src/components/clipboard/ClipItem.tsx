@@ -1,6 +1,7 @@
+import { dragOut, draggableType, fileGesture } from '../../utils/nativeDrag';
 import { resultAction } from '../../utils/resultAction';
 import { useState, memo } from 'react';
-import { Tag, Pin, Eye, EyeOff, ClipboardCopy, Trash2, ExternalLink, ChevronDown } from 'lucide-react';
+import { Tag, Pin, Eye, EyeOff, ClipboardCopy, Trash2, ExternalLink, Maximize2, ChevronDown } from 'lucide-react';
 import { startDrag } from '@crabnebula/tauri-plugin-drag';
 import type { ClipboardEntry } from '../../types';
 import type { MaskOptions } from '../../utils/privacyMask';
@@ -16,6 +17,7 @@ import { formatTime, formatFullTime } from '../../utils/format';
 
 export interface ClipItemProps {
   entry: ClipboardEntry;
+  dragIds?: (id: number) => number[];
   isExpanded: boolean;
   isSelected: boolean;
   isFocused: boolean;
@@ -37,6 +39,7 @@ export interface ClipItemProps {
   onDoubleClick?: (id: number) => void;
   // Row-scoped callbacks take the entry id so ClipboardList can pass stable
   // references — inline closures here would defeat React.memo on every render.
+  onPreviewImage: (id: number) => void;
   onToggleExpand: (id: number) => void;
   onToggleReveal: (id: number) => void;
   onImageLoad: (w: number, h: number) => void;
@@ -46,10 +49,10 @@ export interface ClipItemProps {
 }
 
 export const ClipItem = memo(function ClipItem({
-  entry, isExpanded, isSelected, isFocused, isMasked, isRevealed, showActions,
+  entry, dragIds, isExpanded, isSelected, isFocused, isMasked, isRevealed, showActions,
   expandedDetail, formatted, imageDims, maskOptions,
   onSelect, onContextMenu, onUpdateTags, onCopy, onTogglePin, onDelete, onOpen, onPastePlain, onDoubleClick,
-  onToggleExpand, onToggleReveal, onImageLoad, onToggleFormat, onPrefetch, onUpdateEntry,
+  onPreviewImage, onToggleExpand, onToggleReveal, onImageLoad, onToggleFormat, onPrefetch, onUpdateEntry,
 }: ClipItemProps) {
   const [editingId, setEditingId] = useState<number | null>(null);
   const addingTag = editingId === entry.id;
@@ -76,28 +79,8 @@ export const ClipItem = memo(function ClipItem({
     const { content_type, content } = entryData;
 
     try {
-      // Multi-file: drag all paths as a batch
-      if (content_type === 'files') {
-        const paths = content.split('\n').map(s => s.trim()).filter(Boolean);
-        if (paths.length > 0) {
-          await startDrag({ item: paths, icon: paths[0] });
-        }
-        return;
-      }
-
-      // File-like types (image/file/video/audio): drag the actual file
-      if (content_type === 'image' || content_type === 'file' || content_type === 'video' || content_type === 'audio') {
-        if (content.startsWith('data:')) {
-          // data: URI image → write to temp file first
-          const b64 = content.split(',')[1] ?? '';
-          const path = await api.prepareDragFile(b64, 'png');
-          await startDrag({ item: [path], icon: path });
-        } else {
-          // Already a local file path
-          await startDrag({ item: [content], icon: content });
-        }
-        return;
-      }
+      if (isMasked && !isRevealed) return;
+      if (draggableType(content_type)) return dragOut(dragIds?.(entry.id) ?? [entry.id]);
 
       // Text-like types: write to temp file and drag
       const ext = content_type === 'code' ? 'txt' : content_type === 'rich_text' ? 'html' : 'txt';
@@ -111,6 +94,8 @@ export const ClipItem = memo(function ClipItem({
   return (
     <div
       role="button"
+      data-preview-id={entry.id}
+      data-revealed={isRevealed}
       tabIndex={0}
       className={`clip-item ${isSelected ? 'selected' : ''} ${isFocused ? 'keyboard-focused' : ''} ${entry.is_pinned ? 'pinned' : ''} ${isExpanded ? 'expanded' : ''}`}
       onClick={(e) => onSelect(entry.id, e)}
@@ -124,10 +109,6 @@ export const ClipItem = memo(function ClipItem({
           if (action === 'copy') onCopy?.(entry.id);
           if (action === 'plain') onPastePlain?.(entry.id);
           if (action === 'paste') onDoubleClick?.(entry.id);
-        } else if (e.key === ' ') {
-          e.preventDefault();
-          e.stopPropagation();
-          if (!e.repeat) onSelect(entry.id);
         }
       }}
       onDoubleClick={e => { if (!(e.target as Element).closest('button, input, .tag-row')) onDoubleClick?.(entry.id); }}
@@ -145,9 +126,20 @@ export const ClipItem = memo(function ClipItem({
           <span className="clip-time">{formatTime(entry.timestamp)}</span>
         </div>
         <div className="clip-acts" onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); }}>
-          <button aria-expanded={isExpanded} className={`icon-btn expand-btn${isExpanded ? ' active' : ''}`} title={isExpanded ? '收起' : '展开'} onClick={e => { e.stopPropagation(); onToggleExpand(entry.id); }}>
+          <button aria-expanded={isExpanded} className={`icon-btn expand-btn${isExpanded ? ' active' : ''}`}
+            disabled={entry.content_type === 'image' && isMasked && !isRevealed}
+            title={isExpanded ? '收起' : entry.content_type === 'image' ? '展开图片' : '展开'}
+            onClick={e => { e.stopPropagation(); onToggleExpand(entry.id); }}>
             <ChevronDown size={12} style={{ transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s ease' }} />
           </button>
+          {entry.content_type === 'image' && (!isMasked || isRevealed) && (
+            <button className="icon-btn" title="预览大图" onClick={e => {
+              e.stopPropagation();
+              onPreviewImage(entry.id);
+            }}>
+              <Maximize2 size={12} />
+            </button>
+          )}
           {isMasked && (
             <button className="icon-btn" title={isRevealed ? '隐藏' : '显示'} onClick={e => { e.stopPropagation(); onToggleReveal(entry.id); }}>
               {isRevealed ? <EyeOff size={12} /> : <Eye size={12} />}
@@ -236,7 +228,9 @@ export const ClipItem = memo(function ClipItem({
           </div>
         </div>
       ) : (
-        <div className="clip-preview">
+        <div className="clip-preview" onPointerDown={e => {
+          if (draggableType(entry.content_type) && (!isMasked || isRevealed)) fileGesture(e, () => dragIds?.(entry.id) ?? [entry.id]);
+        }}>
           <ClipPreview
             entry={entry}
             masked={isMasked && !isRevealed}

@@ -1,3 +1,4 @@
+import { isSensitiveEntry } from '../utils/privacyMask';
 import { useCallback, useRef, useMemo } from 'react';
 import type { ClipboardEntry } from '../types';
 import type { AppAction } from '../store/AppContext';
@@ -110,26 +111,25 @@ export function useClipboardActions({ dispatch, showToast, windowPinned }: UseCl
     }
   }, [dispatch]);
 
-  const deleteItem = useCallback(async (id: number) => {
-    await api.deleteClipboard(id);
-    showToast('已删除 1 条记录');
-    dispatch({ type: 'DELETE_CLIPBOARD_ENTRY', payload: id });
-  }, [dispatch, showToast]);
-
-  const deleteSelected = useCallback(async (ids: number[]) => {
-    const results = await Promise.allSettled(ids.map(id => api.deleteClipboard(id)));
-    const deleted = ids.filter((_, i) => results[i].status === 'fulfilled');
-    dispatch({ type: 'DELETE_CLIPBOARD_ENTRIES', payload: deleted });
-    if (deleted.length === ids.length) showToast('已删除 ' + ids.length + ' 条记录');
-    else showToast('已删除 ' + deleted.length + ' 条，另有 ' + (ids.length - deleted.length) + ' 条失败', true);
-    return deleted;
-  }, [dispatch, showToast]);
+  const deleteSelected = useCallback(async (rows: ClipboardEntry[], silent = false) => {
+    const ids = rows.map(row => row.id);
+    const pinnedIds = rows.filter(row => row.is_pinned).map(row => row.id);
+    const confirmed = rows.filter(row => row.is_sensitive || isSensitiveEntry(row.tags)).map(row => row.id);
+    try {
+      const archived = await api.deleteClipboard(ids, confirmed, pinnedIds);
+      dispatch({ type: 'DELETE_CLIPBOARD_ENTRIES', payload: ids });
+      if (!silent && archived.length) {
+        window.dispatchEvent(new CustomEvent('trash-undo', { detail: archived }));
+      }
+      return ids;
+    } catch { return []; } // safeInvoke reports the failure.
+  }, [dispatch]);
 
   const syncHistory = useCallback((history: ClipboardEntry[]) => {
     historyRef.current = history;
   }, []);
 
   return useMemo(() => ({
-    copyItem, pasteItem, pasteItemPlain, openItem, togglePin, updateTags, snapPaste, deleteItem, deleteSelected, syncHistory,
-  }), [copyItem, pasteItem, pasteItemPlain, openItem, togglePin, updateTags, snapPaste, deleteItem, deleteSelected, syncHistory]);
+    copyItem, pasteItem, pasteItemPlain, openItem, togglePin, updateTags, snapPaste, deleteSelected, syncHistory,
+  }), [copyItem, pasteItem, pasteItemPlain, openItem, togglePin, updateTags, snapPaste, deleteSelected, syncHistory]);
 }

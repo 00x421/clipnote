@@ -1,6 +1,7 @@
+import { draggableType, fileGesture } from '../../utils/nativeDrag';
 import { SearchExcerpt } from '../clipboard/SearchExcerpt';
 import { useState, useCallback, useMemo, memo } from 'react';
-import { Pin, Code2, ExternalLink, Eye, EyeOff, ClipboardCopy, Trash2, Link, Maximize2, Minimize2 } from 'lucide-react';
+import { Pin, Code2, ExternalLink, Eye, EyeOff, ClipboardCopy, Trash2, Link, Maximize2, ChevronDown, ChevronUp } from 'lucide-react';
 import type { ClipboardEntry } from '../../types';
 import { useImageSource } from '../../hooks/useImageCache';
 import AppIcon from '../AppIcon';
@@ -17,6 +18,7 @@ export const SnapClipCard = memo(function SnapClipCard({
   focused,
   panelPinned,
   onSelect,
+  onPreviewImage,
   onCopy,
   onPaste,
   onTogglePin,
@@ -27,6 +29,7 @@ export const SnapClipCard = memo(function SnapClipCard({
   selected: boolean;
   focused: boolean;
   panelPinned: boolean;
+  onPreviewImage: (id: number) => void;
   onSelect: (id: number) => void;
   onCopy: (id: number) => void;
   onPaste: (id: number, panelPinned: boolean) => void;
@@ -47,10 +50,10 @@ export const SnapClipCard = memo(function SnapClipCard({
   const [showRich, setShowRich] = useState(false);
   const [showUrlPreview, setShowUrlPreview] = useState(false);
   const [revealed, setRevealed] = useState(false);
-  const [imgFailed, setImgFailed] = useState(false);
   const [imgExpanded, setImgExpanded] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
 
-  const showExcerpt = !shouldMask && !imgExpanded && !showRich && !showUrlPreview
+  const showExcerpt = !imgExpanded && !shouldMask && !showRich && !showUrlPreview
     && item.searchPattern?.test(item.preview);
   const imageSrc = useImageSource(item, isImage && !showExcerpt && (!shouldMask || revealed), imgExpanded)?.src;
   const maskedText = shouldMask && !revealed ? formatSensitivePreview(item.preview || item.content, item.content_type) : '';
@@ -85,14 +88,8 @@ export const SnapClipCard = memo(function SnapClipCard({
       return <div className="snap-card-text"><SearchExcerpt entry={item} /></div>;
     }
     if (isImage && !(shouldMask && !revealed) && !imgFailed) {
-      // Expanded shows the whole image (contain, height follows the picture);
-      // collapsed is the fixed-height thumbnail. Toggled from the card's meta
-      // actions — hovering used to do it, but the overlay it used was
-      // `position: fixed` inside a card that translates on hover, and
-      // `transform` creates a containing block, so the "fullscreen" mask
-      // collapsed into a frame drawn around the card.
       return (
-        <div className={`snap-card-image${imgExpanded ? ' expanded' : ''}`}>
+        <div className={imgExpanded ? 'snap-card-image expanded' : 'snap-card-image'}>
           {imageSrc && <img loading="lazy" decoding="async" src={imageSrc} alt="" onError={() => setImgFailed(true)} />}
         </div>
       );
@@ -178,6 +175,8 @@ export const SnapClipCard = memo(function SnapClipCard({
       role="button"
       tabIndex={0}
       data-snap-card-id={item.id}
+      data-preview-id={item.id}
+      data-revealed={revealed}
       className={`snap-card${horizontal ? ' snap-card-h' : ''}${selected ? ' selected' : ''}${focused ? ' keyboard-focused' : ''}`}
       onClick={() => onSelect(item.id)}
       onFocus={e => { if (e.target === e.currentTarget) onSelect(item.id); }}
@@ -191,13 +190,17 @@ export const SnapClipCard = memo(function SnapClipCard({
         </div>
         <div className="snap-card-actions">
           {isImage && !imgFailed && !(shouldMask && !revealed) && (
-            <button
-              className={`snap-card-btn${imgExpanded ? ' active' : ''}`}
-              title={imgExpanded ? '收起图片' : '展开完整图片'}
-              onClick={e => { e.stopPropagation(); setImgExpanded(v => !v); }}
-            >
-              {imgExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-            </button>
+            <>
+              <button className="snap-card-btn" aria-expanded={imgExpanded}
+                title={imgExpanded ? '收起图片' : '展开图片'}
+                onClick={e => { e.stopPropagation(); setImgExpanded(value => !value); }}>
+                {imgExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              </button>
+              <button className="snap-card-btn" title="预览大图"
+                onClick={e => { e.stopPropagation(); onPreviewImage(item.id); }}>
+                <Maximize2 size={13} />
+              </button>
+            </>
           )}
           <button className="snap-card-btn" title="打开" onClick={e => { e.stopPropagation(); handleOpen(); }}>
             <ExternalLink size={13} />
@@ -215,7 +218,9 @@ export const SnapClipCard = memo(function SnapClipCard({
         </div>
       </div>
 
-      <div className="snap-card-body">
+      <div className="snap-card-body" onPointerDown={e => {
+        if (draggableType(item.content_type) && (!shouldMask || revealed)) fileGesture(e, () => [item.id]);
+      }}>
         {renderContent()}
       </div>
 

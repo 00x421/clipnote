@@ -52,7 +52,7 @@ DDD-style layout:
 ### Privacy and encryption
 
 - `sensitive_detector.rs` classifies 12 categories (private key, API key, key/value, credit card, email, phone, landline, CN ID, IPv4, password-like, custom regex) by short-circuiting over the enabled categories.
-- Flagged entries are encrypted with Windows DPAPI (`infrastructure/encryption.rs`), stored as `dpapi:<base64>`. Note: if DPAPI fails the value is stored in plaintext.
+- Flagged entries are encrypted with Windows DPAPI (`infrastructure/encryption.rs`), stored as `dpapi:<base64>`. For sensitive history writes, propagate `encryption::protect` errors and abort the write. Versions through 0.2.1 may have left plaintext in existing databases and backups.
 - **Invariant**: encryption covers `content`, `preview`, `html_content` and `rich_content`. Every read path must decrypt (use `ClipboardRepo::parse_row`/`row_to_entry`, or `encryption::maybe_decrypt`), and every write of those fields must go through the repository (`encrypt_entry_with_conn`, `set_rich_content`, …) — never a raw `UPDATE` from a command.
 - `sensitive_align.rs` is a one-shot background pass that fixes entries whose encryption state drifted; it stores its completion marker via `settings_repo.set_internal("db.*")`, which is outside the frontend `VALID_KEYS` whitelist.
 

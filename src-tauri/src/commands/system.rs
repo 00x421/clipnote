@@ -33,6 +33,10 @@ fn load_image_to_clipboard(content: &str) -> Result<(), String> {
         let img = image::open(path).map_err(|e| e.to_string())?;
         img.to_rgba8()
     };
+    copy_rgba(&rgba)
+}
+
+pub(super) fn copy_rgba(rgba: &image::RgbaImage) -> Result<(), String> {
     let (w, h) = rgba.dimensions();
     // Mark the visual hash so the pipeline treats the re-read bitmap as an echo
     // instead of capturing (and re-saving) our own write. Both sides derive this

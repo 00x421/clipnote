@@ -1,3 +1,4 @@
+import { fileGesture } from '../utils/nativeDrag';
 import LibraryDialog from './LibraryDialog';
 import { useState, useEffect, useRef } from 'react';
 import { Plus, Trash2, Folder, File, ExternalLink, FolderOpen, Pencil, FolderClosed, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -125,7 +126,7 @@ function SortableFileCard({
       }}
     >
       {file.is_folder ? <Folder size={16} style={{ color: 'var(--type-file-fg)', flexShrink: 0, alignSelf: 'flex-start', marginTop: 2 }} /> : <File size={16} style={{ color: 'var(--text-2)', flexShrink: 0, alignSelf: 'flex-start', marginTop: 2 }} />}
-      <div style={{ flex: 1, minWidth: 0 }}>
+      <div style={{ flex: 1, minWidth: 0 }} onPointerDown={e => fileGesture(e, () => file.path)}>
         <div className="favorite-name" title={file.name}>{file.name}</div>
         <div className="clip-card-footer" style={{ marginTop: 2, overflowWrap: 'break-word' }}>
           <span className="favorite-path" title={file.path}>{file.path}</span>

@@ -21,7 +21,6 @@ pub const SYNCABLE_SETTINGS_KEYS: &[&str] = &[
     "style",
     "surface_opacity",
     "hotkey",
-    "autostart",
     "retention_days",
     "max_history",
     "deduplicate",
@@ -284,15 +283,10 @@ fn remove_entry(conn: &Connection, hash: i64) -> Result<usize, String> {
         .map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM clipboard_history WHERE id = ?1", params![id])
         .map_err(|e| e.to_string())?;
-    // Only files this app owns are touched: a path that does not contain
-    // `attachments` belongs to the user's disk, not to us.
-    let plain = crate::infrastructure::encryption::maybe_decrypt(&content);
-    if plain.contains("attachments") {
-        let path = Path::new(&plain);
-        if path.exists() {
-            let _ = std::fs::remove_file(path);
-        }
-    }
+    // Unlink an image attachment only when no history or trash row still
+    // points at it; the sweep skips fresh files, so waiting for it would leave
+    // a remote deletion on disk for minutes.
+    crate::infrastructure::repository::clipboard_repo::trash::cleanup_image(conn, &content);
     Ok(1)
 }
 

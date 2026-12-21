@@ -48,6 +48,8 @@ pub struct ClipboardRepo {
     tag_repo: TagRepo,
 }
 
+pub mod trash;
+
 impl ClipboardRepo {
     pub fn new(db: Arc<Mutex<Connection>>, read_db: Arc<Mutex<Connection>>, tag_repo: TagRepo) -> Self {
         Self { db, read_db, tag_repo }
@@ -279,96 +281,6 @@ impl ClipboardRepo {
         .map_err(|e| e.to_string())?;
 
         Ok(conn.last_insert_rowid())
-    }
-
-    pub fn delete_clipboard(&self, id: i64) -> Result<(), String> {
-        let conn = self.db.lock().map_err(|e| e.to_string())?;
-        // Record tombstone for cloud sync before deleting
-        let meta: Option<(i64, String)> = conn
-            .query_row(
-                "SELECT content_hash, content_type FROM clipboard_history WHERE id = ?",
-                params![id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .ok();
-        // Clean up attachment files
-        let content_opt: Option<String> = conn
-            .query_row(
-                "SELECT content FROM clipboard_history WHERE id = ?",
-                params![id],
-                |row| row.get(0),
-            )
-            .ok();
-        if let Some(content) = content_opt {
-            let decrypted = self.maybe_decrypt_text(&content);
-            let path = std::path::Path::new(&decrypted);
-            if decrypted.contains("attachments") && path.exists() {
-                let _ = std::fs::remove_file(path);
-            }
-        }
-        if let Err(err) = conn.execute("DELETE FROM entry_tags WHERE entry_id = ?", params![id]) {
-            log::error!("Failed to delete entry_tags for {}: {}", id, err);
-        }
-        conn.execute("DELETE FROM clipboard_history WHERE id = ?1", params![id])
-            .map_err(|e| e.to_string())?;
-        if let Some((hash, ct)) = meta {
-            crate::services::cloud_sync::record_tombstone(&conn, hash, &ct);
-        }
-        Ok(())
-    }
-
-    pub fn clear_history(&self) -> Result<(), String> {
-        let conn = self.db.lock().map_err(|e| e.to_string())?;
-        // Collect attachment paths for files that will be deleted
-        let attachment_paths: Vec<String> = {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT content FROM clipboard_history WHERE is_pinned = 0 AND tags = '[]' AND content_type = 'image'",
-                )
-                .map_err(|e| e.to_string())?;
-            let rows = stmt.query_map([], |row| row.get(0)).map_err(|e| e.to_string())?;
-            rows.filter_map(|r| r.ok())
-                .filter_map(|content: String| {
-                    let decrypted = self.maybe_decrypt_text(&content);
-                    if decrypted.contains("attachments") && std::path::Path::new(&decrypted).exists() {
-                        Some(decrypted)
-                    } else {
-                        None
-                    }
-                })
-                .collect()
-        };
-
-        // Record tombstones for cloud sync
-        {
-            let mut stmt = conn.prepare(
-                "SELECT content_hash, content_type FROM clipboard_history WHERE is_pinned = 0 AND tags = '[]'"
-            ).map_err(|e| e.to_string())?;
-            let rows = stmt.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))).map_err(|e| e.to_string())?;
-            for row in rows.flatten() {
-                crate::services::cloud_sync::record_tombstone(&conn, row.0, &row.1);
-            }
-        }
-
-        // Delete entry_tags and history in two batch statements
-        conn.execute(
-            "DELETE FROM entry_tags WHERE entry_id IN (SELECT id FROM clipboard_history WHERE is_pinned = 0 AND tags = '[]')",
-            [],
-        ).map_err(|e| format!("clear_history: delete entry_tags: {}", e))?;
-        conn.execute(
-            "DELETE FROM clipboard_history WHERE is_pinned = 0 AND tags = '[]'",
-            [],
-        ).map_err(|e| format!("clear_history: delete entries: {}", e))?;
-
-        // Clean up attachment files after successful DB deletion
-        for path in attachment_paths {
-            if let Err(err) = std::fs::remove_file(&path) {
-                log::warn!("clear_history: failed to remove attachment {}: {}", path, err);
-            }
-        }
-
-        let _ = conn.execute_batch("VACUUM;");
-        Ok(())
     }
 
     pub fn toggle_pin(&self, id: i64, pinned: bool) -> Result<(), String> {
@@ -746,10 +658,9 @@ impl ClipboardRepo {
             }
             Ok(overflow)
         })?;
-        drop(conn);
         for (_, path) in &overflow {
             if let Some(raw) = path {
-                remove_orphan_attachment(&self.maybe_decrypt_text(raw), "");
+                trash::cleanup_image(&conn, raw);
             }
         }
         Ok(overflow.len())
@@ -819,7 +730,8 @@ impl ClipboardRepo {
             }
 
             let mut stmt = conn
-                .prepare("SELECT content FROM clipboard_history WHERE content_type = 'image'")
+                .prepare("SELECT content FROM clipboard_history WHERE content_type = 'image'
+                          UNION ALL SELECT content FROM clipboard_trash WHERE content_type = 'image'")
                 .map_err(|e| e.to_string())?;
             let rows = stmt
                 .query_map([], |row| row.get::<_, String>(0))
@@ -1257,9 +1169,61 @@ mod tests {
         let history = repo.get_history(10, 0, None, None, false).unwrap();
         assert_eq!(history.len(), 1);
 
-        repo.delete_clipboard(history[0].id).unwrap();
+        repo.trash_entries(&[history[0].id], &[], &[]).unwrap();
         let history2 = repo.get_history(10, 0, None, None, false).unwrap();
         assert!(history2.is_empty());
+    }
+
+    #[test]
+    fn trash_restores_metadata_tags_and_upload_cursor() {
+        let (repo, _, db) = setup();
+        let id = repo.add_clipboard(&make_request("restore test", "text")).unwrap();
+        repo.update_tags(id, vec!["会议".into()]).unwrap();
+        repo.toggle_pin(id, true).unwrap();
+        let original = repo.get_clipboard_detail(id).unwrap();
+        assert!(repo.trash_entries(&[id], &[], &[]).is_err());
+        assert_eq!(repo.trash_entries(&[id], &[], &[id]).unwrap(), vec![id]);
+        assert_eq!(repo.list_trash().unwrap().len(), 1);
+        assert_eq!(repo.count_entries().unwrap(), 0);
+        assert_eq!(repo.restore_trash(&[id]).unwrap(), 1);
+        assert_eq!(repo.restore_trash(&[id]).unwrap(), 0);
+        let row = repo.get_history(10, 0, None, None, false).unwrap().remove(0);
+        assert!(row.id > id && row.is_pinned);
+        assert_eq!(row.timestamp, original.timestamp);
+        assert_eq!(row.tags, original.tags);
+        let db = db.lock().unwrap();
+        assert_eq!(db.query_row("SELECT tag FROM entry_tags WHERE entry_id=?", [row.id], |r| r.get::<_,String>(0)).unwrap(), "会议");
+        assert_eq!(db.query_row("SELECT count(*) FROM sync_tombstones", [], |r| r.get::<_,i64>(0)).unwrap(), 0);
+    }
+
+    #[test]
+    fn trash_batch_is_atomic_and_skips_sensitive_rows() {
+        let (repo, _, db) = setup();
+        let a = repo.add_clipboard(&make_request("public", "text")).unwrap();
+        let b = repo.add_clipboard(&make_request("private", "text")).unwrap();
+        repo.update_tags(b, vec!["Password".into()]).unwrap();
+        assert!(repo.trash_entries(&[a,b], &[], &[]).is_err());
+        assert_eq!(repo.count_entries().unwrap(),2);
+        assert_eq!(repo.trash_entries(&[a,b], &[b], &[]).unwrap(),vec![a]);
+        assert_eq!(repo.list_trash().unwrap().len(),1);
+        db.lock().unwrap().execute("UPDATE clipboard_trash SET deleted_at=unixepoch()-604800",[]).unwrap();
+        assert_eq!(repo.restore_trash(&[a]).unwrap(),0);
+        repo.purge_trash(&[]).unwrap();
+        assert_eq!(db.lock().unwrap().query_row("SELECT count(*) FROM clipboard_trash",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    }
+
+    #[test]
+    fn trash_recopy_does_not_overwrite_new_record() {
+        let (repo, _, _) = setup();
+        let req = make_request("copied twice", "text");
+        let id = repo.add_clipboard(&req).unwrap();
+        repo.trash_entries(&[id],&[], &[]).unwrap();
+        repo.add_clipboard(&req).unwrap();
+        assert_eq!(repo.restore_trash(&[id]).unwrap(),0);
+        assert_eq!(repo.list_trash().unwrap().len(),1);
+        repo.purge_trash(&[id]).unwrap();
+        assert!(repo.list_trash().unwrap().is_empty());
+        assert_eq!(repo.count_entries().unwrap(),1);
     }
 
     #[test]
@@ -1655,9 +1619,16 @@ mod tests {
         assert!(repo.sweep_orphan_attachments().is_err());
         assert!(orphan.exists());
         db.lock().unwrap().execute("DELETE FROM clipboard_history WHERE content_hash=13", []).unwrap();
+        let archived: i64 = db.lock().unwrap().query_row(
+            "SELECT id FROM clipboard_history WHERE content_hash=11", [], |r| r.get(0)
+        ).unwrap();
+        repo.trash_entries(&[archived], &[], &[]).unwrap();
+        assert_eq!(repo.trash_image(archived).unwrap(), live.to_string_lossy());
         let removed = repo.sweep_orphan_attachments().unwrap();
         assert_eq!(removed, 1, "only the unreferenced, older-than-guard file goes");
-        assert!(live.exists(), "referenced files must survive");
+        assert!(live.exists(), "trash must keep the attachment alive");
+        repo.purge_trash(&[archived]).unwrap();
+        assert!(!live.exists(), "permanent deletion removes the unshared attachment");
         assert!(synced.exists(), "relative sync paths must resolve by file name");
         assert!(!orphan.exists(), "unreferenced stale files must be removed");
         assert!(fresh.exists(), "files newer than the guard window are spared");
