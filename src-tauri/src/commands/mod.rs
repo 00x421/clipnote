@@ -14,6 +14,7 @@ pub mod backup;
 pub mod cloud_sync;
 pub mod installed_apps;
 pub mod live_sync;
+pub mod storage;
 
 pub mod preview;
 

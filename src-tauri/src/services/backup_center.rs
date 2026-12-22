@@ -148,17 +148,106 @@ fn local_points(dir: &Path) -> Result<Vec<Point>, String> {
     }
     let mut points = vec![];
     for entry in fs::read_dir(path).map_err(err)? {
-        let e = entry.map_err(err)?;
-        if !e.file_type().map_err(err)?.is_file() {
+        // Rotation (including from another instance holding the lock) can delete
+        // an archive between read_dir and stat; a vanished entry is skipped so
+        // the listing and the storage stats do not fail on a transient file.
+        let Ok(e) = entry else { continue };
+        let Ok(file_type) = e.file_type() else { continue };
+        if !file_type.is_file() {
             continue;
         }
+        let Ok(meta) = e.metadata() else { continue };
         if let Some(mut p) = parse(&e.file_name().to_string_lossy(), false) {
-            p.size = e.metadata().map_err(err)?.len();
+            p.size = meta.len();
             points.push(p);
         }
     }
-    points.sort_by_key(|p| std::cmp::Reverse(p.time));
+    points.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| a.name.cmp(&b.name)));
     Ok(points)
+}
+
+const WEEK_MS: i64 = 7 * DAY;
+
+/// What the managed backups folder holds, and how much each cleanup preset
+/// would remove. Manual archives are the user's own exports: never removable.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct BackupUsage {
+    pub files: u64,
+    pub bytes: u64,
+    pub oldest_ms: i64,
+    pub keep3_files: u64,
+    pub keep3_bytes: u64,
+    pub days7_files: u64,
+    pub days7_bytes: u64,
+}
+
+/// The two cleanup presets the storage panel offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackupCleanup {
+    /// Keep only the newest three managed archives.
+    Keep3,
+    /// Remove managed archives older than seven days.
+    Days7,
+}
+
+impl BackupCleanup {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw {
+            "keep3" => Ok(BackupCleanup::Keep3),
+            "days7" => Ok(BackupCleanup::Days7),
+            _ => Err("未知的备份清理方式".into()),
+        }
+    }
+}
+
+/// The archives `mode` selects out of `points` (already newest first).
+///
+/// `Keep3` deletes everything after the third managed archive — tighter than
+/// the automatic rotation (5 auto / 3 upgrade), which is the point of a manual
+/// cleanup. `Days7` deletes managed archives past the seven-day mark.
+fn prune_targets<'a>(points: &'a [Point], mode: BackupCleanup, now_ms: i64) -> Vec<&'a Point> {
+    let managed = points.iter().filter(|p| p.kind != "manual");
+    match mode {
+        BackupCleanup::Keep3 => managed.skip(3).collect(),
+        BackupCleanup::Days7 => managed.filter(|p| now_ms - p.time > WEEK_MS).collect(),
+    }
+}
+
+pub fn local_usage(dir: &Path) -> Result<BackupUsage, String> {
+    let points = local_points(dir)?;
+    let now_ms = now();
+    let keep3 = prune_targets(&points, BackupCleanup::Keep3, now_ms);
+    let days7 = prune_targets(&points, BackupCleanup::Days7, now_ms);
+    Ok(BackupUsage {
+        files: points.len() as u64,
+        bytes: points.iter().map(|p| p.size).sum(),
+        oldest_ms: points.iter().map(|p| p.time).min().unwrap_or(0),
+        keep3_files: keep3.len() as u64,
+        keep3_bytes: keep3.iter().map(|p| p.size).sum(),
+        days7_files: days7.len() as u64,
+        days7_bytes: days7.iter().map(|p| p.size).sum(),
+    })
+}
+
+/// Delete the archives `mode` selects. Returns (removed files, freed bytes).
+/// The caller holds `lock_dir` so rotation cannot race this.
+pub fn prune_local(dir: &Path, mode: BackupCleanup) -> Result<(u64, u64), String> {
+    let folder = dir.join("backups");
+    let points = local_points(dir)?;
+    let targets = prune_targets(&points, mode, now());
+    let mut removed = 0u64;
+    let mut freed = 0u64;
+    for p in targets {
+        match fs::remove_file(folder.join(&p.name)) {
+            Ok(()) => {
+                removed += 1;
+                freed += p.size;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(err(e)),
+        }
+    }
+    Ok((removed, freed))
 }
 
 pub fn copy_to(old: &Path, new: &Path) -> Result<(), String> {
@@ -708,5 +797,62 @@ mod network_tests {
         assert!(lock_dir(dir.path()).is_err());
         drop(held);
         assert!(lock_dir(dir.path()).is_ok());
+    }
+    fn write_point(dir: &Path, name: &str, bytes: usize) {
+        let folder = dir.join("backups");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(name), vec![0u8; bytes]).unwrap();
+    }
+
+    #[test]
+    fn cleanup_presets_never_select_manual_exports() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = now();
+        write_point(dir.path(), &format!("auto-{}.zip", t), 10);
+        write_point(dir.path(), &format!("auto-{}.zip", t - DAY), 20);
+        write_point(dir.path(), &format!("auto-{}.zip", t - 2 * DAY), 30);
+        write_point(dir.path(), &format!("auto-{}.zip", t - 3 * DAY), 40);
+        write_point(dir.path(), &format!("upgrade-{}.zip", t - 8 * DAY), 50);
+        write_point(dir.path(), &format!("manual-{}.zip", t - 10 * DAY), 60);
+
+        let usage = local_usage(dir.path()).unwrap();
+        assert_eq!(usage.files, 6);
+        assert_eq!(usage.bytes, 210);
+        assert_eq!(usage.oldest_ms, t - 10 * DAY);
+        // Managed archives newest first: auto t, t-1d, t-2d, t-3d, upgrade t-8d.
+        assert_eq!((usage.keep3_files, usage.keep3_bytes), (2, 90));
+        assert_eq!((usage.days7_files, usage.days7_bytes), (1, 50));
+
+        assert_eq!(prune_local(dir.path(), BackupCleanup::Keep3).unwrap(), (2, 90));
+        let left: Vec<String> = local_points(dir.path())
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        assert_eq!(left.len(), 4);
+        assert!(left.iter().any(|n| n.starts_with("manual-")), "manual export kept");
+        assert!(!left.iter().any(|n| n.starts_with("upgrade-")));
+        assert_eq!(prune_local(dir.path(), BackupCleanup::Days7).unwrap(), (0, 0));
+    }
+
+    #[test]
+    fn days7_prunes_only_managed_archives_past_the_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = now();
+        write_point(dir.path(), &format!("auto-{}.zip", t - 8 * DAY), 5);
+        write_point(dir.path(), &format!("restore-{}.zip", t - 40 * DAY), 7);
+        write_point(dir.path(), &format!("manual-{}.zip", t - 400 * DAY), 9);
+        write_point(dir.path(), &format!("auto-{}.zip", t - 6 * DAY), 11);
+        let usage = local_usage(dir.path()).unwrap();
+        assert_eq!((usage.days7_files, usage.days7_bytes), (2, 12));
+        assert_eq!(prune_local(dir.path(), BackupCleanup::Days7).unwrap(), (2, 12));
+        assert_eq!(local_points(dir.path()).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn cleanup_mode_parser_rejects_unknown_values() {
+        assert!(BackupCleanup::parse("nope").is_err());
+        assert_eq!(BackupCleanup::parse("keep3").unwrap(), BackupCleanup::Keep3);
+        assert_eq!(BackupCleanup::parse("days7").unwrap(), BackupCleanup::Days7);
     }
 }

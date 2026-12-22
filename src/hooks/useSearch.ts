@@ -16,7 +16,12 @@ export function useSearch({ searchQuery, contentType, sourceApp, enabled }: UseS
   useEffect(() => {
     const refresh = () => setAttempt(n => n + 1);
     window.addEventListener('trash-restored', refresh);
-    return () => window.removeEventListener('trash-restored', refresh);
+    // Storage cleanup deletes rows the current search results may still hold.
+    window.addEventListener('storage-cleaned', refresh);
+    return () => {
+      window.removeEventListener('trash-restored', refresh);
+      window.removeEventListener('storage-cleaned', refresh);
+    };
   }, []);
   const request = useMemo(() => enabled && query ? { query, contentType, sourceApp } : null,
     [enabled, query, contentType, sourceApp, attempt]);

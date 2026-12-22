@@ -597,3 +597,82 @@ export type FileInfo = { path: string; size: number | null; modified: number | n
 export const previewFiles = (paths: string[]) => safeInvoke<FileInfo[]>('preview_files', { paths });
 export const dragPaths = (ids: number[]) => safeInvoke<string[]>('drag_paths', { ids });
 export const pinPicture = (id: number) => safeInvoke<void>('pin_picture', { id });
+
+// 存储占用与清理（数据管理）
+export interface StorageStats {
+  data_dir: string;
+  total_bytes: number;
+  db_bytes: number;
+  history: { total: number; pinned: number; unpinned: number; sensitive: number; older_30d: number; older_90d: number };
+  trash: { total: number };
+  attachments: { files: number; bytes: number; orphan_files: number; orphan_bytes: number };
+  snippets: { total: number; groups: number };
+  files: { total: number; groups: number };
+  tags: { total: number; unused: number };
+  backups: {
+    files: number; bytes: number; oldest_ms: number;
+    keep3_files: number; keep3_bytes: number;
+    days7_files: number; days7_bytes: number;
+    snapshots: number; snapshot_bytes: number;
+  };
+  cache: { icon_files: number; icon_bytes: number; icon_unused: number; icon_unused_bytes: number; log_bytes: number };
+  sync: { outbox: number; applied: number; tombstones: number };
+}
+export interface CleanupOutcome { removed: number; freed_bytes: number }
+export interface CompactOutcome { before_bytes: number; after_bytes: number }
+
+CMD_LABELS['get_storage_stats'] = '读取存储占用';
+CMD_LABELS['clear_history'] = '清理历史';
+CMD_LABELS['clear_trash'] = '清空回收站';
+CMD_LABELS['cleanup_orphan_attachments'] = '清理无引用附件';
+CMD_LABELS['clear_all_snippets'] = '清空短语';
+CMD_LABELS['clear_all_file_favorites'] = '清空收藏';
+CMD_LABELS['cleanup_unused_tags'] = '清理未使用标签';
+CMD_LABELS['cleanup_old_backups'] = '清理旧备份';
+CMD_LABELS['cleanup_cache'] = '清理缓存';
+CMD_LABELS['compact_database'] = '压缩数据库';
+
+// Anything that removed history, snippets or favourites refreshes the lists
+// that hold those rows in React state (see useDataLayer / useSearch).
+const notifyCleaned = () => window.dispatchEvent(new Event('storage-cleaned'));
+
+export const getStorageStats = () => safeInvoke<StorageStats>('get_storage_stats');
+
+/** Delete unpinned entries older than `days` days; `null` = every unpinned entry. */
+export async function clearHistory(days: number | null): Promise<number> {
+  const removed = await safeInvoke<number>('clear_history', { days });
+  if (removed > 0) notifyCleaned();
+  return removed;
+}
+
+export async function clearTrash(): Promise<number> {
+  const removed = await safeInvoke<number>('clear_trash');
+  if (removed > 0) notifyCleaned();
+  return removed;
+}
+
+export const cleanupOrphanAttachments = () =>
+  safeInvoke<number>('cleanup_orphan_attachments');
+
+export async function clearAllSnippets(): Promise<number> {
+  const removed = await safeInvoke<number>('clear_all_snippets');
+  if (removed > 0) notifyCleaned();
+  return removed;
+}
+
+export async function clearAllFileFavorites(): Promise<number> {
+  const removed = await safeInvoke<number>('clear_all_file_favorites');
+  if (removed > 0) notifyCleaned();
+  return removed;
+}
+
+export async function cleanupUnusedTags(): Promise<number> {
+  const removed = await safeInvoke<number>('cleanup_unused_tags');
+  if (removed > 0) notifyCleaned();
+  return removed;
+}
+
+export const cleanupOldBackups = (mode: 'keep3' | 'days7') =>
+  safeInvoke<CleanupOutcome>('cleanup_old_backups', { mode });
+export const cleanupCache = () => safeInvoke<CleanupOutcome>('cleanup_cache');
+export const compactDatabase = () => safeInvoke<CompactOutcome>('compact_database');

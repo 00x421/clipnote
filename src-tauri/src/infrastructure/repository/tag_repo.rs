@@ -3,6 +3,12 @@ use rusqlite::{params, Connection};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+/// Tags the schema seeds for itself on first run. They are not user clutter,
+/// so the unused-tag cleanup leaves them alone.
+fn is_builtin_tag(name: &str) -> bool {
+    name.eq_ignore_ascii_case("sensitive") || name == "密码"
+}
+
 #[derive(Clone)]
 pub struct TagRepo {
     conn: Arc<Mutex<Connection>>,
@@ -260,6 +266,45 @@ impl TagRepo {
         }
         Ok(())
     }
+    /// (total tags the tag manager shows, user-made saved tags no entry uses).
+    /// The seeded system tags are never counted as unused — see
+    /// `is_builtin_tag`.
+    pub fn usage(&self) -> Result<(u64, u64), String> {
+        let tags = self.get_all_with_counts()?;
+        let total = tags.len() as u64;
+        let unused = tags
+            .iter()
+            .filter(|(name, count)| *count == 0 && !is_builtin_tag(name))
+            .count() as u64;
+        Ok((total, unused))
+    }
+
+    /// Delete the tags `usage` counts as unused. Only `saved_tags` rows go:
+    /// entries and their `entry_tags` are untouched, and the built-in seeds
+    /// stay (removing one of those is the tag manager's explicit delete).
+    pub fn delete_unused(&self) -> Result<u64, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let unused: Vec<String> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT name FROM saved_tags s
+                     WHERE NOT EXISTS (SELECT 1 FROM entry_tags e WHERE e.tag = s.name)",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
+        };
+        let mut removed = 0u64;
+        for name in unused.into_iter().filter(|n| !is_builtin_tag(n)) {
+            removed += conn
+                .execute("DELETE FROM saved_tags WHERE name = ?", params![name])
+                .map_err(|e| e.to_string())? as u64;
+        }
+        Ok(removed)
+    }
+
 
     pub fn set_color(&self, name: &str, color: Option<String>) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
@@ -541,5 +586,30 @@ mod tests {
         assert!(!entry.content.starts_with(crate::infrastructure::encryption::ENCRYPT_PREFIX));
         // Sensitive flag normalized into the tag list like the main list does.
         assert!(entry.tags.iter().any(|t| t.eq_ignore_ascii_case("sensitive")));
+    }
+    #[test]
+    fn unused_tag_cleanup_keeps_used_and_builtin_tags() {
+        let (tag_repo, clip_repo) = setup();
+        let id = clip_repo.add_clipboard(&make_request("tagged")).unwrap();
+        tag_repo.update_entry_tags(id, vec!["used".to_string()]).unwrap();
+        tag_repo.create("used").unwrap();
+        tag_repo.create("stale").unwrap();
+        // The seeded system tags also have no entries; `usage` must not count
+        // them as unused, and `delete_unused` must keep them.
+        assert_eq!(tag_repo.usage().unwrap().1, 1);
+        assert_eq!(tag_repo.delete_unused().unwrap(), 1);
+        let names: Vec<String> = tag_repo
+            .get_all_with_counts()
+            .unwrap()
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        assert!(names.contains(&"used".to_string()));
+        for builtin in ["sensitive", "密码"] {
+            assert!(names.contains(&builtin.to_string()), "{builtin} must survive");
+        }
+        assert!(!names.contains(&"stale".to_string()));
+        assert_eq!(tag_repo.usage().unwrap().1, 0);
+        assert_eq!(tag_repo.delete_unused().unwrap(), 0);
     }
 }

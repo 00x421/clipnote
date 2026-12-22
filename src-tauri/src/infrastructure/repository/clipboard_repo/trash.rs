@@ -239,4 +239,32 @@ impl ClipboardRepo {
         }
         Ok(())
     }
+    /// Empty the whole bin at once, including rows past the seven-day window
+    /// `list_trash` shows (those are already un-recoverable, they just linger
+    /// until something purges them). Takes the same pre-cleanup snapshot as
+    /// every other destructive cleanup; an empty bin returns early.
+    pub fn clear_trash(&self) -> Result<u64, String> {
+        let pending: i64 = {
+            let conn = self.read_db.lock().map_err(|e| e.to_string())?;
+            conn.query_row("SELECT COUNT(*) FROM clipboard_trash", [], |r| r.get(0))
+                .map_err(|e| e.to_string())?
+        };
+        if pending == 0 {
+            return Ok(0);
+        }
+        self.snapshot_before_cleanup()?;
+        let db = self.db.lock().map_err(|e| e.to_string())?;
+        let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
+        let deleted = tx
+            .execute("DELETE FROM clipboard_trash", [])
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        // A file survives as long as some history row still points at it. The
+        // shared sweep judges that for every attachment in one pass (instead of
+        // one full scan per deleted image, which held the write lock for
+        // O(images x rows)); it takes its own DB lock, so the guard goes first.
+        drop(db);
+        let _ = self.sweep_orphan_attachments();
+        Ok(deleted as u64)
+    }
 }
