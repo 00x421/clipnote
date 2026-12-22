@@ -803,6 +803,20 @@ pub fn seed_default_settings(conn: &rusqlite::Connection) -> Result<()> {
 }
 
 pub fn seed_default_snippets(conn: &rusqlite::Connection) -> Result<()> {
+    // An explicit clear from the storage panel records itself: without this
+    // guard the defaults would be seeded again on the next open (startup,
+    // restore or a data-path migration all run this initializer).
+    let cleared: i64 = conn
+        .query_row(
+            "SELECT COALESCE((SELECT value FROM settings WHERE key = 'db.snippets_cleared'), '') = 'true'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    if cleared != 0 {
+        return Ok(());
+    }
+
     // Only seed for fresh installs (no existing groups)
     let group_count: i64 = conn.query_row(
         "SELECT COUNT(*) FROM snippet_groups",
@@ -1502,5 +1516,33 @@ mod tests {
         .unwrap();
         insert_entry(&conn, 2);
         assert!(outbox(&conn).is_empty());
+    }
+
+    #[test]
+    fn explicit_snippet_clear_is_not_reseeded_on_the_next_open() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize_db_after_open(&conn).unwrap();
+        let seeded: i64 = conn
+            .query_row("SELECT COUNT(*) FROM snippets", [], |r| r.get(0))
+            .unwrap();
+        assert!(seeded > 0, "fresh installs keep their default snippets");
+
+        // What `clear_all_snippets` leaves behind: empty tables plus the flag.
+        conn.execute("DELETE FROM snippets", []).unwrap();
+        conn.execute("DELETE FROM snippet_groups", []).unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO settings(key, value) VALUES ('db.snippets_cleared', 'true')",
+            [],
+        )
+        .unwrap();
+
+        initialize_db_after_open(&conn).unwrap();
+        let groups: i64 = conn
+            .query_row("SELECT COUNT(*) FROM snippet_groups", [], |r| r.get(0))
+            .unwrap();
+        let snippets: i64 = conn
+            .query_row("SELECT COUNT(*) FROM snippets", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!((groups, snippets), (0, 0), "an explicit clear must survive reopen");
     }
 }

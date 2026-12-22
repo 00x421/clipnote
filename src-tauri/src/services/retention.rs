@@ -62,18 +62,23 @@ fn run_once(app: &AppHandle) {
         if over_cap {
             // One snapshot before a bulk eviction, so a mistaken setting is
             // recoverable — `cleanup_expired` takes one for the same reason.
-            if let Err(e) = state.clipboard_repo.snapshot_before_cleanup() {
-                warn!("Pre-trim snapshot failed: {}", e);
-            }
-            for _ in 0..TRIM_BATCHES_PER_TICK {
-                match state.clipboard_repo.trim_to_max(max_history, TRIM_BATCH) {
-                    Ok(0) => break,
-                    Ok(removed) => info!("Evicted {} entries beyond max_history={}", removed, max_history),
-                    Err(e) => {
-                        warn!("Trim failed: {}", e);
-                        break;
+            // Trim only after that snapshot was actually written: it is refused
+            // while a restore owns the database, and evicting afterwards would
+            // hit the restored rows with no snapshot of them.
+            match state.clipboard_repo.snapshot_before_cleanup() {
+                Ok(()) => {
+                    for _ in 0..TRIM_BATCHES_PER_TICK {
+                        match state.clipboard_repo.trim_to_max(max_history, TRIM_BATCH) {
+                            Ok(0) => break,
+                            Ok(removed) => info!("Evicted {} entries beyond max_history={}", removed, max_history),
+                            Err(e) => {
+                                warn!("Trim failed: {}", e);
+                                break;
+                            }
+                        }
                     }
                 }
+                Err(e) => warn!("Pre-trim snapshot failed, skipping trim: {}", e),
             }
         }
     }

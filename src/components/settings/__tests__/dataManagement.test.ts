@@ -6,7 +6,17 @@ import { DataManagementGroup } from '../DataManagementGroup';
 import * as api from '../../../hooks/useApi';
 import type { StorageStats } from '../../../hooks/useApi';
 
-vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
+const progressListeners = vi.hoisted(
+  () => ({}) as Record<string, (e: { payload: number }) => void>,
+);
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: vi.fn(async (name: string, cb: (e: { payload: number }) => void) => {
+    progressListeners[name] = cb;
+    return () => {
+      if (progressListeners[name] === cb) delete progressListeners[name];
+    };
+  }),
+}));
 vi.mock('../../../hooks/useApi', () => ({
   getDataPath: vi.fn(async () => 'C:/data'),
   openDataFolder: vi.fn(),
@@ -31,7 +41,11 @@ function makeStats(overrides: Partial<StorageStats> = {}): StorageStats {
     data_dir: 'C:/data',
     total_bytes: 28_000_000,
     db_bytes: 260_000,
-    history: { total: 32, pinned: 2, unpinned: 30, sensitive: 3, older_30d: 7, older_90d: 4 },
+    history: {
+      total: 32, pinned: 2, unpinned: 30, sensitive: 3,
+      sensitive_unpinned: 3, sensitive_30d: 2, sensitive_90d: 1,
+      older_30d: 7, older_90d: 4,
+    },
     trash: { total: 5 },
     attachments: { files: 21, bytes: 7_718_000, orphan_files: 2, orphan_bytes: 40_000 },
     snippets: { total: 34, groups: 2 },
@@ -63,6 +77,14 @@ const click = async (label: string) => {
     await new Promise(r => setTimeout(r, 0));
   });
 };
+const clickEl = async (el: Element) => {
+  await act(async () => {
+    (el as HTMLElement).click();
+    await new Promise(r => setTimeout(r, 0));
+  });
+};
+const editPathButton = () =>
+  host.querySelector('button[title="修改路径"]') as HTMLButtonElement;
 
 async function mount(stats: StorageStats = makeStats()) {
   vi.mocked(api.getStorageStats).mockResolvedValue(stats);
@@ -70,6 +92,7 @@ async function mount(stats: StorageStats = makeStats()) {
 }
 
 beforeEach(() => {
+  for (const key of Object.keys(progressListeners)) delete progressListeners[key];
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -101,7 +124,7 @@ it('shows the storage breakdown and each cleanup row', async () => {
   expect(text).toContain('清理前快照 2 份');
   expect(text).toContain('应用图标 10 个');
   expect(text).toContain('同步状态（只读）：待上传 0 · 已应用操作 12 · 删除标记 3');
-  // Rows without anything to clean stay disabled.
+  // Rows that still have something to clean are enabled.
   for (const label of ['清理历史…', '清理无引用附件', '清空回收站', '清空短语', '清空收藏', '清理未使用标签', '清理旧备份…', '清理缓存', '压缩数据库']) {
     expect(button(label).disabled, label).toBe(false);
   }
@@ -140,7 +163,7 @@ it('history offers 30/90/all-unpinned choices and passes null for all', async ()
   const prompt = confirm.mock.calls[0][0] as string;
   expect(prompt).toContain('永久删除 7 条30 天前的历史记录');
   expect(prompt).toContain('置顶的 2 条不会被清理');
-  expect(prompt).toContain('标记为敏感的记录（共 3 条）也会一并删除');
+  expect(prompt).toContain('其中标记为敏感的记录 2 条也会一并删除');
   expect(host.textContent).toContain('已删除 7 条历史记录');
 
   // All-unpinned sends null; 90-day sends 90.
@@ -178,7 +201,11 @@ it('cache and database maintenance run without a confirm', async () => {
 
 it('disables a row whose selection is empty', async () => {
   await mount(makeStats({
-    history: { total: 2, pinned: 2, unpinned: 0, sensitive: 0, older_30d: 0, older_90d: 0 },
+    history: {
+      total: 2, pinned: 2, unpinned: 0, sensitive: 0,
+      sensitive_unpinned: 0, sensitive_30d: 0, sensitive_90d: 0,
+      older_30d: 0, older_90d: 0,
+    },
     trash: { total: 0 },
     attachments: { files: 1, bytes: 100, orphan_files: 0, orphan_bytes: 0 },
     tags: { total: 2, unused: 0 },
@@ -198,4 +225,54 @@ it('disables a row whose selection is empty', async () => {
   expect(button('清空短语').disabled).toBe(false);
   expect(button('清空收藏').disabled).toBe(false);
   expect(button('压缩数据库').disabled).toBe(false);
+});
+
+it('runs each data-path migration to completion and refreshes after it', async () => {
+  vi.mocked(api.getDataPath)
+    .mockResolvedValueOnce('D:/current')
+    .mockResolvedValueOnce('D:/next1')
+    .mockResolvedValueOnce('D:/next2');
+  vi.mocked(api.pickDataFolder)
+    .mockResolvedValueOnce('D:/next1')
+    .mockResolvedValueOnce('D:/next2');
+  vi.mocked(api.changeDataPath).mockResolvedValue('ok');
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  await mount();
+  expect(host.textContent).toContain('D:/current');
+
+  // First migration: a fresh progress listener and a locked panel until 100%.
+  await clickEl(editPathButton());
+  await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+  expect(progressListeners['data-migration-progress']).toBeDefined();
+  expect(button('备份').disabled).toBe(true);
+  vi.mocked(api.getStorageStats).mockClear();
+  await act(async () => {
+    progressListeners['data-migration-progress']({ payload: 100 });
+    await new Promise(r => setTimeout(r, 0));
+  });
+  await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+  expect(api.getStorageStats).toHaveBeenCalledTimes(1);
+  expect(host.textContent).toContain('D:/next1');
+  expect(button('备份').disabled).toBe(false);
+
+  // The second migration must not inherit the finished flag from the first:
+  // nothing refreshes and every action stays locked until its own 100%.
+  vi.mocked(api.getStorageStats).mockClear();
+  await clickEl(editPathButton());
+  await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+  expect(progressListeners['data-migration-progress']).toBeDefined();
+  expect(api.getDataPath).toHaveBeenCalledTimes(2); // mount + first migration only
+  expect(api.getStorageStats).not.toHaveBeenCalled();
+  expect(host.textContent).not.toContain('D:/next2');
+  expect(button('备份').disabled).toBe(true);
+  expect(button('压缩数据库').disabled).toBe(true);
+
+  await act(async () => {
+    progressListeners['data-migration-progress']({ payload: 100 });
+    await new Promise(r => setTimeout(r, 0));
+  });
+  await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+  expect(api.getStorageStats).toHaveBeenCalledTimes(1);
+  expect(host.textContent).toContain('D:/next2');
+  expect(button('备份').disabled).toBe(false);
 });

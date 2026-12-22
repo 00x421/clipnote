@@ -12,6 +12,24 @@ use tauri::{Emitter, Manager};
 use webdav::WebDavInfo;
 
 pub static JOB: Mutex<()> = Mutex::new(());
+
+/// Take the backup/restore job slot without waiting. `None` means a backup,
+/// restore or data-path migration is running right now.
+pub fn try_job() -> Option<std::sync::MutexGuard<'static, ()>> {
+    JOB.try_lock().ok()
+}
+
+/// Reserve the job slot for a destructive cleanup that must not interleave
+/// with a backup or restore: a restore swaps both connections while
+/// `snapshot_before_cleanup` skips its snapshot, and a backup archives the
+/// files a cleanup would delete.
+pub fn lock_cleanup_job() -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    if crate::global_state::is_restore_in_progress() {
+        return Err("正在恢复备份，请稍后再试".into());
+    }
+    JOB.try_lock()
+        .map_err(|_| "备份或恢复正在运行，请稍后重试".to_string())
+}
 const DAY: i64 = 86_400_000;
 const POLICY: &str = "backup-policy.json";
 const REMOTE: &str = "ClipNoteBackups";
