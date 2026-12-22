@@ -68,7 +68,14 @@ fn set_click_through(hwnd: HWND, on: bool) {
     }
 }
 
-fn get_work_area(window: &tauri::WebviewWindow) -> Result<(f64, f64, f64, f64), String> {
+/// Work area in logical pixels plus the scale factor it was divided by.
+///
+/// Both come from one monitor read: converting a logical panel size back to
+/// physical pixels with a different scale is what made a panel-sized window stop
+/// matching its own signature.
+fn work_area_and_scale(
+    window: &tauri::WebviewWindow,
+) -> Result<(f64, f64, f64, f64, f64), String> {
     let monitor = window.current_monitor().map_err(|e| e.to_string())?
         .ok_or("No current monitor")?;
     let scale = monitor.scale_factor();
@@ -77,6 +84,11 @@ fn get_work_area(window: &tauri::WebviewWindow) -> Result<(f64, f64, f64, f64), 
     let y = wa.position.y as f64 / scale;
     let w = wa.size.width as f64 / scale;
     let h = wa.size.height as f64 / scale;
+    Ok((x, y, w, h, scale))
+}
+
+fn get_work_area(window: &tauri::WebviewWindow) -> Result<(f64, f64, f64, f64), String> {
+    let (x, y, w, h, _) = work_area_and_scale(window)?;
     Ok((x, y, w, h))
 }
 
@@ -119,32 +131,72 @@ fn should_snapshot(already_saved: bool, window: (u32, u32), panels: &[(u32, u32)
     !matches_a_panel
 }
 
-/// The physical size `snap_geometry` gives each edge.
+/// The physical *outer* size `snap_geometry` gives one edge at `scale`.
 ///
-/// Both sizes are derived from one monitor and one scale factor. Mixing the work
-/// area's logical size with the window's scale factor would be off by their ratio
-/// whenever the two disagree, which silently defeats the comparison this feeds.
+/// One definition for both sides of the comparison this feeds: `snap_enter`
+/// resizes the window to exactly this, and `should_snapshot` /
+/// `looks_like_a_panel` recognise it. Deriving the two independently is what let
+/// a panel-sized window be mistaken for the user's geometry.
+fn panel_size_for(edge: Edge, wa: (f64, f64, f64, f64), scale: f64) -> (u32, u32) {
+    let (_, _, w, h) = snap_geometry(edge.as_str(), wa.0, wa.1, wa.2, wa.3);
+    (
+        (w * scale).round().max(0.0) as u32,
+        (h * scale).round().max(0.0) as u32,
+    )
+}
+
+/// Every edge's panel size in physical pixels on the current monitor.
 fn panel_sizes(window: &tauri::WebviewWindow) -> Vec<(u32, u32)> {
-    let Ok(Some(monitor)) = window.current_monitor() else {
+    let Ok((wa_x, wa_y, wa_w, wa_h, scale)) = work_area_and_scale(window) else {
         return Vec::new();
     };
-    let scale = monitor.scale_factor();
-    let work_area = monitor.work_area();
-    let wa_x = work_area.position.x as f64 / scale;
-    let wa_y = work_area.position.y as f64 / scale;
-    let wa_w = work_area.size.width as f64 / scale;
-    let wa_h = work_area.size.height as f64 / scale;
-
+    let wa = (wa_x, wa_y, wa_w, wa_h);
     [Edge::Right, Edge::Top]
         .into_iter()
-        .map(|edge| {
-            let (_, _, w, h) = snap_geometry(edge.as_str(), wa_x, wa_y, wa_w, wa_h);
-            (
-                (w * scale).round().max(0.0) as u32,
-                (h * scale).round().max(0.0) as u32,
-            )
-        })
+        .map(|edge| panel_size_for(edge, wa, scale))
         .collect()
+}
+
+/// The client size that makes the window's outer rect measure `outer`.
+///
+/// `set_size` sizes the client area, while `outer_size`, `PreSnapGeometry` and
+/// the panel signatures are all outer rectangles. A `decorations: false` window
+/// that is still resizable carries the invisible resize frame (18×10 px at
+/// 125 %), so handing an outer size to `set_size` made the window that much
+/// larger than asked every time.
+fn inner_target(outer: (u32, u32), frame: (u32, u32)) -> (u32, u32) {
+    (
+        outer.0.saturating_sub(frame.0),
+        outer.1.saturating_sub(frame.1),
+    )
+}
+
+/// The frame the OS puts around the client area, in physical pixels.
+fn frame_delta(window: &tauri::WebviewWindow) -> (u32, u32) {
+    match (window.outer_size(), window.inner_size()) {
+        (Ok(outer), Ok(inner)) => (
+            outer.width.saturating_sub(inner.width),
+            outer.height.saturating_sub(inner.height),
+        ),
+        _ => (0, 0),
+    }
+}
+
+/// Size the window so its outer rect measures `width × height` physical pixels.
+///
+/// The frame is read right before the resize, so it reflects the style the
+/// window has at the moment `set_size` runs: resizable (frame present) on entry
+/// and during a restore, frameless in the re-enters from the pill.
+fn set_outer_size(window: &tauri::WebviewWindow, width: u32, height: u32) -> Result<(), String> {
+    let (w, h) = inner_target((width, height), frame_delta(window));
+    window
+        .set_size(tauri::PhysicalSize::new(w, h))
+        .map_err(|e| e.to_string())
+}
+
+/// Physical y of the current monitor's top edge — where an expanded dock sits.
+fn monitor_top(window: &tauri::WebviewWindow) -> Option<i32> {
+    window.current_monitor().ok().flatten().map(|m| m.position().y)
 }
 
 /// Whether the window is currently parked at one of the panel sizes.
@@ -287,13 +339,14 @@ pub fn snap_reveal(app: tauri::AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn snap_enter(app: tauri::AppHandle, edge: String) -> Result<(), String> {
     let window = app.get_webview_window("main").ok_or("No main window")?;
-    let (wa_x, wa_y, wa_w, wa_h) = get_work_area(&window)?;
+    let (wa_x, wa_y, wa_w, wa_h, scale) = work_area_and_scale(&window)?;
     let edge = Edge::parse(&edge);
 
     // A stale dock (the window was dragged to the top earlier) must not keep its
     // poll loop fighting the panel over this window. Its sliver geometry is not a
-    // user position, so skip the pre-snap save when a dock existed. The table
-    // refuses `Docked -> Snap` for the same reason: one owner at a time.
+    // user position, so the docked window's position is clamped back on screen
+    // below instead of trusted; the table refuses `Docked -> Snap` for the same
+    // one-owner-at-a-time reason.
     let was_docked = crate::services::top_snap::force_standdown();
 
     // Claim the window before the first move: the panel's set_size/set_position
@@ -306,60 +359,61 @@ pub fn snap_enter(app: tauri::AppHandle, edge: String) -> Result<(), String> {
     // Snapshot what the window looked like as an ordinary window. Three guards
     // keep a panel from ever being recorded as the user's geometry, because that
     // is unrecoverable: a later restore would faithfully restore panel size.
-    //   * a stale dock means the sliver on screen is not a user position;
+    //   * a window whose size already equals a panel size is a leftover from an
+    //     enter whose restore did not finish;
     //   * an existing snapshot means this is a re-enter (pill -> snap), not a
     //     fresh one, so the original position must not be overwritten;
-    //   * a window whose size already equals the panel geometry is a leftover
-    //     from a restore that did not finish.
-    if !was_docked {
-        let size = window.outer_size().ok();
-        let pos = window.outer_position().ok();
-        match (size, pos) {
-            (Some(size), Some(pos)) => {
-                // Everything that talks to the window or the disk is done before the
-                // mutex is taken: `panel_sizes` reaches the event loop, and the lock
-                // is also taken by `snap_restore`, which the tray and hotkey handlers
-                // can reach. Holding it across a blocking call there is a freeze.
-                let panels = panel_sizes(&window);
-                let already_saved = crate::global_state::PRE_SNAP_GEOMETRY
-                    .lock()
-                    .map(|geo| geo.is_some())
-                    .unwrap_or(false);
-                let snapshot = if should_snapshot(already_saved, (size.width, size.height), &panels) {
-                    Some(crate::global_state::PreSnapGeometry {
-                        x: pos.x,
-                        y: pos.y,
-                        width: size.width,
-                        height: size.height,
-                    })
-                } else {
-                    None
-                };
-                if let Some(geometry) = snapshot {
-                    if let Ok(mut geo) = crate::global_state::PRE_SNAP_GEOMETRY.lock() {
-                        *geo = Some(geometry);
-                    }
-                    diag(format!(
-                        "enter: saved {}x{} at ({}, {})",
-                        size.width, size.height, pos.x, pos.y
-                    ));
-                } else {
-                    diag(format!(
-                        "enter: not saving (already_saved={already_saved}) window {}x{}",
-                        size.width, size.height
-                    ));
-                }
+    //   * a stale dock's position is off-screen by design, so it is clamped back
+    //     to the monitor top rather than trusted — but its size and x are still
+    //     the user's, and skipping the snapshot on a dock lost them for good
+    //     (the exit could only fall back to the configured size).
+    if let (Ok(size), Ok(pos)) = (window.outer_size(), window.outer_position()) {
+        // Everything that talks to the window or the disk is done before the
+        // mutex is taken: `panel_sizes` reaches the event loop, and the lock
+        // is also taken by `snap_restore`, which the tray and hotkey handlers
+        // can reach. Holding it across a blocking call there is a freeze.
+        let panels = panel_sizes(&window);
+        let already_saved = crate::global_state::PRE_SNAP_GEOMETRY
+            .lock()
+            .map(|geo| geo.is_some())
+            .unwrap_or(false);
+        if should_snapshot(already_saved, (size.width, size.height), &panels) {
+            let y = if was_docked {
+                pos.y.max(monitor_top(&window).unwrap_or(pos.y))
+            } else {
+                pos.y
+            };
+            let geometry = crate::global_state::PreSnapGeometry {
+                x: pos.x,
+                y,
+                width: size.width,
+                height: size.height,
+            };
+            if let Ok(mut geo) = crate::global_state::PRE_SNAP_GEOMETRY.lock() {
+                *geo = Some(geometry);
             }
-            _ => diag("enter: could not read the window geometry, nothing saved"),
+            diag(format!(
+                "enter: saved {}x{} at ({}, {}){}",
+                size.width, size.height, pos.x, pos.y,
+                if was_docked { " from a top dock" } else { "" }
+            ));
+        } else {
+            diag(format!(
+                "enter: not saving (already_saved={}, was_docked={}) window {}x{}",
+                already_saved, was_docked, size.width, size.height
+            ));
         }
     } else {
-        diag("enter: skipped the save because a top dock was active");
+        diag("enter: could not read the window geometry, nothing saved");
     }
 
-    let (px, py, pw, ph) = snap_geometry(edge.as_str(), wa_x, wa_y, wa_w, wa_h);
+    let (px, py, _, _) = snap_geometry(edge.as_str(), wa_x, wa_y, wa_w, wa_h);
+    let panel = panel_size_for(edge, (wa_x, wa_y, wa_w, wa_h), scale);
 
     // Final geometry first, reveal second: no wrong-sized frame is ever visible.
-    window.set_size(tauri::LogicalSize::new(pw, ph)).map_err(|e| e.to_string())?;
+    // Outer rectangle, so the panel lands on the exact physical size `panel_sizes`
+    // reports and the next enter recognises it as a panel instead of recording it.
+    set_outer_size(&window, panel.0, panel.1)?;
     window.set_position(tauri::LogicalPosition::new(px, py)).map_err(|e| e.to_string())?;
     window.set_always_on_top(true).map_err(|e| e.to_string())?;
     window.set_skip_taskbar(true).map_err(|e| e.to_string())?;
@@ -513,11 +567,13 @@ fn restore(app: &tauri::AppHandle, show: bool) -> Result<(), String> {
         Some(geometry) => {
             // Physical pixels, matching what `outer_size` / `outer_position`
             // return: no logical round trip, so no DPI rounding drift.
-            let applied = window
-                .set_size(tauri::PhysicalSize::new(geometry.width, geometry.height))
-                .and_then(|_| {
-                    window.set_position(tauri::PhysicalPosition::new(geometry.x, geometry.y))
-                });
+            // `set_outer_size`, not `set_size`: the snapshot records the outer rect,
+            // and `set_size` would add the window frame to it on every restore.
+            let applied = set_outer_size(&window, geometry.width, geometry.height).and_then(|_| {
+                window
+                    .set_position(tauri::PhysicalPosition::new(geometry.x, geometry.y))
+                    .map_err(|e| e.to_string())
+            });
             match applied {
                 Ok(()) => {
                     snapshot.commit();
@@ -551,7 +607,14 @@ fn restore(app: &tauri::AppHandle, show: bool) -> Result<(), String> {
                     .find(|w| w.label == "main")
                     .map(|w| (w.width, w.height));
                 if let Some((w, h)) = default_size {
-                    if let Err(e) = window.set_size(tauri::LogicalSize::new(w, h)) {
+                    // The configured size is logical (tauri.conf.json); the helper takes
+                    // the physical outer size, so convert with the window's own scale.
+                    let scale = window.scale_factor().unwrap_or(1.0);
+                    let target = (
+                        (w * scale).round().max(0.0) as u32,
+                        (h * scale).round().max(0.0) as u32,
+                    );
+                    if let Err(e) = set_outer_size(&window, target.0, target.1) {
                         log::warn!("snap_restore: set the configured size: {e}");
                     }
                 }
@@ -702,5 +765,41 @@ mod tests {
         // No panel sizes means nothing to compare against; recording something is
         // better than losing where the window was.
         assert!(should_snapshot(false, (520, 440), &[]));
+    }
+
+    /// 1920×1080 at 125 %: the top panel is 1560×212 logical = 1950×265 physical,
+    /// the right panel 372×888 = 465×1110.
+    const WA_125: (f64, f64, f64, f64) = (0.0, 0.0, 1536.0, 864.0);
+
+    #[test]
+    fn the_panel_target_is_its_outer_size_in_physical_pixels() {
+        assert_eq!(panel_size_for(Edge::Top, WA_125, 1.25), (1950, 265));
+        assert_eq!(panel_size_for(Edge::Right, WA_125, 1.25), (465, 1110));
+    }
+
+    /// The regression: `set_size` sizes the client area, and a resizable
+    /// undecorated window carries an invisible 18×10 frame at 125 %. Asking for
+    /// the outer size directly landed the panel on 1968×275, which the guard no
+    /// longer matched — so the panel was recorded as the user's geometry and
+    /// every later restore left the window a 212-px strip.
+    #[test]
+    fn a_panel_applied_through_the_window_frame_is_still_recognised() {
+        let frame = (18_u32, 10_u32);
+        let top = panel_size_for(Edge::Top, WA_125, 1.25);
+        let client = inner_target(top, frame);
+        assert_eq!(client, (1932, 255));
+        let outer = (client.0 + frame.0, client.1 + frame.1);
+        assert_eq!(outer, top, "the applied outer size must equal the signature");
+        let panels = [
+            panel_size_for(Edge::Right, WA_125, 1.25),
+            panel_size_for(Edge::Top, WA_125, 1.25),
+        ];
+        assert!(!should_snapshot(false, outer, &panels));
+    }
+
+    #[test]
+    fn a_frame_larger_than_the_target_cannot_underflow() {
+        assert_eq!(inner_target((10, 10), (18, 10)), (0, 0));
+        assert_eq!(inner_target((520, 440), (0, 0)), (520, 440));
     }
 }
