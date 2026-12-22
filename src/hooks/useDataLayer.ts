@@ -78,10 +78,24 @@ export function useDataLayer() {
     fetchHistory(true).catch(e => console.warn('refresh after remote change:', e));
   }, [fetchHistory]);
 
+  // The storage panel in the settings tab deletes history rows, snippets and
+  // file favourites behind these lists' back: silently refetch the first page
+  // (as for a restored delete) and reload both libraries so neither tab keeps
+  // rendering rows that no longer exist.
+  const handleStorageCleaned = useCallback(() => {
+    fetchHistory(true).catch(e => console.warn('refresh after storage cleanup:', e));
+    void loadLibrary('snippets');
+    void loadLibrary('files');
+  }, [fetchHistory, loadLibrary]);
+
   useEffect(() => {
     window.addEventListener('trash-restored', handleRemoteChange);
-    return () => window.removeEventListener('trash-restored', handleRemoteChange);
-  }, [handleRemoteChange]);
+    window.addEventListener('storage-cleaned', handleStorageCleaned);
+    return () => {
+      window.removeEventListener('trash-restored', handleRemoteChange);
+      window.removeEventListener('storage-cleaned', handleStorageCleaned);
+    };
+  }, [handleRemoteChange, handleStorageCleaned]);
 
   const handleLinkMetadataUpdated = useCallback((metadata: SavedLinkMetadata) => {
     dispatch({ type: 'UPDATE_LINK_METADATA', payload: metadata });

@@ -42,6 +42,42 @@ fn local_cleanup<T>(
     Ok(result)
 }
 
+/// Attachment files on disk, and the part of them no row references any more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct AttachmentUsage {
+    pub files: u64,
+    pub bytes: u64,
+    pub orphan_files: u64,
+    pub orphan_bytes: u64,
+}
+
+struct OrphanFile {
+    path: std::path::PathBuf,
+    size: u64,
+}
+
+struct AttachmentScan {
+    files: u64,
+    bytes: u64,
+    orphans: Vec<OrphanFile>,
+}
+
+/// (files, bytes) directly inside the attachments folder, no DB needed.
+fn attachment_dir_files(dir: &std::path::Path) -> (u64, u64) {
+    let mut files = 0u64;
+    let mut bytes = 0u64;
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_file() {
+                files += 1;
+                bytes += meta.len();
+            }
+        }
+    }
+    (files, bytes)
+}
+
 pub struct ClipboardRepo {
     db: Arc<Mutex<Connection>>,
     read_db: Arc<Mutex<Connection>>,
@@ -626,6 +662,86 @@ impl ClipboardRepo {
         Ok(total_deleted)
     }
 
+    /// Permanently delete unpinned entries older than `days` days; `days <= 0`
+    /// means every unpinned entry. Pinned entries always survive a date-based
+    /// sweep — a bulk age rule has no business unpinning the user's bookmarks.
+    ///
+    /// Same local-only semantics as `cleanup_expired`: the deletes run inside
+    /// `local_cleanup`, so live sync does not echo them as removals, and the
+    /// orphan sweep after the commit unlinks the images only those rows owned.
+    /// A pre-cleanup database snapshot is taken first; an empty selection
+    /// returns early without paying for one.
+    pub fn clear_history(&self, days: i64) -> Result<u64, String> {
+        let cutoff = (days > 0).then(|| now_timestamp() - days * 86_400_000);
+        {
+            let conn = self.read_db.lock().map_err(|e| e.to_string())?;
+            let pending: i64 = match cutoff {
+                Some(cutoff) => conn.query_row(
+                    "SELECT COUNT(*) FROM clipboard_history WHERE is_pinned = 0 AND timestamp < ?1",
+                    [cutoff],
+                    |r| r.get(0),
+                ),
+                None => conn.query_row(
+                    "SELECT COUNT(*) FROM clipboard_history WHERE is_pinned = 0",
+                    [],
+                    |r| r.get(0),
+                ),
+            }
+            .map_err(|e| e.to_string())?;
+            if pending == 0 {
+                return Ok(0);
+            }
+        }
+        self.snapshot_before_cleanup()?;
+
+        let conn = self.db.lock().map_err(|e| e.to_string())?;
+        let total_deleted = local_cleanup(&conn, |tx| {
+            // `entry_tags` first, while the rows that own them are still there
+            // to select by: the batches below drain those rows.
+            if let Some(cutoff) = cutoff {
+                tx.execute(
+                    "DELETE FROM entry_tags WHERE entry_id IN (
+                        SELECT id FROM clipboard_history
+                        WHERE is_pinned = 0 AND timestamp < ?1
+                    )",
+                    [cutoff],
+                ).map_err(|e| e.to_string())?;
+            } else {
+                tx.execute(
+                    "DELETE FROM entry_tags WHERE entry_id IN (
+                        SELECT id FROM clipboard_history WHERE is_pinned = 0
+                    )",
+                    [],
+                ).map_err(|e| e.to_string())?;
+            }
+            let mut total = 0u64;
+            loop {
+                let deleted = match cutoff {
+                    Some(cutoff) => tx.execute(
+                        "DELETE FROM clipboard_history WHERE id IN (
+                            SELECT id FROM clipboard_history
+                            WHERE is_pinned = 0 AND timestamp < ?1 LIMIT 100
+                        )",
+                        [cutoff],
+                    ),
+                    None => tx.execute(
+                        "DELETE FROM clipboard_history WHERE id IN (
+                            SELECT id FROM clipboard_history WHERE is_pinned = 0 LIMIT 100
+                        )",
+                        [],
+                    ),
+                }.map_err(|e| e.to_string())?;
+                if deleted == 0 { break; }
+                total += deleted as u64;
+            }
+            Ok(total)
+        })?;
+        // The sweep takes its own DB lock, so the write guard has to be dropped.
+        drop(conn);
+        let _ = self.sweep_orphan_attachments();
+        Ok(total_deleted)
+    }
+
     /// Enforce the `max_history` cap, evicting the oldest unpinned, untagged
     /// entries — at most `limit` per call, so a backlog never stalls the
     /// clipboard worker (the retention thread drains the rest).
@@ -690,24 +806,88 @@ impl ClipboardRepo {
         .map_err(|e| e.to_string())
     }
 
+    /// Attachment files on disk and how much of them nothing references any more.
+    ///
+    /// Uses the same reference test and 60-second grace as the orphan sweep, so
+    /// the reported orphans are what `sweep_orphan_attachments` will unlink; a
+    /// row being written right now has its file spared from both counts.
+    ///
+    /// A row whose encrypted path cannot be decrypted (a database restored
+    /// under another Windows account) makes the orphan comparison impossible.
+    /// The sweep must refuse then, but these stats must not: the directory
+    /// totals stay true, and orphans report zero so the cleanup stays off until
+    /// someone can judge them.
+    pub fn attachment_usage(&self) -> Result<AttachmentUsage, String> {
+        match self.scan_attachments() {
+            Ok(scan) => {
+                let (orphan_files, orphan_bytes) = scan
+                    .orphans
+                    .iter()
+                    .fold((0u64, 0u64), |(n, b), o| (n + 1, b + o.size));
+                Ok(AttachmentUsage {
+                    files: scan.files,
+                    bytes: scan.bytes,
+                    orphan_files,
+                    orphan_bytes,
+                })
+            }
+            Err(e) => {
+                log::warn!("attachment usage: {}", e);
+                let (files, bytes) = attachment_dir_files(
+                    &crate::global_state::get_current_data_dir().join("attachments"),
+                );
+                Ok(AttachmentUsage {
+                    files,
+                    bytes,
+                    orphan_files: 0,
+                    orphan_bytes: 0,
+                })
+            }
+        }
+    }
+
     /// Delete attachment files that no row points at.
     ///
     /// Older builds could leave orphans behind (a dedup hit used to keep both
-    /// files) so this runs at startup and after every cleanup. Two details keep
-    /// it safe: the comparison uses the *file name*, because synced rows store
-    /// `attachments/sync_<hash>.png` relative paths while local rows store
-    /// absolute ones; and files younger than 60s are spared, since `transform`
-    /// writes the PNG before the row exists and a sweep racing it would delete
-    /// live data.
+    /// files) so this runs at startup, after every cleanup and from the storage
+    /// panel. Two details keep it safe: the comparison uses the *file name*,
+    /// because synced rows store `attachments/sync_<hash>.png` relative paths
+    /// while local rows store absolute ones; and files younger than 60s are
+    /// spared, since `transform` writes the PNG before the row exists and a
+    /// sweep racing it would delete live data.
     pub fn sweep_orphan_attachments(&self) -> Result<usize, String> {
+        let attachments = crate::global_state::get_current_data_dir().join("attachments");
+        let scan = self.scan_attachments()?;
+        let mut removed = 0;
+        for orphan in scan.orphans {
+            // Re-checked per file: a restore can start (or the data dir move)
+            // between sampling the rows and unlinking the last file.
+            if crate::global_state::is_restore_in_progress()
+                || crate::global_state::get_current_data_dir().join("attachments") != attachments
+            {
+                break;
+            }
+            if std::fs::remove_file(&orphan.path).is_ok() {
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
+
+    /// List the attachments directory and decide which files nothing references.
+    ///
+    /// Shared by the sweep and the usage stats so the two can never disagree
+    /// about what an orphan is.
+    fn scan_attachments(&self) -> Result<AttachmentScan, String> {
+        let mut scan = AttachmentScan { files: 0, bytes: 0, orphans: Vec::new() };
         // During a restore the connections are in-memory placeholders with no
         // rows, so every attachment would look unreferenced.
         if crate::global_state::is_restore_in_progress() {
-            return Ok(0);
+            return Ok(scan);
         }
         let attachments = crate::global_state::get_current_data_dir().join("attachments");
         if !attachments.exists() {
-            return Ok(0);
+            return Ok(scan);
         }
 
         let referenced: HashSet<String> = {
@@ -726,7 +906,7 @@ impl ClipboardRepo {
                 )
                 .unwrap_or(0);
             if has_table == 0 {
-                return Ok(0);
+                return Ok(scan);
             }
 
             let mut stmt = conn
@@ -753,7 +933,6 @@ impl ClipboardRepo {
             names
         };
 
-        let mut removed = 0;
         for entry in std::fs::read_dir(&attachments)
             .map_err(|e| e.to_string())?
             .flatten()
@@ -762,28 +941,23 @@ impl ClipboardRepo {
             if path.is_dir() {
                 continue;
             }
-            let too_fresh = entry
-                .metadata()
+            let Ok(meta) = entry.metadata() else { continue };
+            scan.files += 1;
+            scan.bytes += meta.len();
+            let too_fresh = meta
+                .modified()
                 .ok()
-                .and_then(|m| m.modified().ok())
                 .and_then(|t| t.elapsed().ok())
                 .map_or(true, |age| age.as_secs() < 60);
             if too_fresh {
                 continue;
             }
-            if crate::global_state::is_restore_in_progress()
-                || crate::global_state::get_current_data_dir().join("attachments") != attachments
-            {
-                break;
-            }
             if referenced.contains(&entry.file_name().to_string_lossy().to_lowercase()) {
                 continue;
             }
-            if std::fs::remove_file(&path).is_ok() {
-                removed += 1;
-            }
+            scan.orphans.push(OrphanFile { path, size: meta.len() });
         }
-        Ok(removed)
+        Ok(scan)
     }
 
     // ── Encryption alignment helpers ──────────────────────
@@ -1711,4 +1885,208 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 
+    #[test]
+    fn clear_history_keeps_pinned_and_recent_and_never_broadcasts() {
+        let _guard = DATA_DIR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (repo, _settings, db) = setup();
+        let data_dir = std::env::temp_dir().join("clipnote-test-clear-history");
+        let _ = std::fs::remove_dir_all(&data_dir);
+        std::fs::create_dir_all(&data_dir).unwrap();
+        crate::global_state::set_current_data_dir(&data_dir);
+
+        let old_ts = now_timestamp() - 40 * 86_400_000;
+        {
+            let conn = db.lock().unwrap();
+            let insert = |content: &str, ts: i64, pinned: i64, hash: i64| {
+                conn.execute(
+                    "INSERT INTO clipboard_history (content, content_type, source_app, timestamp,
+                        preview, content_hash, tags, is_pinned, use_count, rich_content,
+                        is_sensitive, created_at)
+                     VALUES (?1, 'text', 'test', ?2, ?1, ?3, '[]', ?4, 1, '', 0, ?2)",
+                    params![content, ts, hash, pinned],
+                )
+                .unwrap();
+            };
+            insert("old free", old_ts, 0, 1);
+            insert("old tagged", old_ts, 0, 2);
+            insert("old pinned", old_ts, 1, 3);
+            insert("recent free", now_timestamp(), 0, 4);
+            let tagged_id: i64 = conn
+                .query_row(
+                    "SELECT id FROM clipboard_history WHERE content='old tagged'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            conn.execute(
+                "INSERT INTO entry_tags (entry_id, tag) VALUES (?1, 'work')",
+                [tagged_id],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT OR REPLACE INTO settings(key,value) VALUES ('db.live_sync_enabled','true')",
+                [],
+            )
+            .unwrap();
+        }
+
+        // 30 days: both old unpinned rows go (tagged included — the count the
+        // panel shows is unpinned rows); the pinned one survives the age rule.
+        assert_eq!(repo.clear_history(30).unwrap(), 2);
+        assert_no_synced_deletes(&db.lock().unwrap());
+        {
+            let conn = db.lock().unwrap();
+            let mut stmt = conn
+                .prepare("SELECT content FROM clipboard_history ORDER BY content")
+                .unwrap();
+            let rows: Vec<String> = stmt
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert_eq!(rows, vec!["old pinned", "recent free"]);
+            let orphan_tags: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM entry_tags WHERE entry_id NOT IN (SELECT id FROM clipboard_history)",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(orphan_tags, 0, "entry_tags of deleted rows must go too");
+        }
+        let snapshots = |dir: &std::path::Path| -> usize {
+            std::fs::read_dir(dir.join("snapshots"))
+                .map(|it| it.flatten().count())
+                .unwrap_or(0)
+        };
+        assert_eq!(snapshots(&data_dir), 1, "one pre-cleanup snapshot is taken");
+
+        // Nothing eligible: early-out without a second snapshot.
+        assert_eq!(repo.clear_history(30).unwrap(), 0);
+        assert_eq!(snapshots(&data_dir), 1);
+
+        // "All" is every unpinned entry; the pinned one still survives.
+        assert_eq!(repo.clear_history(0).unwrap(), 1);
+        let left: i64 = db
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM clipboard_history", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 1);
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn clear_trash_empties_the_bin_including_expired_rows() {
+        let _guard = DATA_DIR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (repo, _settings, db) = setup();
+        let data_dir = std::env::temp_dir().join("clipnote-test-clear-trash");
+        let _ = std::fs::remove_dir_all(&data_dir);
+        std::fs::create_dir_all(&data_dir).unwrap();
+        crate::global_state::set_current_data_dir(&data_dir);
+        {
+            let conn = db.lock().unwrap();
+            for (id, deleted_at) in [(1_i64, 10_i64), (2, 20)] {
+                conn.execute(
+                    "INSERT INTO clipboard_trash (id, deleted_at, content, content_type,
+                        source_app, timestamp, preview, content_hash, tags, is_pinned, use_count)
+                     VALUES (?1, ?2, 'trash text', 'text', 'test', ?2, 'trash text', ?1, '[]', 0, 1)",
+                    params![id, deleted_at],
+                )
+                .unwrap();
+            }
+        }
+        assert_eq!(repo.clear_trash().unwrap(), 2);
+        assert_eq!(repo.list_trash().unwrap().len(), 0);
+        let left: i64 = db
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM clipboard_trash", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
+        // An empty bin returns early instead of snapshotting nothing.
+        assert_eq!(repo.clear_trash().unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn attachment_usage_matches_what_the_sweep_removes() {
+        let _guard = DATA_DIR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (repo, _settings, db) = setup();
+        let data_dir = std::env::temp_dir().join("clipnote-test-attach-usage");
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let attachments = data_dir.join("attachments");
+        std::fs::create_dir_all(&attachments).unwrap();
+        crate::global_state::set_current_data_dir(&data_dir);
+
+        let kept = attachments.join("kept.png");
+        let orphan = attachments.join("orphan.png");
+        let fresh = attachments.join("fresh.png");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(300);
+        std::fs::write(&kept, [1u8; 100]).unwrap();
+        std::fs::write(&orphan, [2u8; 50]).unwrap();
+        std::fs::write(&fresh, [3u8; 10]).unwrap();
+        for path in [&kept, &orphan] {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+        db.lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO clipboard_history (content, content_type, source_app, timestamp,
+                    preview, content_hash, tags, is_pinned, use_count, rich_content,
+                    is_sensitive, created_at)
+                 VALUES (?1, 'image', 'test', 1, 'img', 7, '[]', 0, 1, '', 0, 1)",
+                [kept.to_string_lossy().to_string()],
+            )
+            .unwrap();
+
+        let usage = repo.attachment_usage().unwrap();
+        assert_eq!(
+            usage,
+            AttachmentUsage { files: 3, bytes: 160, orphan_files: 1, orphan_bytes: 50 }
+        );
+        assert_eq!(repo.sweep_orphan_attachments().unwrap(), 1);
+        assert!(!orphan.exists(), "the unreferenced old file is unlinked");
+        assert!(kept.exists(), "a referenced file is never touched");
+        assert!(fresh.exists(), "the 60-second grace spares the fresh file");
+        assert_eq!(repo.sweep_orphan_attachments().unwrap(), 0);
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn attachment_usage_survives_a_path_that_cannot_be_decrypted() {
+        let _guard = DATA_DIR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (repo, _settings, db) = setup();
+        let data_dir = std::env::temp_dir().join("clipnote-test-attach-encrypted");
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let attachments = data_dir.join("attachments");
+        std::fs::create_dir_all(&attachments).unwrap();
+        crate::global_state::set_current_data_dir(&data_dir);
+        std::fs::write(attachments.join("a.png"), [0u8; 12]).unwrap();
+        db.lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO clipboard_history (content, content_type, source_app, timestamp,
+                    preview, content_hash, tags, is_pinned, use_count, rich_content,
+                    is_sensitive, created_at)
+                 VALUES ('dpapi:not-a-valid-ciphertext', 'image', 'test', 1, 'img', 7, '[]', 0, 1, '', 0, 1)",
+                [],
+            )
+            .unwrap();
+        // A row restored under another account cannot be judged; the stats still
+        // report the folder and never mark anything as safe to delete.
+        let usage = repo.attachment_usage().unwrap();
+        assert_eq!(usage.files, 1);
+        assert_eq!(usage.bytes, 12);
+        assert_eq!(usage.orphan_files, 0, "unknown references never green-light a sweep");
+        assert!(repo.sweep_orphan_attachments().is_err());
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
 }
