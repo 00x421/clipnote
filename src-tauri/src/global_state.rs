@@ -6,10 +6,10 @@ pub static LAST_ACTIVE_HWND: AtomicUsize = AtomicUsize::new(0);
 
 /// What the window looked like before snap mode took it over.
 ///
-/// Physical pixels, not logical: the value is written by `outer_size` /
-/// `outer_position` and read back by `set_size` / `set_position`, so keeping it
-/// in the units those calls actually use removes the two floating-point DPI
-/// conversions a logical round trip used to perform.
+/// Physical pixels of the window's *outer* rect, not logical: the value is
+/// written by `outer_size` / `outer_position` and read back through
+/// `set_outer_size` / `set_position` — `set_size` sizes the client area, so the
+/// frame has to be subtracted (see the helper in `commands::snap`).
 ///
 /// The pinned state is deliberately *not* here. `useSnapMode` clears the pin
 /// before calling `snap_enter`, so reading it there would always record `false`;
