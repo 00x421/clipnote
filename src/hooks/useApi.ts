@@ -603,7 +603,11 @@ export interface StorageStats {
   data_dir: string;
   total_bytes: number;
   db_bytes: number;
-  history: { total: number; pinned: number; unpinned: number; sensitive: number; older_30d: number; older_90d: number };
+  history: {
+    total: number; pinned: number; unpinned: number; sensitive: number;
+    sensitive_unpinned: number; sensitive_30d: number; sensitive_90d: number;
+    older_30d: number; older_90d: number;
+  };
   trash: { total: number };
   attachments: { files: number; bytes: number; orphan_files: number; orphan_bytes: number };
   snippets: { total: number; groups: number };

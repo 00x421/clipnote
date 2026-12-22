@@ -577,9 +577,12 @@ impl ClipboardRepo {
     pub fn snapshot_before_cleanup(&self) -> Result<(), String> {
         let data_dir = crate::global_state::get_current_data_dir();
         // A restore swaps the database for an in-memory placeholder; a snapshot
-        // taken now would be empty yet look restorable.
+        // taken now would be empty yet look restorable. Refuse instead of
+        // returning Ok: the caller would go on to delete rows from whatever
+        // database the connection holds once the restore releases it, with no
+        // snapshot of that state.
         if crate::global_state::is_restore_in_progress() {
-            return Ok(());
+            return Err("正在恢复备份，请稍后再试".into());
         }
 
         let snapshots_dir = data_dir.join("snapshots");
@@ -595,10 +598,11 @@ impl ClipboardRepo {
         };
 
         let conn = self.db.lock().map_err(|e| e.to_string())?;
-        conn.execute(
-            &format!("VACUUM INTO '{}'", snapshot_path.display()),
-            [],
-        ).map_err(|e| format!("VACUUM INTO failed: {}", e))?;
+        // VACUUM INTO takes an SQL string literal; a data directory containing
+        // a single quote must be escaped or every cleanup fails to snapshot.
+        let target = snapshot_path.to_string_lossy().replace('\'', "''");
+        conn.execute(&format!("VACUUM INTO '{}'", target), [])
+            .map_err(|e| format!("VACUUM INTO failed: {}", e))?;
         drop(conn);
 
         // Rolling retention: keep last 5 snapshots
@@ -623,6 +627,12 @@ impl ClipboardRepo {
         if retention_days <= 0 {
             return Ok(0);
         }
+        // A backup or restore is using the slot: skip this pass instead of
+        // waiting for the restore to release the connection and then deleting
+        // from the restored database without the snapshot below.
+        let Some(_job) = crate::services::backup_center::try_job() else {
+            return Ok(0);
+        };
 
         self.snapshot_before_cleanup()?;
 
@@ -672,6 +682,9 @@ impl ClipboardRepo {
     /// A pre-cleanup database snapshot is taken first; an empty selection
     /// returns early without paying for one.
     pub fn clear_history(&self, days: i64) -> Result<u64, String> {
+        // Own the backup/restore slot for the whole sweep: without it a restore
+        // can swap the connections between the snapshot and the deletes.
+        let _job = crate::services::backup_center::lock_cleanup_job()?;
         let cutoff = (days > 0).then(|| now_timestamp() - days * 86_400_000);
         {
             let conn = self.read_db.lock().map_err(|e| e.to_string())?;
@@ -754,6 +767,12 @@ impl ClipboardRepo {
         if max_history == 0 || limit == 0 {
             return Ok(0);
         }
+        // Skip while a backup/restore owns the slot: retention's snapshot sits
+        // outside this call, so trimming after a restore finished would evict
+        // from the restored database with no snapshot of it.
+        let Some(_job) = crate::services::backup_center::try_job() else {
+            return Ok(0);
+        };
 
         let conn = self.db.lock().map_err(|e| e.to_string())?;
         let overflow = local_cleanup(&conn, |tx| {
@@ -2005,8 +2024,17 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM clipboard_trash", [], |r| r.get(0))
             .unwrap();
         assert_eq!(left, 0);
+        assert_eq!(
+            std::fs::read_dir(data_dir.join("snapshots")).unwrap().flatten().count(),
+            1,
+            "the emptied bin took one pre-cleanup snapshot"
+        );
         // An empty bin returns early instead of snapshotting nothing.
         assert_eq!(repo.clear_trash().unwrap(), 0);
+        assert_eq!(
+            std::fs::read_dir(data_dir.join("snapshots")).unwrap().flatten().count(),
+            1
+        );
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 

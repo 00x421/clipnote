@@ -46,6 +46,11 @@ pub struct HistoryStats {
     pub pinned: u64,
     pub unpinned: u64,
     pub sensitive: u64,
+    /// Sensitive rows inside each cleanup option's scope, so the confirm
+    /// dialog can say how many of *these* rows the sweep would delete.
+    pub sensitive_unpinned: u64,
+    pub sensitive_30d: u64,
+    pub sensitive_90d: u64,
     /// Unpinned entries older than the cutoff — what each cleanup option would delete.
     pub older_30d: u64,
     pub older_90d: u64,
@@ -235,22 +240,6 @@ fn used_source_apps(conn: &rusqlite::Connection) -> Result<HashSet<String>, Stri
     Ok(apps)
 }
 
-/// Destructive cleanups hold the same job slot as a backup or restore.
-///
-/// Two reasons: a restore swaps both database connections under this slot
-/// while `snapshot_before_cleanup` silently skips its snapshot, so a cleanup
-/// interleaving with one would delete from the restored database without the
-/// promised snapshot; and a cleanup writes a pre-cleanup snapshot and rotates
-/// old ones, which must not race the rotation a backup performs.
-fn lock_backup_job() -> Result<std::sync::MutexGuard<'static, ()>, String> {
-    if crate::global_state::is_restore_in_progress() {
-        return Err("正在恢复备份，请稍后再试".into());
-    }
-    backup_center::JOB
-        .try_lock()
-        .map_err(|_| "备份或恢复正在运行，请稍后重试".to_string())
-}
-
 #[tauri::command(async)]
 pub fn get_storage_stats(state: tauri::State<'_, AppState>) -> Result<StorageStats, String> {
     let data_dir = state.data_dir.lock().map_err(|e| e.to_string())?.clone();
@@ -269,11 +258,24 @@ pub fn get_storage_stats(state: tauri::State<'_, AppState>) -> Result<StorageSta
             "SELECT COUNT(*) FROM clipboard_history WHERE is_sensitive = 1",
             None,
         )?;
+        let sensitive_unpinned = scalar(
+            &conn,
+            "SELECT COUNT(*) FROM clipboard_history WHERE is_sensitive = 1 AND is_pinned = 0",
+            None,
+        )?;
         let older = |days: i64| {
             scalar(
                 &conn,
                 "SELECT COUNT(*) FROM clipboard_history
                  WHERE is_pinned = 0 AND timestamp < ?1",
+                Some(now - days * 86_400_000),
+            )
+        };
+        let sensitive_older = |days: i64| {
+            scalar(
+                &conn,
+                "SELECT COUNT(*) FROM clipboard_history
+                 WHERE is_sensitive = 1 AND is_pinned = 0 AND timestamp < ?1",
                 Some(now - days * 86_400_000),
             )
         };
@@ -289,6 +291,9 @@ pub fn get_storage_stats(state: tauri::State<'_, AppState>) -> Result<StorageSta
                 pinned,
                 unpinned: total.saturating_sub(pinned),
                 sensitive,
+                sensitive_unpinned,
+                sensitive_30d: sensitive_older(30)?,
+                sensitive_90d: sensitive_older(90)?,
                 older_30d: older(30)?,
                 older_90d: older(90)?,
             },
@@ -354,15 +359,64 @@ pub fn get_storage_stats(state: tauri::State<'_, AppState>) -> Result<StorageSta
     })
 }
 
+// ── Library cleanups (snippets / file favourites) ────────────
+
+fn snippet_row_count(conn: &rusqlite::Connection) -> Result<u64, String> {
+    Ok(scalar(conn, "SELECT COUNT(*) FROM snippets", None)?
+        + scalar(conn, "SELECT COUNT(*) FROM snippet_groups", None)?)
+}
+
+/// Empty both snippet tables and record that the user cleared them on purpose.
+///
+/// `seed_default_snippets` reseeds a database whose `snippet_groups` is empty
+/// on every open (startup, restore, data-path migration), so without the flag
+/// the 19 default snippets would come back after a restart.
+fn clear_snippet_tables(conn: &rusqlite::Connection) -> Result<u64, String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let removed_items = tx
+        .execute("DELETE FROM snippets", [])
+        .map_err(|e| e.to_string())? as u64;
+    // Groups left behind by the delete above are clutter the same action clears.
+    let removed_groups = tx
+        .execute("DELETE FROM snippet_groups", [])
+        .map_err(|e| e.to_string())? as u64;
+    tx.execute(
+        "INSERT INTO settings(key, value) VALUES ('db.snippets_cleared', 'true')
+         ON CONFLICT(key) DO UPDATE SET value = 'true'",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(removed_items + removed_groups)
+}
+
+fn file_favorite_row_count(conn: &rusqlite::Connection) -> Result<u64, String> {
+    Ok(scalar(conn, "SELECT COUNT(*) FROM file_favorites", None)?
+        + scalar(conn, "SELECT COUNT(*) FROM file_groups", None)?)
+}
+
+/// Only the records go: the files on disk are the user's own and untouched.
+fn clear_file_favorite_tables(conn: &rusqlite::Connection) -> Result<u64, String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let removed_items = tx
+        .execute("DELETE FROM file_favorites", [])
+        .map_err(|e| e.to_string())? as u64;
+    let removed_groups = tx
+        .execute("DELETE FROM file_groups", [])
+        .map_err(|e| e.to_string())? as u64;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(removed_items + removed_groups)
+}
+
 /// Delete unpinned history entries older than `days` days. `days: null` means
 /// every unpinned entry; pinned entries are never touched by this sweep.
+/// The repository method takes the backup/restore job slot itself.
 #[tauri::command(async)]
 pub fn clear_history(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     days: Option<i64>,
 ) -> Result<u64, String> {
-    let _job = lock_backup_job()?;
     let days = match days {
         Some(d) if d < 0 => return Err("天数不能为负".into()),
         Some(d) => d,
@@ -376,12 +430,12 @@ pub fn clear_history(
     Ok(removed)
 }
 
+/// The repository method takes the backup/restore job slot itself.
 #[tauri::command(async)]
 pub fn clear_trash(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<u64, String> {
-    let _job = lock_backup_job()?;
     let removed = state.clipboard_repo.clear_trash()?;
     if removed > 0 {
         let _ = app.emit("backup-center-changed", ());
@@ -391,8 +445,11 @@ pub fn clear_trash(
 
 /// Unlink attachments no row references any more. Returns files removed;
 /// files younger than the 60-second grace are kept by both the stats and this.
+/// Takes the job slot: a backup zips the same directory and a midway file
+/// removal would abort the whole archive.
 #[tauri::command(async)]
 pub fn cleanup_orphan_attachments(state: tauri::State<'_, AppState>) -> Result<u64, String> {
+    let _job = backup_center::lock_cleanup_job()?;
     state.clipboard_repo.sweep_orphan_attachments().map(|n| n as u64)
 }
 
@@ -401,29 +458,19 @@ pub fn clear_all_snippets(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<u64, String> {
-    let _job = lock_backup_job()?;
-    let (items, groups) = {
+    let _job = backup_center::lock_cleanup_job()?;
+    let pending = {
         let conn = state.read_db.lock().map_err(|e| e.to_string())?;
-        (
-            scalar(&conn, "SELECT COUNT(*) FROM snippets", None)?,
-            scalar(&conn, "SELECT COUNT(*) FROM snippet_groups", None)?,
-        )
+        snippet_row_count(&conn)?
     };
-    if items == 0 && groups == 0 {
+    if pending == 0 {
         return Ok(0);
     }
     state.clipboard_repo.snapshot_before_cleanup()?;
-    let conn = state.db.lock().map_err(|e| e.to_string())?;
-    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-    let removed_items = tx
-        .execute("DELETE FROM snippets", [])
-        .map_err(|e| e.to_string())? as u64;
-    // Groups left behind by the delete above are clutter the same action clears.
-    let removed_groups = tx
-        .execute("DELETE FROM snippet_groups", [])
-        .map_err(|e| e.to_string())? as u64;
-    tx.commit().map_err(|e| e.to_string())?;
-    let removed = removed_items + removed_groups;
+    let removed = {
+        let conn = state.db.lock().map_err(|e| e.to_string())?;
+        clear_snippet_tables(&conn)?
+    };
     if removed > 0 {
         let _ = app.emit("backup-center-changed", ());
     }
@@ -435,29 +482,19 @@ pub fn clear_all_file_favorites(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<u64, String> {
-    let _job = lock_backup_job()?;
-    let (items, groups) = {
+    let _job = backup_center::lock_cleanup_job()?;
+    let pending = {
         let conn = state.read_db.lock().map_err(|e| e.to_string())?;
-        (
-            scalar(&conn, "SELECT COUNT(*) FROM file_favorites", None)?,
-            scalar(&conn, "SELECT COUNT(*) FROM file_groups", None)?,
-        )
+        file_favorite_row_count(&conn)?
     };
-    if items == 0 && groups == 0 {
+    if pending == 0 {
         return Ok(0);
     }
     state.clipboard_repo.snapshot_before_cleanup()?;
-    let conn = state.db.lock().map_err(|e| e.to_string())?;
-    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-    // Only the records go: the files on disk are the user's own and are untouched.
-    let removed_items = tx
-        .execute("DELETE FROM file_favorites", [])
-        .map_err(|e| e.to_string())? as u64;
-    let removed_groups = tx
-        .execute("DELETE FROM file_groups", [])
-        .map_err(|e| e.to_string())? as u64;
-    tx.commit().map_err(|e| e.to_string())?;
-    let removed = removed_items + removed_groups;
+    let removed = {
+        let conn = state.db.lock().map_err(|e| e.to_string())?;
+        clear_file_favorite_tables(&conn)?
+    };
     if removed > 0 {
         let _ = app.emit("backup-center-changed", ());
     }
@@ -470,7 +507,7 @@ pub fn cleanup_unused_tags(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<u64, String> {
-    let _job = lock_backup_job()?;
+    let _job = backup_center::lock_cleanup_job()?;
     let (_, unused) = state.tag_repo.usage()?;
     if unused == 0 {
         return Ok(0);
@@ -484,8 +521,8 @@ pub fn cleanup_unused_tags(
 }
 
 /// Remove managed backup archives (`keep3` = keep newest three, `days7` =
-/// delete older than seven days). Manual exports are never selected. Holds the
-/// same job slot and directory lock as a backup so rotation cannot race it.
+/// delete older than seven days). Manual exports are never selected. Takes the
+/// job slot and directory lock a backup takes so rotation cannot race it.
 #[tauri::command(async)]
 pub fn cleanup_old_backups(
     app: tauri::AppHandle,
@@ -493,7 +530,7 @@ pub fn cleanup_old_backups(
     mode: String,
 ) -> Result<CleanupOutcome, String> {
     let mode = backup_center::BackupCleanup::parse(&mode)?;
-    let _job = lock_backup_job()?;
+    let _job = backup_center::lock_cleanup_job()?;
     let dir = backup_center::root(&state)?;
     let _lock = backup_center::lock_dir(&dir)?;
     let (removed, freed_bytes) = backup_center::prune_local(&dir, mode)?;
@@ -506,11 +543,12 @@ pub fn cleanup_old_backups(
     })
 }
 
-/// Delete the diagnostic log and the icon cache files no history row uses.
-/// Icons for apps the history still names are kept: the icon lookup is by app
-/// name only, so a removed one could not be re-extracted for those rows.
+/// Delete the diagnostic log and the icon cache files no history or bin row
+/// names. Icons for apps those rows still name are kept: the icon lookup is by
+/// app name only, so a removed one could not be re-extracted for them.
 #[tauri::command(async)]
 pub fn cleanup_cache(state: tauri::State<'_, AppState>) -> Result<CleanupOutcome, String> {
+    let _job = backup_center::lock_cleanup_job()?;
     let data_dir = state.data_dir.lock().map_err(|e| e.to_string())?.clone();
     let used = {
         let conn = state.read_db.lock().map_err(|e| e.to_string())?;
@@ -553,9 +591,9 @@ pub fn cleanup_cache(state: tauri::State<'_, AppState>) -> Result<CleanupOutcome
 /// the WAL back into the main file. No rows are deleted.
 #[tauri::command(async)]
 pub fn compact_database(state: tauri::State<'_, AppState>) -> Result<CompactOutcome, String> {
-    if crate::global_state::is_restore_in_progress() {
-        return Err("正在恢复备份，请稍后再试".into());
-    }
+    // The job slot keeps VACUUM off a backup's connection wait, a restore's
+    // in-memory placeholder and a migration's swapped connections.
+    let _job = backup_center::lock_cleanup_job()?;
     let data_dir = state.data_dir.lock().map_err(|e| e.to_string())?.clone();
     let before_bytes = db_usage(&data_dir);
     let db = state.db.lock().map_err(|e| e.to_string())?;
@@ -616,5 +654,84 @@ mod tests {
         let used: HashSet<String> = ["chrome".to_string()].into_iter().collect();
         assert_eq!(icon_usage(&icons, &used), (2, 30, 1, 20));
         assert_eq!(icon_usage(&dir.path().join("missing"), &used), (0, 0, 0, 0));
+    }
+
+    fn memory_db() -> rusqlite::Connection {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::infrastructure::repository::migrations::run_migrations(&conn).unwrap();
+        conn
+    }
+
+    #[test]
+    fn clearing_snippets_counts_groups_and_blocks_reseeding() {
+        let conn = memory_db();
+        crate::infrastructure::repository::migrations::seed_default_snippets(&conn).unwrap();
+        let seeded = snippet_row_count(&conn).unwrap();
+        assert!(seeded > 2, "seeded defaults exist");
+        assert_eq!(clear_snippet_tables(&conn).unwrap(), seeded);
+        assert_eq!(snippet_row_count(&conn).unwrap(), 0);
+        // The recorded clear keeps the next open (startup/restore/migration)
+        // from bringing the default snippets back.
+        crate::infrastructure::repository::migrations::seed_default_snippets(&conn).unwrap();
+        assert_eq!(snippet_row_count(&conn).unwrap(), 0);
+        // A groups-only state is counted and cleared too.
+        conn.execute(
+            "INSERT INTO snippet_groups (name, sort_order, created_at) VALUES ('only group', 0, 1)",
+            [],
+        )
+        .unwrap();
+        assert_eq!(snippet_row_count(&conn).unwrap(), 1);
+        assert_eq!(clear_snippet_tables(&conn).unwrap(), 1);
+    }
+
+    #[test]
+    fn clearing_file_favorites_counts_records_and_groups() {
+        let conn = memory_db();
+        conn.execute(
+            "INSERT INTO file_groups (name, sort_order, created_at) VALUES ('g', 0, 1)",
+            [],
+        )
+        .unwrap();
+        let gid = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO file_favorites (group_id, path, name, is_folder, sort_order, created_at)
+             VALUES (?1, 'C:/a.txt', 'a.txt', 0, 0, 1)",
+            [gid],
+        )
+        .unwrap();
+        assert_eq!(file_favorite_row_count(&conn).unwrap(), 2);
+        assert_eq!(clear_file_favorite_tables(&conn).unwrap(), 2);
+        assert_eq!(file_favorite_row_count(&conn).unwrap(), 0);
+        assert_eq!(clear_file_favorite_tables(&conn).unwrap(), 0);
+    }
+
+    #[test]
+    fn used_source_apps_spans_history_and_the_bin() {
+        let conn = memory_db();
+        conn.execute(
+            "INSERT INTO clipboard_history (content, content_type, source_app, timestamp, preview,
+                content_hash, tags, is_pinned, use_count, rich_content, is_sensitive, created_at)
+             VALUES ('h', 'text', 'Chrome', 1, 'h', 1, '[]', 0, 1, '', 0, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO clipboard_trash (id, deleted_at, content, content_type, source_app,
+                timestamp, preview, content_hash, tags, is_pinned, use_count)
+             VALUES (1, 1, 't', 'text', 'Firefox', 1, 't', 2, '[]', 0, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO clipboard_history (content, content_type, source_app, timestamp, preview,
+                content_hash, tags, is_pinned, use_count, rich_content, is_sensitive, created_at)
+             VALUES ('s', 'text', '', 1, 's', 3, '[]', 0, 1, '', 0, 1)",
+            [],
+        )
+        .unwrap();
+        let apps = used_source_apps(&conn).unwrap();
+        assert!(apps.contains("chrome"));
+        assert!(apps.contains("firefox"), "bin rows are restorable and keep their icon");
+        assert_eq!(apps.len(), 2, "empty app names are ignored");
     }
 }

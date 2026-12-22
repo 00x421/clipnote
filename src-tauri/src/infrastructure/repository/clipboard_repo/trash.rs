@@ -244,6 +244,9 @@ impl ClipboardRepo {
     /// until something purges them). Takes the same pre-cleanup snapshot as
     /// every other destructive cleanup; an empty bin returns early.
     pub fn clear_trash(&self) -> Result<u64, String> {
+        // Same rule as `clear_history`: a restore must not slip between the
+        // snapshot and the delete.
+        let _job = crate::services::backup_center::lock_cleanup_job()?;
         let pending: i64 = {
             let conn = self.read_db.lock().map_err(|e| e.to_string())?;
             conn.query_row("SELECT COUNT(*) FROM clipboard_trash", [], |r| r.get(0))

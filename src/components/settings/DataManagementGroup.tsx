@@ -12,17 +12,32 @@ function useProgress(eventName: string, active: boolean) {
   const [done, setDone] = useState(false);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      // A finished run must not leave `done` behind: the next run would look
+      // complete the moment it starts, and the migration effect keys on it.
+      setProgress(0);
+      setDone(false);
+      return;
+    }
     setProgress(0);
     setDone(false);
+    let cancelled = false;
     let unlisten: (() => void) | null = null;
     import('@tauri-apps/api/event').then(({ listen }) =>
       listen<number>(eventName, (e) => {
         setProgress(e.payload);
         if (e.payload >= 100) setDone(true);
-      }).then(fn => { unlisten = fn; })
-    );
-    return () => { unlisten?.(); };
+      })
+    ).then(fn => {
+      // The effect may be cleaned up before the dynamic import resolves;
+      // register-then-remove so no listener outlives the operation.
+      if (cancelled) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
   }, [active, eventName]);
 
   return { progress, done };
@@ -150,9 +165,12 @@ export function DataManagementGroup() {
     const count = days === null ? stats.history.unpinned : days === 30 ? stats.history.older_30d : stats.history.older_90d;
     if (count === 0) return;
     const scope = days === null ? '全部未置顶的' : `${days} 天前的`;
+    const sensitive = days === null
+      ? stats.history.sensitive_unpinned
+      : days === 30 ? stats.history.sensitive_30d : stats.history.sensitive_90d;
     const notes: string[] = [];
     if (stats.history.pinned > 0) notes.push(`置顶的 ${stats.history.pinned} 条不会被清理。`);
-    if (stats.history.sensitive > 0) notes.push(`标记为敏感的记录（共 ${stats.history.sensitive} 条）也会一并删除。`);
+    if (sensitive > 0) notes.push(`其中标记为敏感的记录 ${sensitive} 条也会一并删除。`);
     const text = [
       `永久删除 ${count} 条${scope}历史记录？`,
       ...notes,
