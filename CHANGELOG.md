@@ -5,6 +5,13 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.4.1] - 2026-12-22
+
+### 修复
+
+- 修复把窗口拖到屏幕顶部贴靠后再进入靠贴模式时，面板自身的尺寸被当成原窗口几何记下、退出靠贴后窗口只剩一条 212 px 高的横条显示主界面的问题。贴靠状态下进入靠贴不再丢失原窗口尺寸，退出还原不再逐次放大窗口。
+- NSIS 安装包改用应用图标（此前一直沿用 Tauri 默认图标）；重新生成整套 PNG / ICNS / Microsoft Store 图标资源。
+
 ## [0.4.0] - 2026-12-21
 
 ### 新增
@@ -189,7 +196,8 @@
 
 > v0.1.11 及更早版本未逐条追溯。
 
-[未发布]: https://github.com/00x421/clipnote/compare/v0.4.0...HEAD
+[未发布]: https://github.com/00x421/clipnote/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/00x421/clipnote/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/00x421/clipnote/compare/v0.3.0...v0.4.0
 [0.2.1]: https://github.com/00x421/clipnote/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/00x421/clipnote/compare/v0.1.13...v0.2.0
