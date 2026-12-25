@@ -38,7 +38,11 @@ impl Config {
             log_retention: Duration::from_secs(30 * 24 * 3600),
             tombstone_retention: Duration::from_secs(180 * 24 * 3600),
             ping_interval: Duration::from_secs(30),
-            pong_timeout: Duration::from_secs(10),
+            // Generous on purpose: the answer only has to prove the socket is
+            // still there. A device applying a large snapshot or downloading
+            // image blobs does not read its socket for tens of seconds, and a
+            // timeout that short drops a working connection mid-sync.
+            pong_timeout: Duration::from_secs(120),
         }
     }
 

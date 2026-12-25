@@ -334,7 +334,11 @@ pub enum ClientMessage {
     },
     Ack { seq: u64 },
     Push { cmds: Vec<Command> },
-    /// Sent after a snapshot. The server answers with the same message type.
+    /// Sent right after `welcome`, on every connection — not only after a
+    /// snapshot. The server answers with what it has never seen and what it
+    /// has deleted, which is the only way entries kept while this device was
+    /// offline can be uploaded. Any `delta` resume skips the snapshot, so a
+    /// device that only reported after one would never mention them.
     Inventory { hashes: Vec<i64> },
     Pong,
 }

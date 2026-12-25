@@ -59,12 +59,16 @@ impl TestServer {
 }
 
 fn uuid_like() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
+    // The clock alone is not enough on Windows: parallel tests can start
+    // within one clock tick and would then share a data directory.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    format!("{}-{}", std::process::id(), nanos)
+    format!("{}-{}-{}", std::process::id(), nanos, NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -581,4 +585,73 @@ async fn data_blocks_round_trip_and_bad_names_are_not_found() {
         .await
         .unwrap();
     assert_eq!(health.status(), 200);
+}
+
+/// The ping the server sends is the protocol's text `Ping`, and the answer is
+/// the protocol's text `Pong`. Both sides went through the same code path as a
+/// WebSocket control frame once, and the two were confused: an answered probe
+/// has to keep this very socket alive across many intervals.
+#[tokio::test]
+async fn a_device_that_answers_pings_keeps_one_connection() {
+    let server = TestServer::start_with(|c| {
+        c.ping_interval = Duration::from_millis(60);
+        c.pong_timeout = Duration::from_millis(40);
+    })
+    .await;
+    let mut ws = ready(&server, "dev-a").await;
+
+    for _ in 0..8 {
+        match recv(&mut ws).await {
+            ServerMessage::Ping => send(&mut ws, ClientMessage::Pong).await,
+            other => panic!("expected a ping, got {other:?}"),
+        }
+    }
+
+    // The same socket still works: no reconnect happened.
+    send(&mut ws, ClientMessage::Push { cmds: vec![upsert(1, 4242)] }).await;
+    loop {
+        match recv(&mut ws).await {
+            ServerMessage::Ping => send(&mut ws, ClientMessage::Pong).await,
+            ServerMessage::Pushed { results } => {
+                assert!(results[0].ok);
+                break;
+            }
+            ServerMessage::Ops { .. } => {}
+            other => panic!("unexpected message on a live connection: {other:?}"),
+        }
+    }
+}
+
+/// A device that has gone silent (a half-open socket delivers nothing at all)
+/// is given up on when the probe's timeout expires — not sooner, and not
+/// renewed forever on every interval.
+#[tokio::test]
+async fn one_unanswered_probe_ends_the_session_when_its_timeout_expires() {
+    let server = TestServer::start_with(|c| {
+        c.ping_interval = Duration::from_millis(40);
+        c.pong_timeout = Duration::from_millis(300);
+    })
+    .await;
+    let mut ws = ready(&server, "dev-a").await;
+
+    let opened = std::time::Instant::now();
+    let mut pings = 0;
+    loop {
+        match tokio::time::timeout(Duration::from_millis(1500), ws.next()).await {
+            Ok(Some(Ok(Message::Text(text)))) => {
+                match clipnote_sync_protocol::from_json::<ServerMessage>(&text).unwrap() {
+                    ServerMessage::Ping => pings += 1,
+                    other => panic!("unexpected message: {other:?}"),
+                }
+            }
+            Ok(Some(Ok(Message::Close(_)))) | Ok(None) | Ok(Some(Err(_))) => break,
+            Ok(Some(Ok(_))) => continue,
+            Err(_) => panic!("the server kept a silent connection open past its timeout"),
+        }
+    }
+    assert_eq!(pings, 1, "an unanswered probe must not be renewed every interval");
+    assert!(
+        opened.elapsed() >= Duration::from_millis(300),
+        "the connection was closed before the pong timeout expired"
+    );
 }

@@ -393,6 +393,21 @@ impl<'a> Session<'a> {
                 if changed && mode == ResumeMode::Delta {
                     return Ok(Flow::Stop);
                 }
+
+                // Tell the server what this device already has, on every
+                // connection. The outbox triggers only cover writes made while
+                // this device was running, so entries kept while it was offline
+                // — or from before it ever synced — are unknown to the server;
+                // they never enter the outbox by themselves. The server answers
+                // with the hashes it has never seen (we queue them) and the ones
+                // it has deleted (we drop them), which is also how deletions made
+                // while we were offline reach us. Sending it only after a
+                // snapshot would leave every `delta` resume without it.
+                let inventory = {
+                    let state = self.state();
+                    apply::local_inventory(&state, 5000)?
+                };
+                super::send_message(sink, &ClientMessage::Inventory { hashes: inventory }).await?;
                 Ok(Flow::Continue)
             }
 
@@ -402,7 +417,7 @@ impl<'a> Session<'a> {
                 meta,
                 done,
             } => {
-                self.apply_snapshot(sink, seq, entries, meta, done).await?;
+                self.apply_snapshot(seq, entries, meta, done).await?;
                 Ok(Flow::Continue)
             }
 
@@ -596,18 +611,13 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    async fn apply_snapshot<S>(
+    async fn apply_snapshot(
         &mut self,
-        sink: &mut S,
         seq: u64,
         entries: Vec<clipnote_sync_protocol::SyncEntry>,
         meta: Vec<clipnote_sync_protocol::Meta>,
         done: bool,
-    ) -> Result<(), String>
-    where
-        S: futures_util::Sink<Message> + Unpin,
-        S::Error: std::fmt::Display,
-    {
+    ) -> Result<(), String> {
         let images: Vec<i64> = entries
             .iter()
             .filter(|entry| entry.content_type == "image")
@@ -648,13 +658,6 @@ impl<'a> Session<'a> {
 
         if done {
             info!("[live-sync] snapshot applied at seq {seq}");
-            // Tell the server what this device already has, so a fresh pairing
-            // uploads the local entries the server has never heard of.
-            let inventory = {
-                let state = self.state();
-                apply::local_inventory(&state, 5000)?
-            };
-            super::send_message(sink, &ClientMessage::Inventory { hashes: inventory }).await?;
         }
         Ok(())
     }

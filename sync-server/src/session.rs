@@ -18,6 +18,7 @@ use clipnote_sync_protocol::{
 use futures_util::{SinkExt, StreamExt};
 use log::{debug, info, warn};
 use tokio::sync::mpsc;
+use tokio::time::Instant;
 
 use crate::db;
 use crate::hub::Hub;
@@ -214,6 +215,74 @@ async fn handshake_and_stream(
     Ok(false)
 }
 
+/// How often a device is probed and how long an unanswered probe may stand.
+///
+/// A probe is only sent when none is outstanding. Re-arming the clock on every
+/// interval compares the wrong age: with a timeout shorter than the interval
+/// it closes a healthy connection on the very next tick, and with a longer one
+/// it re-arms forever and never closes a dead connection.
+///
+/// Any frame from the device counts as an answer. The protocol's `pong` is an
+/// ordinary text message, not a WebSocket control frame, so watching only the
+/// control frames answered the ping and still dropped the connection at every
+/// interval. A half-open socket delivers nothing at all, so "no frame of any
+/// kind arrived" is the condition worth testing.
+struct KeepAlive {
+    ping_interval: Duration,
+    pong_timeout: Duration,
+    /// When the unanswered probe went out, if one is outstanding.
+    awaiting_since: Option<Instant>,
+    /// When the next probe is due while nothing is outstanding.
+    next_ping_at: Instant,
+}
+
+/// What the loop does when the keepalive deadline arrives.
+#[derive(Debug, PartialEq, Eq)]
+enum Probe {
+    Send,
+    GiveUp,
+    /// The deadline arrived before the outstanding probe expired; wait it out.
+    Wait,
+}
+
+impl KeepAlive {
+    fn new(now: Instant, ping_interval: Duration, pong_timeout: Duration) -> Self {
+        Self {
+            ping_interval,
+            pong_timeout,
+            awaiting_since: None,
+            next_ping_at: now + ping_interval,
+        }
+    }
+
+    /// Any inbound frame proves the device is still there.
+    fn saw_frame(&mut self) {
+        self.awaiting_since = None;
+    }
+
+    /// The instant the loop has to come back for the keepalive.
+    fn deadline(&self) -> Instant {
+        match self.awaiting_since {
+            Some(since) => since + self.pong_timeout,
+            None => self.next_ping_at,
+        }
+    }
+
+    fn on_deadline(&mut self, now: Instant) -> Probe {
+        match self.awaiting_since {
+            None => {
+                self.awaiting_since = Some(now);
+                self.next_ping_at = now + self.ping_interval;
+                Probe::Send
+            }
+            Some(since) if now.saturating_duration_since(since) >= self.pong_timeout => {
+                Probe::GiveUp
+            }
+            Some(_) => Probe::Wait,
+        }
+    }
+}
+
 /// Pump both directions until either side ends the conversation.
 async fn live_loop(
     ctx: &SessionContext,
@@ -223,11 +292,10 @@ async fn live_loop(
     ping_interval: &Duration,
     pong_timeout: &Duration,
 ) -> Result<(), String> {
-    let mut ping = tokio::time::interval(*ping_interval);
-    ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut awaiting_pong: Option<tokio::time::Instant> = None;
+    let mut keep_alive = KeepAlive::new(Instant::now(), *ping_interval, *pong_timeout);
 
     loop {
+        let wake_at = keep_alive.deadline();
         tokio::select! {
             from_hub = live_rx.recv() => {
                 match from_hub {
@@ -243,6 +311,8 @@ async fn live_loop(
             incoming = socket.next() => {
                 let Some(frame) = incoming else { return Ok(()) };
                 let frame = frame.map_err(|e| e.to_string())?;
+                // Before anything else: a frame arrived, so the device is alive.
+                keep_alive.saw_frame();
                 match frame {
                     Message::Text(text) => {
                         let message: ClientMessage = match clipnote_sync_protocol::from_json(&text) {
@@ -261,23 +331,20 @@ async fn live_loop(
                             return Ok(());
                         }
                     }
-                    Message::Pong(_) | Message::Ping(_) => {
-                        awaiting_pong = None;
-                    }
+                    Message::Pong(_) | Message::Ping(_) | Message::Binary(_) => {}
                     Message::Close(_) => return Ok(()),
-                    Message::Binary(_) => {}
                 }
             }
 
-            _ = ping.tick() => {
-                if let Some(since) = awaiting_pong {
-                    if since.elapsed() >= *pong_timeout {
-                        debug!("device {device_id} stopped answering pings");
+            _ = tokio::time::sleep_until(wake_at) => {
+                match keep_alive.on_deadline(Instant::now()) {
+                    Probe::Send => send(socket, &ServerMessage::Ping).await?,
+                    Probe::GiveUp => {
+                        info!("device {device_id} stopped answering pings; closing the session");
                         return Ok(());
                     }
+                    Probe::Wait => {}
                 }
-                send(socket, &ServerMessage::Ping).await?;
-                awaiting_pong = Some(tokio::time::Instant::now());
             }
         }
     }
@@ -369,4 +436,64 @@ async fn send(socket: &mut WebSocket, message: &ServerMessage) -> Result<(), Str
         .send(Message::Text(text.into()))
         .await
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn start() -> Instant {
+        Instant::now()
+    }
+
+    #[test]
+    fn an_answered_probe_is_followed_by_the_next_probe_not_by_a_disconnect() {
+        // The protocol's pong is a text frame, not a control frame: it has to
+        // clear the outstanding probe. This is the regression that closed every
+        // connection once per interval.
+        let now = start();
+        let interval = Duration::from_secs(30);
+        let timeout = Duration::from_secs(10);
+        let mut keep_alive = KeepAlive::new(now, interval, timeout);
+
+        let mut t = now;
+        for _ in 0..5 {
+            t += interval;
+            assert_eq!(keep_alive.deadline(), t);
+            assert_eq!(keep_alive.on_deadline(t), Probe::Send);
+            // The device answers well inside the timeout; the next probe is
+            // still due one interval after the previous one, not earlier.
+            keep_alive.saw_frame();
+        }
+    }
+
+    #[test]
+    fn a_probe_without_an_answer_ends_the_session_at_the_timeout() {
+        let now = start();
+        let interval = Duration::from_secs(30);
+        let timeout = Duration::from_secs(120);
+        let mut keep_alive = KeepAlive::new(now, interval, timeout);
+
+        let first = now + interval;
+        assert_eq!(keep_alive.on_deadline(first), Probe::Send);
+        // The probe is not renewed while it is outstanding: the timeout, not
+        // the next ping tick, decides when the device is given up on.
+        assert_eq!(keep_alive.deadline(), first + timeout);
+        assert_eq!(keep_alive.on_deadline(first + timeout / 2), Probe::Wait);
+        assert_eq!(keep_alive.on_deadline(first + timeout), Probe::GiveUp);
+    }
+
+    #[test]
+    fn another_frame_counts_as_an_answer_too() {
+        // A device that is busy pushing still sends text frames; those prove it
+        // is alive just as well as an explicit pong.
+        let now = start();
+        let mut keep_alive = KeepAlive::new(now, Duration::from_secs(30), Duration::from_secs(120));
+        let first = now + Duration::from_secs(30);
+        assert_eq!(keep_alive.on_deadline(first), Probe::Send);
+        keep_alive.saw_frame();
+        // Next probe one whole interval after the first, not one timeout.
+        assert_eq!(keep_alive.deadline(), first + Duration::from_secs(30));
+        assert_eq!(keep_alive.on_deadline(first + Duration::from_secs(30)), Probe::Send);
+    }
 }
