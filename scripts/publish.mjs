@@ -6,7 +6,8 @@
 //
 // Usage:
 //   npm run publish -- "release notes text"
-//   node scripts/publish.mjs "release notes text"
+//   node scripts/publish.mjs --skip-build "release notes text"
+//   node scripts/publish.mjs --check
 //
 // Prereqs:
 //   - .env contains TAURI_SIGNING_PRIVATE_KEY + TAURI_SIGNING_PRIVATE_KEY_PASSWORD
@@ -25,13 +26,18 @@ const REPO = '00x421/clipnote';
 const RELEASES_URL = `https://github.com/${REPO}/releases`;
 const UPDATE_ENDPOINT = `${RELEASES_URL}/latest/download/latest.json`;
 
-const notes = process.argv[2] || 'ClipNote release';
+const argv = process.argv.slice(2);
+const flags = new Set(argv.filter(arg => arg.startsWith('--')));
+for (const flag of flags) {
+  if (flag !== '--check' && flag !== '--skip-build') throw new Error(`未知发布参数: ${flag}`);
+}
+const checkOnly = flags.has('--check');
+const skipBuild = flags.has('--skip-build');
+const notes = argv.filter(arg => !arg.startsWith('--')).join(' ') || 'ClipNote release';
 
 // 1. Read version from package.json
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 const version = pkg.version;
-const checkOnly = process.argv[2] === '--check';
-if (process.argv[2]?.startsWith('--') && !checkOnly) throw new Error('未知发布参数');
 const config = JSON.parse(readFileSync(join(ROOT, 'src-tauri/tauri.conf.json'), 'utf8'));
 const cargo = readFileSync(join(ROOT, 'src-tauri/Cargo.toml'), 'utf8');
 const cargoVersion = cargo.split('[package]')[1]?.split(/^\[/m)[0].match(/^version\s*=\s*"([^"]+)"/m)?.[1];
@@ -44,10 +50,10 @@ if (!config.plugins.updater.endpoints.includes(UPDATE_ENDPOINT)) {
 if (execSync('git status --porcelain', { cwd: ROOT, encoding: 'utf8' }).trim()) {
   console.warn('工作区有未提交改动，已有安装包不能证明包含当前改动。');
 }
-console.log(checkOnly ? '检查现有安装包' : '构建并发布', version);
+console.log(checkOnly ? '检查现有安装包' : skipBuild ? '跳过构建并发布' : '构建并发布', version);
 
 // 2. Build signed artifacts (loads .env via dotenv-cli)
-if (!checkOnly) {
+if (!checkOnly && !skipBuild) {
   for (const command of ['npm test', 'cargo test --lib --manifest-path src-tauri/Cargo.toml', 'npm run build:signed']) {
     execSync(command, { cwd: ROOT, stdio: 'inherit' });
   }
@@ -133,6 +139,9 @@ console.log('==> latest.json:');
 console.log(JSON.stringify(manifest, null, 2));
 
 // 6. Publish the GitHub Release with the authenticated gh CLI.
+// The repo has immutable releases enabled, so published assets can never be
+// changed. Assets are uploaded to a draft first and the release is published
+// only after every upload succeeded; a published release must not be touched.
 try {
   execSync('gh auth status', { stdio: 'ignore' });
 } catch {
@@ -143,25 +152,34 @@ try {
 } catch {
   throw new Error(`缺少标签 ${tag}，请先创建并推送：git tag ${tag} && git push origin ${tag}`);
 }
-let releaseExists = true;
+let releaseDraft = null;
 try {
-  execSync(`gh release view ${tag} --repo ${REPO}`, { stdio: 'ignore' });
+  const raw = execSync(`gh release view ${tag} --repo ${REPO} --json isDraft`, {
+    cwd: ROOT,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  releaseDraft = JSON.parse(raw).isDraft;
 } catch {
-  releaseExists = false;
+  releaseDraft = null;
 }
-const releaseArgs = `--repo ${REPO} --title "${tag}" --notes-file "${notesPath}"`;
-if (releaseExists) {
-  console.log(`==> Updating existing release ${tag}...`);
-  execSync(`gh release edit ${tag} ${releaseArgs}`, { stdio: 'inherit' });
+if (releaseDraft === false) {
+  throw new Error(`Release ${tag} 已发布且不可修改（仓库启用了不可变发布）；请提升版本号，或先手动删除该 Release 再重试`);
+}
+if (releaseDraft === true) {
+  console.log(`==> Updating draft release ${tag}...`);
+  execSync(`gh release edit ${tag} --repo ${REPO} --title "${tag}" --notes-file "${notesPath}"`, { stdio: 'inherit' });
 } else {
-  console.log(`==> Creating release ${tag}...`);
-  execSync(`gh release create ${tag} ${releaseArgs}`, { stdio: 'inherit' });
+  console.log(`==> Creating draft release ${tag}...`);
+  execSync(`gh release create ${tag} --repo ${REPO} --draft --title "${tag}" --notes-file "${notesPath}"`, { stdio: 'inherit' });
 }
 console.log('==> Uploading artifacts...');
-execSync(
-  `gh release upload ${tag} --repo ${REPO} --clobber "${join(bundleDir, setupExeName)}" "${join(bundleDir, setupSigName)}" "${latestJsonPath}" "${checksumPath}"`,
-  { stdio: 'inherit' }
-);
+const assets = [join(bundleDir, setupExeName), join(bundleDir, setupSigName), latestJsonPath, checksumPath]
+  .map(p => `"${p}"`)
+  .join(' ');
+execSync(`gh release upload ${tag} --repo ${REPO} --clobber ${assets}`, { stdio: 'inherit' });
+console.log('==> Publishing release...');
+execSync(`gh release edit ${tag} --repo ${REPO} --draft=false --latest`, { stdio: 'inherit' });
 
 console.log('');
 console.log('==> Done.');

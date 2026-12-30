@@ -141,7 +141,7 @@ npm run publish -- --check
 npm run publish -- "release notes 文本"
 ```
 
-发布前先给当前版本打标签并推送：`git tag v0.4.3 && git push origin v0.4.3`。
+发布前先给当前版本打标签并推送：`git tag v0.4.3 && git push origin v0.4.3`。仓库启用了不可变发布（Immutable Releases），脚本会先创建草稿 Release、上传全部资产后再正式发布；已发布 Release 的资产不能再修改，需要重发时请先删除旧 Release。已有构建产物时可用 `node scripts/publish.mjs --skip-build "release notes 文本"` 跳过测试与构建直接上传。
 
 自动更新清单托管在 [github.com/00x421/clipnote/releases/latest/download/latest.json](https://github.com/00x421/clipnote/releases/latest/download/latest.json)，全部版本见 [Releases](https://github.com/00x421/clipnote/releases)。
 
