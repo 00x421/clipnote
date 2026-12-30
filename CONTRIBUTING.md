@@ -104,7 +104,7 @@ npm run build:signed
 1. 用新密钥替换官方公钥：`npx tauri signer generate -w src-tauri/.tauri/clipnote-updater.key`，把生成的 `.key.pub` 文件的**原文**填进 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`（不要再次 base64 编码，否则更新校验会失败）。
 2. 把 `plugins.updater.endpoints` 改成 `https://github.com/<你的用户名>/<仓库名>/releases/latest/download/latest.json`。
 3. 修改 `scripts/publish.mjs` 顶部的 `REPO`，并同步修改 `README.md` 里的安装包下载链接与 `latest.json` 链接。
-4. 安装并登录 GitHub CLI（`gh auth login`，需要 `repo` 权限），先打并推送标签（如 `git tag v0.4.3 && git push origin v0.4.3`），再执行 `npm run publish -- "release notes"`。`.env` 只留在本地，不要提交。
+4. 安装并登录 GitHub CLI（`gh auth login`，需要 `repo` 权限），先打并推送标签（如 `git tag v0.4.4 && git push origin v0.4.4`），再执行 `npm run publish -- "release notes"`。`.env` 只留在本地，不要提交。
 
 ## 许可
 

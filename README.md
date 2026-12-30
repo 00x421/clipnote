@@ -2,7 +2,7 @@
 
 > Windows 剪贴板管理器 · 本地历史 · 全文搜索 · 贴边快贴
 
-[下载 Windows x64 安装包（0.4.2）](https://github.com/00x421/clipnote/releases/download/v0.4.2/ClipNote_0.4.2_x64-setup.exe) · [快捷键](#快捷键) · [隐私与备份](SECURITY.md) · [更新记录](CHANGELOG.md)
+[下载 Windows x64 安装包（0.4.3）](https://github.com/00x421/clipnote/releases/download/v0.4.3/ClipNote_0.4.3_x64-setup.exe) · [快捷键](#快捷键) · [隐私与备份](SECURITY.md) · [更新记录](CHANGELOG.md)
 
 | 历史（浅色） | 右侧快贴 |
 | --- | --- |
@@ -141,7 +141,7 @@ npm run publish -- --check
 npm run publish -- "release notes 文本"
 ```
 
-发布前先给当前版本打标签并推送：`git tag v0.4.3 && git push origin v0.4.3`。仓库启用了不可变发布（Immutable Releases），脚本会先创建草稿 Release、上传全部资产后再正式发布；已发布 Release 的资产不能再修改，需要重发时请先删除旧 Release。已有构建产物时可用 `node scripts/publish.mjs --skip-build "release notes 文本"` 跳过测试与构建直接上传。
+发布前先给当前版本打标签并推送（例如 `git tag v0.4.4 && git push origin v0.4.4`）。
 
 自动更新清单托管在 [github.com/00x421/clipnote/releases/latest/download/latest.json](https://github.com/00x421/clipnote/releases/latest/download/latest.json)，全部版本见 [Releases](https://github.com/00x421/clipnote/releases)。
 

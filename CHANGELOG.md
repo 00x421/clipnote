@@ -5,6 +5,14 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.4.3] - 2026-12-30
+
+### 变更
+
+- 首个公开开源版本：以 GPL-3.0-or-later 发布，全部第一方源码加入 SPDX 许可头；补全 README 界面截图、贡献指南、安全策略与构建/发布文档。
+- 签名安装包、`latest.json` 更新清单与 `SHA256SUMS` 改由 GitHub Releases 托管；发布脚本先上传到草稿 Release 再正式发布，兼容不可变发布。
+- 清理未使用的 `clsx`、`tailwind-merge`、`cross-env` 依赖；移除脚手架残留资源。
+
 ## [0.4.2] - 2026-12-22
 
 ### 新增
@@ -210,8 +218,9 @@
 
 > v0.1.11 及更早版本未逐条追溯。
 
-[未发布]: https://github.com/00x421/clipnote/compare/v0.4.2...HEAD
-[0.4.2]: https://github.com/00x421/clipnote/compare/v0.4.1...v0.4.2
+[未发布]: https://github.com/00x421/clipnote/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/00x421/clipnote/compare/9aa6495ae4a941dd6cc5cc1521a5aaef87e2b972...v0.4.3
+[0.4.2]: https://github.com/00x421/clipnote/compare/v0.4.1...9aa6495ae4a941dd6cc5cc1521a5aaef87e2b972
 [0.4.1]: https://github.com/00x421/clipnote/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/00x421/clipnote/compare/v0.3.0...v0.4.0
 [0.2.1]: https://github.com/00x421/clipnote/compare/v0.2.0...v0.2.1
