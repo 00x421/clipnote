@@ -32,6 +32,11 @@ docs/plans/
 
 # CodeGraph index (local analysis cache)
 .codegraph/
+# Local agent conversation logs
+.newmax/
+# Local agent guidance (not part of the public repo)
+AGENTS.md
+CLAUDE.md
 # Local IDE run configurations (machine-specific)
 .winc/
 
@@ -46,5 +51,3 @@ sync-server/target/
 .env.local
 src-tauri/.tauri/clipnote-updater.key
 
-# Local clone of the release repo (used by scripts/publish.mjs)
-.release-repo/

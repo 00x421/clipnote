@@ -15,8 +15,8 @@ body:
     id: version
     attributes:
       label: 应用版本
-      description: 设置 → 关于，或安装包文件名（形如 0.1.13）
-      placeholder: "0.1.13"
+      description: 设置 → 关于，或安装包文件名（形如 0.4.2）
+      placeholder: "0.4.2"
     validations:
       required: true
 

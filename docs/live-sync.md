@@ -1,6 +1,6 @@
 # 实时同步（自建服务端）设计
 
-> 状态：已确认，实施中。范围是先给维护者自己用，不为他人提供自建支持。
+> 状态：已随 0.2.0 发布。服务端需要自行部署，客户端不内置任何服务器地址；不配置时行为与纯本地应用相同。
 > 相关代码：`src-tauri/src/services/cloud_sync.rs`（现有 WebDAV 同步）、`webdav.rs`。
 
 ## 1. 一句话
@@ -20,9 +20,9 @@
 | 部署简单 | 一个可执行文件、一个 SQLite、一个数据目录 |
 | 敏感条目不出本机 | 维持现状 |
 
-第一版不做：端到端加密、账号与多用户、按设备吊销、同步文件内容本身（仍只同步路径）、服务端内置 HTTPS、手机端，以及为他人提供自建支持（镜像和公开部署文档）。
+第一版不做：端到端加密、账号与多用户、按设备吊销、同步文件内容本身（仍只同步路径）、服务端内置 HTTPS、手机端。
 
-**前提**（如果你不是这个意思，请先纠正）：「服务端统一管数据」指合并结果以服务端为准，而不是数据只存在服务端。
+**前提**：
 每台设备本地始终保留完整历史，这是剪贴板工具断网可用的底线。
 
 ## 3. 为什么不在现有 WebDAV 同步上改
@@ -292,7 +292,7 @@ src-tauri/src/services/live_sync/
 
 ## 14. 部署与运维
 
-部署形态按目标服务器核对过：Ubuntu 24.04，x86_64，已有 nginx 和 certbot 负责 HTTPS，防火墙默认拒绝入站，只开 22、80、443。
+参考部署形态：Ubuntu 24.04，x86_64，已有 nginx 和 certbot 负责 HTTPS，防火墙默认拒绝入站，只开 22、80、443。
 
 **形态**：Linux 可执行文件（静态链接），由 GitHub Actions 构建。
 构建放在 CI 做：服务器上没有 Rust 工具链，内存余量也不够编译。
@@ -306,9 +306,8 @@ clipnote-server key rotate           # 轮换密钥
 
 **服务端只监听本机。** 8787 不对公网开放，HTTPS 由反向代理负责，客户端填的是 `wss://` 域名地址。
 
-**HTTPS**：沿用目标机器现有的做法，每个服务一个子域名，一张 Let's Encrypt 证书，nginx 转发到本机端口。
-80 端口那一段照抄现有站点（用于验证证书和跳转）。下面这份 443 配置就是线上在跑的
-`/etc/nginx/sites-available/clipnote`：
+**HTTPS**：每个服务一个子域名，一张 Let's Encrypt 证书，nginx 转发到本机端口。80 端口负责验证证书和跳转。
+下面是一份可用的 `/etc/nginx/sites-available/clipnote`（部署时把 `sync.example.com` 换成自己的域名）：
 
 ```
 map $http_upgrade $clipnote_connection_upgrade {
@@ -357,8 +356,8 @@ server {
 }
 ```
 
-四个容易踩的坑，都写进部署说明：`map` 的变量名在整份 nginx 配置里必须唯一（这里用
-`$clipnote_connection_upgrade`，与已有的 `$pi_connection_upgrade` 区分开）；不放开
+四个容易踩的坑：`map` 的变量名在整份 nginx 配置里必须唯一（这里用
+`$clipnote_connection_upgrade`，与同机其他站点已有的 `$..._connection_upgrade` 区分开）；不放开
 `client_max_body_size`，图片上传会被 nginx 以 413 拒掉；`proxy_read_timeout` 小于心跳间隔时，
 空闲连接会被反复掐断；**`map` 的空值必须写 `""  "";` 而不是 `""  close;`** —— 后者会给
 普通 HTTP 请求也塞一个 `Connection: close`，把上传后的连接直接断掉。
@@ -378,8 +377,7 @@ sudo journalctl -u clipnote-server -o cat | grep -A1 'Generated a new access key
 sudo -u clipnote /usr/local/bin/clipnote-server --data-dir /var/lib/clipnote-sync/data key show
 ```
 
-**资源**：预计空闲时内存十几 MB，CPU 基本为 0，这是估计值，上线后实测。目标机器的内存已经用了大半，这个量级不会影响现有服务。
-真正的约束是公网暴露，不是配置。
+**资源**：实测常驻内存约 6 MB，空闲时 CPU 基本为 0。真正的约束是公网暴露，不是配置。
 
 **备份**：数据目录就是全部数据，一个 SQLite 加 `blobs/`。
 
@@ -395,7 +393,7 @@ sudo -u clipnote /usr/local/bin/clipnote-server --data-dir /var/lib/clipnote-syn
 | 客户端应用 | 应用要按事务提交、不改时间戳、被回声闸门静音（实现如此，尚无自动测试） |
 | 端到端 | 服务端在真 socket 上跑完整会话；客户端的光标推进与批次序号分配有单元测试 |
 
-手动验证放在最后：你的两台电脑加你的服务器，重点测睡眠唤醒、断网重连、切换网络。
+手动验证放在最后：两台电脑加一台服务器，重点测睡眠唤醒、断网重连、切换网络。
 
 ## 16. 风险与对策
 
@@ -426,30 +424,27 @@ sudo -u clipnote /usr/local/bin/clipnote-server --data-dir /var/lib/clipnote-syn
 |---|---|---|
 | 0 准备 | 抽出共享协议包；加表和触发器，但触发器只在启用后才写入 | 完成：177 条测试（原 170 + 触发器 4 + 序号分配 3） |
 | 1 服务端 | 握手、鉴权、权威状态、变更日志、补齐、全量、压缩 | 完成：13 条真 socket 测试 |
-| 2 客户端 | 连接、待发队列、应用变更、界面刷新、设置页、与 WebDAV 互斥 | 代码完成，编译与单测绿；**尚未在两台真机上跑过** |
-| 3 部署 | Linux 构建（CI 产出 artifact）、systemd 单元、nginx 站点；更新 `AGENTS.md` 和 `CLAUDE.md` | 完成：见第 19 节，`https://sync.example.com` 已在跑 |
+| 2 客户端 | 连接、待发队列、应用变更、界面刷新、设置页、与 WebDAV 互斥 | 完成：编译与单测通过 |
+| 3 部署 | Linux 构建（CI 产出 artifact）、systemd 单元、nginx 站点 | 完成 |
 
-## 19. 部署现状
+## 19. 部署检查清单
 
-**线上**：`https://sync.example.com` → nginx → `127.0.0.1:8787`，systemd 常驻、开机自启。
-数据在 `/var/lib/clipnote-sync/data`，以专用账户 `clipnote` 运行，可写范围只有那个目录。
+通过公网域名部署后，可以逐项核对：
 
-**验收记录**（都在目标服务器上跑过，通过公网域名）：
-
-| 检查 | 结果 |
+| 检查 | 预期 |
 |---|---|
 | `curl /healthz` | `ok` |
 | 80 端口 | 301 → https |
-| 证书 | `CN=sync.example.com`，到 2027-02-24 |
+| 证书 | 域名一致且在有效期内 |
 | WebSocket 无密钥 / 错密钥 | 401 / 401（未升级） |
-| WebSocket 正确密钥 | 101，`hello` 收到 `welcome`，`mode=snapshot` |
-| 数据块无密钥 / 缺块 / 3 MB 上传再读回 | 401 / 404 / 204 → 200，字节一致 |
-| 常驻内存 | 约 6 MB |
+| WebSocket 正确密钥 | 101，`hello` 收到 `welcome` |
+| 数据块无密钥 / 缺块 / 上传再读回 | 401 / 404 / 204 → 200，字节一致 |
+| 常驻内存 | 数 MB 量级 |
 
-**踩到并修掉的两个真问题**（都写进了上面的配置与依赖说明）：
+**两个实际踩过的坑**（都已写进上面的配置与依赖说明）：
 
 1. `tokio-tungstenite` 的默认 feature 只有 `connect` + `handshake`，**没有 TLS 后端**，
-   `connect_async` 打 `wss://` 会直接失败。已改为 `rustls-tls-native-roots`。
+   `connect_async` 打 `wss://` 会直接失败。Cargo.toml 已启用 `rustls-tls-native-roots`。
 2. nginx 的 `map` 空值如果写成 `""  close;`，普通 HTTP 上传之后连接会被立刻关掉；
    必须写 `""  "";`，即「没有 Upgrade 头就不动 Connection」。
 
@@ -457,11 +452,3 @@ sudo -u clipnote /usr/local/bin/clipnote-server --data-dir /var/lib/clipnote-syn
 'upgrade'`，那是 **curl 协商了 HTTP/2** 的产物 —— HTTP/2 里 `Connection` 头本身非法。
 真实客户端走 HTTP/1.1 升级，不受影响。要复现升级必须加 `--http1.1`，但即使加了，
 curl 也发不出 WebSocket 帧，真正验证 `hello`/`welcome` 要用能发帧的客户端。
-
-**仍需你做的**：在两台机器上发布 0.2.0 并实测。**客户端从未在两台真机上跑过**，
-睡眠唤醒、断网重连、切换网络都还没验证；发版后按实际情况修。
-
-**仍是默认值，不同意直接改**：
-
-1. 发布版本号 0.2.0，因为这是新功能，不是修补（已照此发布）。
-2. 设置类数据以后改的为准，见第 8 节的取舍。

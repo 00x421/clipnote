@@ -2,7 +2,11 @@
 
 > Windows 剪贴板管理器 · 本地历史 · 全文搜索 · 贴边快贴
 
-[下载 Windows x64 安装包（0.4.2）](https://00x421.github.io/clipnote-release/ClipNote_0.4.2_x64-setup.exe) · [快捷键](#快捷键) · [隐私与备份](SECURITY.md) · [更新记录](CHANGELOG.md)
+[下载 Windows x64 安装包（0.4.2）](https://github.com/00x421/clipnote/releases/download/v0.4.2/ClipNote_0.4.2_x64-setup.exe) · [快捷键](#快捷键) · [隐私与备份](SECURITY.md) · [更新记录](CHANGELOG.md)
+
+| 历史（浅色） | 右侧快贴 |
+| --- | --- |
+| ![历史](docs/ui/history.png) | ![右侧快贴](docs/ui/right.png) |
 
 首次使用时，复制两段测试文字，按 **Alt + C** 打开历史，搜索第一段中的关键词。按 **Ctrl + 反引号** 体验快贴面板。默认快捷键被占用时请检查设置。
 
@@ -28,9 +32,26 @@ Chinese-only for now.
 | 隐私保护 | 自动识别密码 / API Key / 私钥 / 身份证 / 银行卡等敏感内容并加密存储，UI 前后缀遮盖 |
 | Snap 快贴 | `Ctrl + `` ` 唤出贴边快贴面板，支持顶部 / 右侧贴边（底部因与任务栏冲突已移除） |
 | 云同步 | 基于 WebDAV 的多设备增量同步（独立协议，无需服务端逻辑） |
+| 实时同步（可选） | 自建同步服务端（`sync-server/`），多设备约 1 秒内互相同步，见 [实时同步设计](docs/live-sync.md) |
 | 备份恢复 | [本地自动备份、坚果云加密备份与恢复中心](docs/backup-recovery.md) |
 | OCR | 调用 Windows.Media.Ocr 提取图片文字 |
-| 自动更新 | Tauri Updater + GitHub Pages 签名发布管道 |
+| 自动更新 | Tauri Updater + GitHub Releases 签名发布 |
+
+## 界面预览
+
+以下截图均使用模拟数据，不含真实剪贴板内容。逐页说明见 [界面走查](docs/ui/README.md)。
+
+| 深色主题 | 顶部快贴 |
+| --- | --- |
+| ![深色主题](docs/ui/dark-history.png) | ![顶部快贴](docs/ui/top.png) |
+
+| 快捷短语 | 文件收藏 |
+| --- | --- |
+| ![快捷短语](docs/ui/snippets.png) | ![文件收藏](docs/ui/files.png) |
+
+| 标签管理 | 设置 |
+| --- | --- |
+| ![标签管理](docs/ui/tags.png) | ![设置](docs/ui/settings.png) |
 
 ## 搜索后直接使用
 
@@ -83,14 +104,15 @@ Windows 上，已标记的敏感历史正文、预览、HTML 和富文本通过 
 
 ### 环境要求
 
-- [Node.js](https://nodejs.org/) 18+
+- [Node.js](https://nodejs.org/) 20.19+（或 22.12+；Vite 7 的最低要求）
 - [Rust](https://www.rust-lang.org/)（stable）+ cargo
 - Windows 10/11（构建目标为 NSIS 安装包）
+- WebView2 运行时（Windows 11 自带，Windows 10 通常已随系统更新安装）
 
 ### 常用命令
 
 ```bash
-# 前端开发
+# 前端开发（localhost:1420）
 npm run dev
 
 # 全栈开发（Tauri，需要 Rust）
@@ -104,30 +126,36 @@ npm test              # 前端 vitest
 cargo test --lib      # 后端 Rust 测试（在 src-tauri/ 下）
 ```
 
+实时同步服务端与协议是独立 crate（`sync-server/`、`sync-protocol/`），不进安装包，测试由 CI 的 `sync` job 在 Linux 上执行，详见 [docs/live-sync.md](docs/live-sync.md)。更多开发约定与自行构建/发布步骤见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
 ### 发布
 
-发布流程依赖签名密钥（`.env` 中配置 `TAURI_SIGNING_PRIVATE_KEY` 与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`），构建签名产物并推送到 GitHub Pages 仓库供自动更新：
+发布流程依赖签名密钥（`.env` 中配置 `TAURI_SIGNING_PRIVATE_KEY` 与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`）和已登录的 [GitHub CLI](https://cli.github.com/)（`gh auth login`）。脚本校验签名后生成 `latest.json`，并把安装包、`.sig`、`latest.json` 与 `SHA256SUMS` 上传到当前版本对应的 GitHub Release：
 
 ```bash
 # 只检查已有安装包和签名，不构建、不发布
 npm run publish -- --check
 
 # 1. 确认 package.json / tauri.conf.json / Cargo.toml 的 version 一致
-# 2. 一键发布（构建签名安装包 + 生成 latest.json + 推送 Pages 仓库）
+# 2. 一键发布（构建签名安装包 + 创建/更新 vX.Y.Z 的 GitHub Release）
 npm run publish -- "release notes 文本"
 ```
 
-发布清单托管在 [00x421.github.io/clipnote-release/latest.json](https://00x421.github.io/clipnote-release/latest.json)。
+发布前先给当前版本打标签并推送：`git tag v0.4.3 && git push origin v0.4.3`。
+
+自动更新清单托管在 [github.com/00x421/clipnote/releases/latest/download/latest.json](https://github.com/00x421/clipnote/releases/latest/download/latest.json)，全部版本见 [Releases](https://github.com/00x421/clipnote/releases)。
+
+如果要在自己的 fork 里构建或发布，需要换成自己的签名密钥与发布位置，步骤见 [CONTRIBUTING.md](CONTRIBUTING.md#自行构建与发布)。
 
 ## 技术栈
 
-- **前端**：React 19、TypeScript、Vite、Tailwind CSS、react-virtuoso、shiki、dnd-kit
+- **前端**：React 19、TypeScript、Vite、react-virtuoso、shiki、dnd-kit
 - **后端**：Rust、Tauri 2、rusqlite（WAL + FTS5）、arboard、windows-rs
 - **插件**：tauri-plugin-updater / autostart / global-shortcut / dialog / drag / process
 
 ## 参与贡献
 
-提交问题或 PR 前请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)，其中说明了这个项目**明确接受的边界**（仅 Windows、不为 UI 与 Win32 调用编写单元测试）以及必须保留的若干不变量。
+提交问题或 PR 前请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)，其中说明了这个项目**明确接受的边界**（仅 Windows、不为 UI 与 Win32 调用编写单元测试）、必须保留的若干不变量，以及自行构建与发布的方法。
 
 版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -135,6 +163,11 @@ npm run publish -- "release notes 文本"
 
 ## 许可
 
-本项目以 [GNU General Public License v3.0](LICENSE) 发布。你可以自由使用、修改和再分发，但衍生作品必须以同一许可证开放源代码。
+本项目以 **GNU General Public License v3.0 或更高版本**（SPDX：`GPL-3.0-or-later`）发布，完整条款见 [LICENSE](LICENSE)。
+
+- 你可以自由使用、修改和再分发，包括商业用途。
+- **Copyleft（传染性）**：对外分发本项目或基于它的修改版、衍生作品时（包括 fork、二次开发版本、重新打包的安装包），整个衍生作品必须同样以 `GPL-3.0-or-later` 开源，并提供对应的完整源代码。
+- 分发时必须保留原有的版权声明与许可声明，不得附加额外限制（例如禁止逆向、附加商业限制等）。
+- 仅自己使用、修改而不对外分发时不触发开源义务；一旦对外分发（发布安装包、二进制或修改后的代码），上述义务即生效。
 
 © 2026 ClipNote

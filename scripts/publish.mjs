@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-// Publish a signed ClipNote release to the clipnote-release GitHub Pages repo.
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Publish a signed ClipNote release as a GitHub Release on this repository.
+// The release carries the installer, its signature, SHA256SUMS and latest.json,
+// which the Tauri updater fetches from /releases/latest/download/latest.json.
 //
 // Usage:
 //   npm run publish -- "release notes text"
@@ -7,19 +10,20 @@
 //
 // Prereqs:
 //   - .env contains TAURI_SIGNING_PRIVATE_KEY + TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-//   - GitHub Pages enabled on https://github.com/00x421/clipnote-release (one-time setup)
+//   - GitHub CLI (gh) is installed and logged in (gh auth login)
+//   - the release tag v<version> exists locally and is pushed
 
 import { createHash, verify } from 'node:crypto';
 import { execSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync, readdirSync, rmSync, copyFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
-const RELEASE_CLONE = join(ROOT, '.release-repo');
-const RELEASE_REPO_URL = 'https://github.com/00x421/clipnote-release.git';
-const PAGES_URL = 'https://00x421.github.io/clipnote-release/';
+const REPO = '00x421/clipnote';
+const RELEASES_URL = `https://github.com/${REPO}/releases`;
+const UPDATE_ENDPOINT = `${RELEASES_URL}/latest/download/latest.json`;
 
 const notes = process.argv[2] || 'ClipNote release';
 
@@ -34,7 +38,7 @@ const cargoVersion = cargo.split('[package]')[1]?.split(/^\[/m)[0].match(/^versi
 if (!version || config.version !== version || cargoVersion !== version) {
   throw new Error('版本不一致，请核对 package.json、tauri.conf.json、Cargo.toml');
 }
-if (!config.plugins.updater.endpoints.includes(PAGES_URL + 'latest.json')) {
+if (!config.plugins.updater.endpoints.includes(UPDATE_ENDPOINT)) {
   throw new Error('更新地址与发布地址不匹配');
 }
 if (execSync('git status --porcelain', { cwd: ROOT, encoding: 'utf8' }).trim()) {
@@ -103,53 +107,11 @@ const checksum = createHash('sha256').update(installer).digest('hex') + '  ' + s
 console.log('签名验证通过，SHA256', checksum.trim());
 if (checkOnly) process.exit(0);
 
-// 5. Clone or update the release repo locally
-if (!existsSync(join(RELEASE_CLONE, '.git'))) {
-  console.log('==> Cloning release repo...');
-  execSync(`git clone ${RELEASE_REPO_URL} "${RELEASE_CLONE}"`, { stdio: 'inherit' });
-}
+const tag = `v${version}`;
 
-// Always ensure we're on main (handles fresh clone of empty repo)
-execSync('git checkout -B main', { cwd: RELEASE_CLONE, stdio: 'inherit' });
-
-// Detect empty repo (no commits yet — happens on first publish to a repo
-// that was created without an initial README)
-let hasCommits = true;
-try {
-  execSync('git rev-parse HEAD', { cwd: RELEASE_CLONE, stdio: 'pipe' });
-} catch {
-  hasCommits = false;
-}
-
-if (hasCommits) {
-  console.log('==> Pulling latest release repo...');
-  try {
-    execSync('git pull --ff-only', { cwd: RELEASE_CLONE, stdio: 'inherit' });
-  } catch {
-    // Pull fails if upstream isn't set yet (clone of empty repo with no push).
-    // Safe to ignore — we'll push -u origin main below.
-  }
-}
-
-// 6. Remove old artifacts (keeps the Pages repo small)
-console.log('==> Replacing artifacts...');
-const oldFiles = readdirSync(RELEASE_CLONE).filter(f =>
-  (f.startsWith('ClipNote_') && (f.endsWith('.exe') || f.endsWith('.sig'))) ||
-  f === 'latest.json'
-);
-for (const f of oldFiles) rmSync(join(RELEASE_CLONE, f));
-
-// 7. Copy new artifacts (the .exe is both the manual installer AND the
-// updater payload; the .sig is what the updater uses to verify it)
-copyFileSync(join(bundleDir, setupExeName), join(RELEASE_CLONE, setupExeName));
-copyFileSync(join(bundleDir, setupSigName), join(RELEASE_CLONE, setupSigName));
-
-writeFileSync(join(RELEASE_CLONE, 'SHA256SUMS'), checksum);
-
-// 8. Generate latest.json. Tauri updater does NOT resolve relative URLs
-// (the `url` crate rejects them with "relative URL without a base"), so we
-// must emit the full absolute URL. To move hosts later, update PAGES_URL
-// here and republish.
+// 5. Write latest.json, release notes and SHA256SUMS next to the artifacts.
+// Tauri updater does NOT resolve relative URLs (the `url` crate rejects them
+// with "relative URL without a base"), so emit the full absolute release URL.
 const manifest = {
   version,
   notes,
@@ -157,26 +119,52 @@ const manifest = {
   platforms: {
     'windows-x86_64': {
       signature: sig,
-      url: PAGES_URL + setupExeName,
+      url: `${RELEASES_URL}/download/${tag}/${setupExeName}`,
     },
   },
 };
-writeFileSync(join(RELEASE_CLONE, 'latest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-
+const latestJsonPath = join(bundleDir, 'latest.json');
+const checksumPath = join(bundleDir, 'SHA256SUMS');
+const notesPath = join(bundleDir, 'release-notes.md');
+writeFileSync(latestJsonPath, `${JSON.stringify(manifest, null, 2)}\n`);
+writeFileSync(checksumPath, checksum);
+writeFileSync(notesPath, `${notes}\n`);
 console.log('==> latest.json:');
 console.log(JSON.stringify(manifest, null, 2));
 
-// 9. Commit + push
-execSync('git add .', { cwd: RELEASE_CLONE, stdio: 'inherit' });
-execSync(`git commit -m "Release v${version}"`, { cwd: RELEASE_CLONE, stdio: 'inherit' });
-if (hasCommits) {
-  execSync('git push', { cwd: RELEASE_CLONE, stdio: 'inherit' });
-} else {
-  execSync('git push -u origin main', { cwd: RELEASE_CLONE, stdio: 'inherit' });
+// 6. Publish the GitHub Release with the authenticated gh CLI.
+try {
+  execSync('gh auth status', { stdio: 'ignore' });
+} catch {
+  throw new Error('需要已登录的 GitHub CLI（gh auth login）才能发布');
 }
+try {
+  execSync(`git rev-parse --verify refs/tags/${tag}`, { cwd: ROOT, stdio: 'pipe' });
+} catch {
+  throw new Error(`缺少标签 ${tag}，请先创建并推送：git tag ${tag} && git push origin ${tag}`);
+}
+let releaseExists = true;
+try {
+  execSync(`gh release view ${tag} --repo ${REPO}`, { stdio: 'ignore' });
+} catch {
+  releaseExists = false;
+}
+const releaseArgs = `--repo ${REPO} --title "${tag}" --notes-file "${notesPath}"`;
+if (releaseExists) {
+  console.log(`==> Updating existing release ${tag}...`);
+  execSync(`gh release edit ${tag} ${releaseArgs}`, { stdio: 'inherit' });
+} else {
+  console.log(`==> Creating release ${tag}...`);
+  execSync(`gh release create ${tag} ${releaseArgs}`, { stdio: 'inherit' });
+}
+console.log('==> Uploading artifacts...');
+execSync(
+  `gh release upload ${tag} --repo ${REPO} --clobber "${join(bundleDir, setupExeName)}" "${join(bundleDir, setupSigName)}" "${latestJsonPath}" "${checksumPath}"`,
+  { stdio: 'inherit' }
+);
 
 console.log('');
 console.log('==> Done.');
-console.log(`==> Files:  ${PAGES_URL}`);
-console.log(`==> Check:  ${PAGES_URL}latest.json`);
-console.log('==> Wait ~60s for GitHub Pages to propagate, then open the app and click "检查更新".');
+console.log(`==> Release:  ${RELEASES_URL}/tag/${tag}`);
+console.log(`==> Manifest: ${UPDATE_ENDPOINT}`);
+console.log('==> Open the app and click "检查更新" to verify.');
