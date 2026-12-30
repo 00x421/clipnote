@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { useState, useMemo } from 'react';
 import { Code2, Eye, WrapText } from 'lucide-react';
 import { repairHtml, buildSandboxedSrcDoc } from '../utils/repairHtml';

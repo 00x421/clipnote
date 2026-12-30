@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { expect, it, vi } from 'vitest';
 import type { ClipboardEntry } from '../../../types';
 import { createDetailLoader } from '../detailLoader';

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 use super::{backup, webdav};
 use crate::{infrastructure::encryption, AppState};
 use rusqlite::Connection;

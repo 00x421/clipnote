@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { useMemo, useEffect, useCallback, useRef } from 'react';
 import { VirtuosoHandle } from 'react-virtuoso';
 import { getCurrentWindow } from '@tauri-apps/api/window';

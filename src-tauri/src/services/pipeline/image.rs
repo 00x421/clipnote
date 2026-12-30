@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 /// Save clipboard RGBA bytes, returning `(path, visual_hash)`.
 ///
 /// The buffer is taken by value so the `RgbaImage` owns it outright: hashing

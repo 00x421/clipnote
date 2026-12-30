@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 use std::io::{BufRead, BufReader, Seek};
 use std::path::{Path, PathBuf};
 use tauri::Manager;

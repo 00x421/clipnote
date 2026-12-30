@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 :root {
   --lift-shadow: 0 2px 5px rgba(31, 44, 66, .07), 0 5px 12px -5px rgba(31, 44, 66, .16);
   --focus-tint: rgba(var(--accent-rgb), .085);

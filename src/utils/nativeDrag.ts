@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { startDrag } from '@crabnebula/tauri-plugin-drag';
 import { dragPaths, previewFiles } from '../hooks/useApi';
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Keep the Windows login command local to this device.
 
 use log::warn;

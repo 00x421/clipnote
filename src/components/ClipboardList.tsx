@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { draggableType } from '../utils/nativeDrag';
 import { useImageViewer } from '../hooks/useImageViewer';
 import { useState, useMemo, useEffect, useCallback, useRef, type RefObject } from 'react';

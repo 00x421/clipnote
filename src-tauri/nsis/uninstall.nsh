@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
 !include "LogicLib.nsh"
 
 !macro NSIS_HOOK_PREUNINSTALL

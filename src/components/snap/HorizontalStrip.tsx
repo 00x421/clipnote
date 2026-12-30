@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { useLayoutEffect, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 
 const CARD_WIDTH = 220;

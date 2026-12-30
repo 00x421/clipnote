@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 export function formatTime(ts: number): string {
   const diff = Date.now() - ts;
   const min = Math.floor(diff / 60000);

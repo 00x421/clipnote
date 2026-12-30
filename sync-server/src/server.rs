@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Server entry point: open the database, build the routes, serve.
 
 use std::net::SocketAddr;

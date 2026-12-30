@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { dragOut, draggableType, fileGesture } from '../../utils/nativeDrag';
 import { resultAction } from '../../utils/resultAction';
 import { useState, memo } from 'react';

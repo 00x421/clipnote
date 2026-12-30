@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 use crate::domain::models::ClipboardEntry;
 use rusqlite::{params, Connection};
 use std::collections::{HashMap, HashSet};

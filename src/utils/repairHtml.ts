@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 /// Strip Office/IE conditional comments: <!--[if ...]>...<![endif]-->
 const CONDITIONAL_COMMENT_RE = /<!--\[if\s[\s\S]*?<!\[endif\]-->/gi;
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 export type Size = { w: number; h: number };
 export type View = { scale: number; x: number; y: number };
 

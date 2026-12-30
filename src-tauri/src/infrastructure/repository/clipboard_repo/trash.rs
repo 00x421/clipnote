@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 use super::{remove_orphan_attachment, ClipboardRepo, Connection};
 use rusqlite::params;
 

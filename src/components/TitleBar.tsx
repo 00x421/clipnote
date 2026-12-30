@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { PanelLeftClose, PanelLeftOpen, Lock, Unlock, Settings, Minus, Maximize2, X } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { TabType } from '../types';

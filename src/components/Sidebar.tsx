@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { ClipboardList, Pin, AlignLeft, Link2, ImageIcon, Film, Music, Palette, Code2, File, Files, MoreHorizontal, MessageSquare, Folder, Tag, Trash2, Settings, Mail, Phone, ChevronDown } from 'lucide-react';
 import { useAppState } from '../store/AppContext';
 import type { TabType } from '../types';

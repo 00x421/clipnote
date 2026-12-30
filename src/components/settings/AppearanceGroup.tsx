@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { Sun, Moon, Monitor, Sparkles, Gem, Palette, RotateCw, Image, Trash2 } from 'lucide-react';
 import type { Settings as SettingsType } from '../../types';
 import * as api from '../../hooks/useApi';

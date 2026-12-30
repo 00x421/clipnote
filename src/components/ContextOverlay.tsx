@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { useLayoutEffect, useRef } from 'react';
 import { ClipboardCopy, Pin, Trash2, PanelsTopLeft } from 'lucide-react';
 

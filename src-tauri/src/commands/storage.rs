@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Storage breakdown and selective cleanup for the 数据管理 settings group.
 //!
 //! `get_storage_stats` is read-only: it measures every category the panel

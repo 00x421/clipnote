@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #[cfg(target_os = "windows")]
 pub fn extract_text(image_path: &str) -> Result<Option<String>, String> {
     use windows::Media::Ocr::OcrEngine;

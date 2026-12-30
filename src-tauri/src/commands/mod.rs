@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 pub mod clipboard;
 pub mod snippets;
 pub mod files;

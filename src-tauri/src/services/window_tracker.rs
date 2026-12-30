@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 use crate::global_state::LAST_ACTIVE_HWND;
 use log::warn;
 use std::path::Path;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 export function getAppShort(app: string): string {
   return (app || '未知').substring(0, 10);
 }

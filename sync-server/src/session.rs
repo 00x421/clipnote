@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! The session: one WebSocket, from `hello` to close.
 //!
 //! The ordering rule that makes the whole thing correct lives here. The

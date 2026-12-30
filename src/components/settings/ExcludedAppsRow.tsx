@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Ban, Plus, X, Search } from 'lucide-react';
 import { convertFileSrc } from '@tauri-apps/api/core';

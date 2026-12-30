@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // @vitest-environment jsdom
 import { expect, it } from 'vitest';
 import { highlightCode, highlightCodeSingle } from '../shiki';

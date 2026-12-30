@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! `clipnote-server` command line.
 
 use std::net::SocketAddr;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { ExternalLink } from 'lucide-react';
 import * as api from '../../hooks/useApi';
 import { basename } from './helpers';

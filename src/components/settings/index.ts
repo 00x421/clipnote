@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 export { SettingsGroup } from './SettingsGroup';
 export { HotkeyRecorder } from './HotkeyRecorder';
 export { CustomPatternsRow } from './CustomPatternsRow';

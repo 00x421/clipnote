@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 

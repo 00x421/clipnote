@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { useVisiblePolling } from '../../hooks/useVisiblePolling';
 import { useState, useEffect, useCallback } from 'react';
 import { Cloud, CloudOff, RefreshCw, Zap, Clock, Link, User, Image, Tag, Folder } from 'lucide-react';

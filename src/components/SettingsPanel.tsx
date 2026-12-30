@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { BackupCenter } from './settings/BackupCenter';
 import { useState } from 'react';
 import { Palette, Settings, ClipboardList, Keyboard, Shield, Database, Cloud, Info, Radio } from 'lucide-react';

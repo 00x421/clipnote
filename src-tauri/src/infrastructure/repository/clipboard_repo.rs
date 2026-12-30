@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 use crate::domain::models::*;
 use crate::infrastructure::encryption;
 use crate::infrastructure::repository::tag_repo::TagRepo;

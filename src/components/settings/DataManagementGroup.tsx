@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { useState, useEffect, useCallback, type ReactNode } from 'react';
 import {
   Archive, Database, Download, FileText, FolderOpen, HardDrive, History,

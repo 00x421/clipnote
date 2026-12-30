@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import * as api from './useApi';
 import type { ClipboardEntry } from '../types';

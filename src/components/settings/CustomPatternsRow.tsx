@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { useState, useMemo, useCallback } from 'react';
 import { ShieldCheck, Plus, X } from 'lucide-react';
 

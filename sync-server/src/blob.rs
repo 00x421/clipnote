@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Image data blocks on disk.
 //!
 //! Names come only from `blob_name` (a decimal hash), so no device-supplied

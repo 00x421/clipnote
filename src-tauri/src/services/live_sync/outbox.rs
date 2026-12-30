@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Reading the local change queue and turning it into commands.
 //!
 //! The triggers in `migrations.rs` write one row per changed entry into

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardCopy, History, Maximize2, Plus, Search, X } from 'lucide-react';
 import { useAppState } from '../../store/AppContext';

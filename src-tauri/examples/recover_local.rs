@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Merge trusted pre-cleanup snapshots from the same library. Requires an
 //! explicit expected count, including for a no-op verification run.
 #[path = "../src/infrastructure/repository/recovery.rs"]

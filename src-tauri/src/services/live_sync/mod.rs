@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Client side of the live sync.
 //!
 //! See `docs/live-sync.md`. Three pieces:

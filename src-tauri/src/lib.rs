@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 use log::{info, error, LevelFilter};
 use std::sync::{Arc, Mutex};
 use tauri::Emitter;

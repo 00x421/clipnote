@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Which mode owns the main window, and which transitions between them are legal.
 //!
 //! The window used to be claimed by three independent flags — the frontend's

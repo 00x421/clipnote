@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! The socket loop: hello, resume, push, apply, reconnect.
 //!
 //! One connection is one [`Session`]. Everything remembered between messages

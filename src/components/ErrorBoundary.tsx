@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { Component } from 'react';
 import { AlertTriangle, RotateCw, Copy } from 'lucide-react';
 

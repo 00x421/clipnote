@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 use tauri_plugin_dialog::DialogExt;
 
 use crate::AppState;

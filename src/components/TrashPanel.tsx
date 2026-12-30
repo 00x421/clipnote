@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect, useState } from 'react';
 import { Pin, RotateCcw, Trash2 } from 'lucide-react';
 import { Virtuoso } from 'react-virtuoso';

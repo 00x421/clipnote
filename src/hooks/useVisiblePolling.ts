@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect } from 'react';
 
 // Only refresh visible status panels. Schedule the next read after this one settles.

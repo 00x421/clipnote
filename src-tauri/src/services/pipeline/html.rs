@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 /// Read HTML content from the clipboard (Windows-only, uses CF_HTML format).
 #[cfg(target_os = "windows")]
 pub fn get_clipboard_html() -> Option<String> {

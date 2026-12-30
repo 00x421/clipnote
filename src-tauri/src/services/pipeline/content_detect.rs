@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 pub fn detect_content_type(content: &str) -> String {
     let trimmed = content.trim();
 

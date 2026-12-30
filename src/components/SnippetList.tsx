@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import LibraryDialog from './LibraryDialog';
 import { useState, useEffect, useRef } from 'react';
 import { Plus, Copy, Trash2, Pencil, FileText, ChevronLeft, ChevronRight } from 'lucide-react';

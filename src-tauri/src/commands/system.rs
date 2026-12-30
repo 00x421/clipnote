@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 use arboard::Clipboard;
 use base64::Engine;
 use std::process::Command;

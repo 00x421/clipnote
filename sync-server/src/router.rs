@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! HTTP surface: the WebSocket endpoint, blob transfer, and a health check.
 
 use std::net::SocketAddr;

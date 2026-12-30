@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import type { SavedLinkMetadata } from '../types';
 import React, { createContext, useContext, useReducer, ReactNode } from 'react';
 import type { ClipboardEntry, SnippetGroup, Snippet, FileGroup, FileFavorite, Settings, TabType, WindowMode } from '../types';

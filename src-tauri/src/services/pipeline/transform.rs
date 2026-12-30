@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 use log::error;
 
 use crate::domain::models::calc_hash;

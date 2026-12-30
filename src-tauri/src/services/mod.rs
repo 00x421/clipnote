@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 pub mod clipboard_listener;
 pub mod pipeline;
 pub mod sensitive_align;

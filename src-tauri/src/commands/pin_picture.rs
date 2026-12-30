@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Temporary pictures own their pixels. No WebView, history reference or disk cache.
 use std::{
     mem::{size_of, zeroed},

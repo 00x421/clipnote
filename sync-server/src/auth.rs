@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Access control.
 //!
 //! One key, compared as SHA-256 digests in constant time. The digest of the

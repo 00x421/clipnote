@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Live connections and the fan-out of changes.
 //!
 //! One entry per device. A connection that cannot keep up is dropped rather

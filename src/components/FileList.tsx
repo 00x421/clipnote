@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { fileGesture } from '../utils/nativeDrag';
 import LibraryDialog from './LibraryDialog';
 import { useState, useEffect, useRef } from 'react';

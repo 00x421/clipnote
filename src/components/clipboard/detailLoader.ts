@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import type { ClipboardEntry } from '../../types';
 
 // Share a pending hover request with expand. Completed prefetches are single-use.

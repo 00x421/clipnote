@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Edge watcher: opens the snap panel when the pointer is pushed against the
 //! screen edge.
 //!

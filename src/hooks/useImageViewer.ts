@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { useCallback, useRef, useEffect } from 'react';
 import { currentMonitor, getCurrentWindow, type Monitor } from '@tauri-apps/api/window';
 import type { ClipboardEntry } from '../types';

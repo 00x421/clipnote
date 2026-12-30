@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { canPreview } from './hooks/useImageViewer';
 import { pinPicture } from './hooks/useApi';
 import { usePreviewLifecycle } from './hooks/useImageCache';

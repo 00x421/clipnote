@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! End-to-end tests over a real loopback socket.
 //!
 //! Each test starts a server on a free port, connects fake devices with

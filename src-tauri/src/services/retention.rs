@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Background retention.
 //!
 //! `retention_days` used to be applied only when the frontend happened to call

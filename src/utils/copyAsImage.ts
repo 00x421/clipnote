@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import html2canvas from 'html2canvas';
 import { detectLanguage } from '../components/CodeBlock';
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect, useMemo, useState } from 'react';
 import { ShieldCheck, Eye } from 'lucide-react';
 import type { Settings as SettingsType } from '../../types';

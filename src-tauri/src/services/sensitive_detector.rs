@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Privacy-sensitive content detector with category-aware dispatch.
 //!
 //! `detect_sensitive(content, enabled, custom_patterns)` checks the content

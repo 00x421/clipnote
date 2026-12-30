@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { Copy, Timer, Hash, ListOrdered } from 'lucide-react';
 import type { Settings as SettingsType } from '../../types';
 import NumberInput from './NumberInput';

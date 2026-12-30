@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect } from 'react';
 
 export function useGlobalError(onError: (msg: string) => void) {

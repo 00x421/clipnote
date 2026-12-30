@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 use crate::global_state::LAST_ACTIVE_HWND;
 use crate::services::pipeline;
 use crate::commands::system::write_html_and_text;

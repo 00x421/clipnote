@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { confirmDelete } from '../utils/confirmDelete';
 import { focusSearch } from '../utils/resultAction';
 import { useFilteredHistory } from './useHistoryFetch';

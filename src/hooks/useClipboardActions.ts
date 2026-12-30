@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { isSensitiveEntry } from '../utils/privacyMask';
 import { useCallback, useRef, useMemo } from 'react';
 import type { ClipboardEntry } from '../types';

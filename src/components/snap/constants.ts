@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 export const TYPE_LABELS: Record<string, string> = {
   text: '文本',
   url: '链接',

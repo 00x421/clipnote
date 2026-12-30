@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 use log::info;
 use tauri::{
     menu::{Menu, MenuItem},

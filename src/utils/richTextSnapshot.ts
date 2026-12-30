@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { repairHtml, sanitizeHtml } from './repairHtml';
 
 const MAX_CACHE = 100;

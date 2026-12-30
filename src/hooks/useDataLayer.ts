@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect, useCallback, useState } from 'react';
 import { useAppState } from '../store/AppContext';
 import * as api from './useApi';

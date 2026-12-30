@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { GroupedTop, LayoutSwitch, readGrouped } from './snap/GroupedTop';
 import { nativeDragging } from '../utils/nativeDrag';
 import { confirmDelete } from '../utils/confirmDelete';

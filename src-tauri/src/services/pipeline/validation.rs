@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 use super::{is_echo, TransformedContent};
 
 /// A validated clipboard entry ready for persistence.

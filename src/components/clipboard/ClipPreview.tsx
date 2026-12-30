@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { SearchExcerpt } from './SearchExcerpt';
 import { useState } from 'react';
 import type { ClipboardEntry } from '../../types';

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { useState, useCallback, useRef, useEffect } from 'react';
 
 export function useToast(duration = 1800) {

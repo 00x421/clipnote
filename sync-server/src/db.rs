@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Storage and the authoritative merge logic.
 //!
 //! One SQLite connection, owned by a single dedicated thread. Every operation

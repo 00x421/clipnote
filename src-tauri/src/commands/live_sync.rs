@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Settings-screen commands for the live sync.
 //!
 //! The access key is never sent to the frontend: only whether one is stored.

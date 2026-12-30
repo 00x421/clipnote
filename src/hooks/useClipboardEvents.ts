@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import * as api from './useApi';

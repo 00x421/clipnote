@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { useState, useEffect, useMemo } from 'react';
 import { ClipboardCopy, Check, WrapText } from 'lucide-react';
 

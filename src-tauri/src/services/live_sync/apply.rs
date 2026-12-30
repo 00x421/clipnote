@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Writing remote changes into the local database.
 //!
 //! One batch, one transaction, and the outbox triggers muted for the duration:

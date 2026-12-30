@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Included in clipboard_repo::tests to exercise the production query and mapping paths.
 #[test]
 #[ignore = "manual benchmark: seeds 100k synthetic records"]

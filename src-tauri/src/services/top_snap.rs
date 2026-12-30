@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Top-edge snap: drag the main window to the screen top to dock it.
 //!
 //! Hybrid approach to minimise idle CPU and avoid long-running polling:

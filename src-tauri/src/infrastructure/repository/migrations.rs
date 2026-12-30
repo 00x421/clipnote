@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 use rusqlite::{params, Result};
 use log::info;
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Server configuration.
 //!
 //! Retentions are `Duration` rather than day counts so tests can drive

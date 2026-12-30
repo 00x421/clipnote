@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! `clipnote-server`: the real-time sync server behind ClipNote's live sync.
 //!
 //! Single tenant by design: one access key, one data set, a handful of devices

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { useState, useEffect, useCallback } from 'react';
 import { keyCodeToName } from './SettingsGroup';
 import * as api from '../../hooks/useApi';

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Wire types shared by the ClipNote desktop client and `clipnote-server`.
 //!
 //! Everything that crosses the wire between a device and the sync server is

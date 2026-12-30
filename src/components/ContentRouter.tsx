@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { getTypeLabel } from './clipboard/helpers';
 import { TrashPanel } from './TrashPanel';
 import { resultHint } from '../utils/resultAction';
